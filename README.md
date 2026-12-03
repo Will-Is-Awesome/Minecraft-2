@@ -14,6 +14,23 @@ Then open <http://localhost:8000> and click **Play**.
 
 Add `?seed=1234` to the URL to explore a specific world. Visiting with a different seed replaces the saved world.
 
+### Desktop app
+
+The game can also run as a standalone desktop app, built with Electron:
+
+```bash
+npm install
+npm start            # run it in a desktop window
+npm run build:win    # dist/Blockhaven-win32-x64.zip   -> Blockhaven.exe
+npm run build:mac    # dist/Blockhaven-darwin-arm64.zip and -x64.zip -> Blockhaven.app
+npm run build:linux  # dist/Blockhaven-linux-x64.zip   -> blockhaven
+npm run build:all    # all of the above
+```
+
+Unzip a build and run the program inside it. Keep the other files in the folder next to it. The **Desktop builds** GitHub Actions workflow produces the same zips. Run it from the Actions tab, or push a `v*` tag. `F11` toggles fullscreen.
+
+The builds are unsigned. On Windows, SmartScreen may warn you: choose *More info → Run anyway*. On macOS, right-click the app and choose *Open* the first time.
+
 ## Features
 
 - Infinite procedurally generated terrain, streamed in 16×16 chunks: oceans, beaches, plains, forests, deserts with cacti, snowy mountains
@@ -54,3 +71,5 @@ Add `?seed=1234` to the URL to explore a specific world. Visiting with a differe
 | `src/textures.js` | Procedural texture atlas and isometric hotbar icons |
 | `src/blocks.js` | Block and texture registry |
 | `src/noise.js` | Seeded RNG, hashing and simplex noise |
+| `desktop/main.js` | Electron entry point for the desktop app |
+| `desktop/build.mjs` | Packages the desktop app for each platform |

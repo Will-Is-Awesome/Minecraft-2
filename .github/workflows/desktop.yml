@@ -1,0 +1,34 @@
+name: Desktop builds
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:all
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Blockhaven-windows
+          path: dist/Blockhaven-win32-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Blockhaven-macos-apple-silicon
+          path: dist/Blockhaven-darwin-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Blockhaven-macos-intel
+          path: dist/Blockhaven-darwin-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Blockhaven-linux
+          path: dist/Blockhaven-linux-x64.zip
