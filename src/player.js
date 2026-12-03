@@ -1,27 +1,40 @@
-// First-person player: movement, collision, swimming, flying, block raycasting.
-import { BLOCKS, B } from './blocks.js';
+// First-person player: movement, swimming, flying and survival stats.
+import { BLOCKS, B, isWater } from './blocks.js';
+import { Body } from './physics.js';
 
-const HALF = 0.3;      // half width
-const HEIGHT = 1.8;
-const EYE = 1.62;
-const SKIN = 0.0005;
+export const EYE = 1.62;
 
-export class Player {
+export class Player extends Body {
   constructor(world) {
-    this.world = world;
+    super(world, 0.3, 1.8);
     this.pos = [0.5, 80, 0.5];
-    this.vel = [0, 0, 0];
     this.yaw = 0;
     this.pitch = 0;
-    this.onGround = false;
     this.fly = false;
-    this.inWater = false;
     this.headInWater = false;
-    this.hitWall = false;
+    this.mode = 'survival';
+    this.health = 20;
+    this.hunger = 20;
+    this.saturation = 5;
+    this.exhaustion = 0;
+    this.air = 10;
+    this.invuln = 0;
+    this.hurtTime = 0;
+    this.regenTimer = 0;
+    this.starveTimer = 0;
+    this.drownTimer = 0;
+    this.dead = false;
+    this.bob = 0;
+    this.onHurt = null; // (amount) callback
+    this.onDeath = null;
+    this.onLand = null;
   }
 
+  get survival() { return this.mode === 'survival'; }
+
   eye() {
-    return [this.pos[0], this.pos[1] + EYE, this.pos[2]];
+    const bob = this.onGround && !this.fly ? Math.sin(this.bob * 2) * 0.05 * Math.min(1, Math.hypot(this.vel[0], this.vel[2]) / 4) : 0;
+    return [this.pos[0], this.pos[1] + EYE + bob, this.pos[2]];
   }
 
   look() {
@@ -29,48 +42,41 @@ export class Player {
     return [-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp];
   }
 
-  solid(x, y, z) {
-    return BLOCKS[this.world.getBlock(x, y, z)].solid;
-  }
-
-  collides() {
-    const [px, py, pz] = this.pos;
-    const x0 = Math.floor(px - HALF), x1 = Math.floor(px + HALF - 1e-7);
-    const y0 = Math.floor(py), y1 = Math.floor(py + HEIGHT - 1e-7);
-    const z0 = Math.floor(pz - HALF), z1 = Math.floor(pz + HALF - 1e-7);
-    for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
-      if (this.solid(x, y, z)) return true;
+  damage(amount, knock) {
+    if (!this.survival || this.dead || this.invuln > 0 || amount <= 0) return;
+    this.health = Math.max(0, this.health - amount);
+    this.invuln = 0.5;
+    this.hurtTime = 0.4;
+    this.exhaustion += 0.1;
+    if (knock) {
+      this.vel[0] += knock[0] * 6;
+      this.vel[2] += knock[2] * 6;
+      this.vel[1] = Math.max(this.vel[1], 4.5);
     }
-    return false;
-  }
-
-  // Would a block at (x,y,z) overlap the player's body?
-  overlapsBlock(x, y, z) {
-    const [px, py, pz] = this.pos;
-    return px + HALF > x && px - HALF < x + 1 && py + HEIGHT > y && py < y + 1 && pz + HALF > z && pz - HALF < z + 1;
-  }
-
-  moveAxis(a, delta) {
-    if (delta === 0) return false;
-    this.pos[a] += delta;
-    if (!this.collides()) return false;
-    const pos = this.pos[a];
-    if (a === 1) {
-      this.pos[1] = delta > 0 ? Math.floor(pos + HEIGHT) - HEIGHT - SKIN : Math.floor(pos) + 1 + SKIN;
-    } else {
-      this.pos[a] = delta > 0 ? Math.floor(pos + HALF) - HALF - SKIN : Math.floor(pos - HALF) + 1 + HALF + SKIN;
+    if (this.onHurt) this.onHurt(amount);
+    if (this.health <= 0) {
+      this.dead = true;
+      if (this.onDeath) this.onDeath();
     }
-    // If snapping didn't resolve it (e.g. spawned inside a block), undo the move.
-    if (this.collides()) this.pos[a] = pos - delta;
-    this.vel[a] = 0;
-    return true;
+  }
+
+  eat(food, sat) {
+    this.hunger = Math.min(20, this.hunger + food);
+    this.saturation = Math.min(this.hunger, this.saturation + sat);
+  }
+
+  respawnStats() {
+    this.health = 20; this.hunger = 20; this.saturation = 5; this.exhaustion = 0; this.air = 10;
+    this.dead = false; this.vel = [0, 0, 0]; this.fallDist = 0; this.invuln = 1;
   }
 
   update(dt, input) {
+    if (this.dead) return;
     const w = this.world;
     const [px, py, pz] = this.pos;
-    this.inWater = w.getBlock(Math.floor(px), Math.floor(py + 0.4), Math.floor(pz)) === B.WATER;
-    this.headInWater = w.getBlock(Math.floor(px), Math.floor(py + EYE), Math.floor(pz)) === B.WATER;
+    this.updateWater();
+    this.headInWater = isWater(w.getBlock(Math.floor(px), Math.floor(py + EYE), Math.floor(pz)));
+    if (!this.survival) this.health = 20;
 
     const fwd = (input.forward ? 1 : 0) - (input.back ? 1 : 0);
     const str = (input.right ? 1 : 0) - (input.left ? 1 : 0);
@@ -78,6 +84,8 @@ export class Player {
     let wx = -sy * fwd + cy * str, wz = -cy * fwd - sy * str;
     const len = Math.hypot(wx, wz);
     if (len > 0) { wx /= len; wz /= len; }
+    const canSprint = input.sprint && fwd > 0 && (!this.survival || this.hunger > 6);
+    this.sprinting = canSprint && len > 0;
 
     const v = this.vel;
     if (this.fly) {
@@ -87,9 +95,11 @@ export class Player {
       v[2] += (wz * speed - v[2]) * k;
       v[1] += (((input.jump ? 1 : 0) - (input.down ? 1 : 0)) * speed - v[1]) * k;
     } else {
-      let speed = input.sprint ? 5.6 : 4.3;
+      let speed = canSprint ? 5.6 : 4.3;
+      if (input.down && !this.inWater) speed = 1.6; // sneak
       if (this.inWater) speed *= 0.55;
-      const accel = this.onGround ? 14 : this.inWater ? 6 : 3.5;
+      const slippery = this.onGround && BLOCKS[this.groundBlock()].slippery;
+      const accel = this.onGround ? (slippery ? 1.6 : 14) : this.inWater ? 6 : 3.5;
       const k = Math.min(1, dt * accel);
       v[0] += (wx * speed - v[0]) * k;
       v[2] += (wz * speed - v[2]) * k;
@@ -99,42 +109,65 @@ export class Player {
         if (input.jump) v[1] = this.hitWall ? 6 : Math.min(v[1] + 26 * dt, 3.4);
       } else {
         v[1] -= 28 * dt;
-        if (input.jump && this.onGround) v[1] = 8.4;
+        if (input.jump && this.onGround) {
+          v[1] = 8.4;
+          this.exhaustion += this.sprinting ? 0.2 : 0.05;
+          if (this.sprinting) { v[0] += wx * 1.5; v[2] += wz * 1.5; }
+        }
       }
       v[1] = Math.max(v[1], -55);
     }
 
-    const dx = v[0] * dt, dy = v[1] * dt, dz = v[2] * dt;
-    const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) / 0.4));
-    this.onGround = false;
-    this.hitWall = false;
-    for (let i = 0; i < steps; i++) {
-      if (this.moveAxis(1, dy / steps) && dy < 0) this.onGround = true;
-      if (this.moveAxis(0, dx / steps)) this.hitWall = true;
-      if (this.moveAxis(2, dz / steps)) this.hitWall = true;
+    // Sneaking keeps you from walking off edges.
+    const before = [this.pos[0], this.pos[2]];
+    this.move(dt);
+    if (input.down && !this.fly && this.onGround && !this.inWater) {
+      const [ax, , az] = this.pos;
+      const below = (x, z) => w.getBlock(Math.floor(x), Math.floor(this.pos[1] - 0.5), Math.floor(z));
+      const supported = (x, z) => [[-0.29, -0.29], [0.29, -0.29], [-0.29, 0.29], [0.29, 0.29]].some(([ox, oz]) => BLOCKS[below(x + ox, z + oz)].solid);
+      if (!supported(ax, az)) { this.pos[0] = before[0]; this.pos[2] = before[1]; }
     }
-    if (this.fly && this.onGround && input.down) this.fly = false; // landing ends flight
-  }
-}
+    if (this.fly && this.onGround && input.down) this.fly = false;
+    if (this.fly) this.fallDist = 0;
 
-// Voxel DDA raycast. Returns { hit:[x,y,z], normal:[nx,ny,nz], id } or null.
-export function raycast(world, origin, dir, maxDist) {
-  let x = Math.floor(origin[0]), y = Math.floor(origin[1]), z = Math.floor(origin[2]);
-  const sx = Math.sign(dir[0]), sy = Math.sign(dir[1]), sz = Math.sign(dir[2]);
-  const tdx = sx ? Math.abs(1 / dir[0]) : Infinity;
-  const tdy = sy ? Math.abs(1 / dir[1]) : Infinity;
-  const tdz = sz ? Math.abs(1 / dir[2]) : Infinity;
-  let tmx = sx ? (sx > 0 ? x + 1 - origin[0] : origin[0] - x) * tdx : Infinity;
-  let tmy = sy ? (sy > 0 ? y + 1 - origin[1] : origin[1] - y) * tdy : Infinity;
-  let tmz = sz ? (sz > 0 ? z + 1 - origin[2] : origin[2] - z) * tdz : Infinity;
-  let normal = [0, 0, 0];
-  let t = 0;
-  while (t <= maxDist) {
-    const id = world.getBlock(x, y, z);
-    if (id !== B.AIR && id !== B.WATER) return { hit: [x, y, z], normal, id };
-    if (tmx < tmy && tmx < tmz) { x += sx; t = tmx; tmx += tdx; normal = [-sx, 0, 0]; }
-    else if (tmy < tmz) { y += sy; t = tmy; tmy += tdy; normal = [0, -sy, 0]; }
-    else { z += sz; t = tmz; tmz += tdz; normal = [0, 0, -sz]; }
+    const moved = Math.hypot(this.pos[0] - before[0], this.pos[2] - before[1]);
+    this.bob += moved * 1.6;
+    if (this.landedFall > 0 && this.onLand) this.onLand(this.landedFall);
+
+    this.invuln = Math.max(0, this.invuln - dt);
+    this.hurtTime = Math.max(0, this.hurtTime - dt);
+    if (!this.survival) { this.air = 10; return; }
+
+    // Fall damage
+    if (this.landedFall > 3.4) this.damage(Math.floor(this.landedFall - 3));
+    // Cactus
+    if (this.touching(B.CACTUS)) this.damage(1);
+    // Drowning
+    if (this.headInWater) {
+      this.air -= dt;
+      if (this.air <= 0) {
+        this.air = 0;
+        this.drownTimer += dt;
+        if (this.drownTimer >= 1) { this.drownTimer = 0; this.damage(2); }
+      }
+    } else {
+      this.air = Math.min(10, this.air + dt * 5);
+      this.drownTimer = 0;
+    }
+    // Hunger
+    this.exhaustion += dt * 0.008 + moved * (this.sprinting ? 0.1 : 0.01);
+    while (this.exhaustion >= 4) {
+      this.exhaustion -= 4;
+      if (this.saturation > 0) this.saturation = Math.max(0, this.saturation - 1);
+      else this.hunger = Math.max(0, this.hunger - 1);
+    }
+    if (this.hunger >= 18 && this.health < 20) {
+      this.regenTimer += dt;
+      if (this.regenTimer >= 3) { this.regenTimer = 0; this.health = Math.min(20, this.health + 1); this.exhaustion += 3; }
+    } else this.regenTimer = 0;
+    if (this.hunger <= 0) {
+      this.starveTimer += dt;
+      if (this.starveTimer >= 4) { this.starveTimer = 0; if (this.health > 1) this.damage(1); }
+    }
   }
-  return null;
 }

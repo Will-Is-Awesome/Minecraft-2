@@ -9,44 +9,97 @@
 <body>
   <canvas id="game"></canvas>
   <div id="water-overlay"></div>
+  <div id="hurt-overlay"></div>
   <div id="crosshair"></div>
   <div id="block-name"></div>
-  <div id="hotbar"></div>
+  <div id="hud">
+    <div id="stats" hidden>
+      <div class="statrow"><div></div><div id="air"></div></div>
+      <div class="statrow"><div id="hearts"></div><div id="food"></div></div>
+    </div>
+    <div id="hotbar"></div>
+  </div>
+  <div id="eat-bar" hidden><i></i></div>
   <pre id="debug" hidden></pre>
 
   <div id="menu" class="overlay">
-    <div class="panel">
+    <div class="panel" id="main-panel">
       <h1>BLOCKHAVEN</h1>
       <p class="tag">An endless voxel sandbox</p>
-      <button id="play" disabled>Generating world…</button>
-      <label class="range">Render distance <b id="rd-val">8</b>
-        <input id="rd" type="range" min="3" max="14" value="8">
-      </label>
-      <button id="newworld" class="secondary">New world</button>
-      <p class="seed">Seed <span id="seed"></span></p>
+      <button id="play" class="primary" disabled>Generating world…</button>
+      <div class="row2">
+        <button id="open-settings" class="secondary">Settings</button>
+        <button id="open-newworld" class="secondary">New world</button>
+      </div>
+      <p class="seed"><span id="world-info"></span></p>
       <div class="controls">
         <div><kbd>W A S D</kbd> move</div>
         <div><kbd>Space</kbd> jump / swim</div>
-        <div><kbd>Shift</kbd> sprint</div>
-        <div><kbd>Space</kbd>×2 or <kbd>F</kbd> fly</div>
-        <div><kbd>Left click</kbd> break</div>
-        <div><kbd>Right click</kbd> place</div>
-        <div><kbd>Middle click</kbd> pick block</div>
+        <div><kbd>Ctrl</kbd> or <kbd>R</kbd> sprint</div>
+        <div><kbd>Shift</kbd> sneak</div>
+        <div><kbd>Left click</kbd> mine / attack</div>
+        <div><kbd>Right click</kbd> place / eat</div>
+        <div><kbd>E</kbd> inventory &amp; crafting</div>
+        <div><kbd>Q</kbd> drop item</div>
         <div><kbd>1–9</kbd> / wheel select</div>
-        <div><kbd>E</kbd> block picker</div>
-        <div><kbd>F3</kbd> debug info</div>
-        <div>Flying: <kbd>Shift</kbd> down, <kbd>Ctrl</kbd> fast</div>
-        <div><kbd>Esc</kbd> pause</div>
+        <div><kbd>Middle click</kbd> pick block</div>
+        <div><kbd>F</kbd> fly (creative)</div>
+        <div><kbd>F3</kbd> debug · <kbd>F11</kbd> fullscreen</div>
       </div>
-      <p class="note">Your world saves automatically in this browser.</p>
+      <p class="note">Your world saves automatically.</p>
+    </div>
+
+    <div class="panel" id="settings-panel" hidden>
+      <h2>Settings</h2>
+      <label class="range">Render distance <b id="rd-val"></b><input id="rd" type="range" min="3" max="14"></label>
+      <label class="range">Field of view <b id="fov-val"></b><input id="fov" type="range" min="50" max="110"></label>
+      <label class="range">Mouse sensitivity <b id="sens-val"></b><input id="sens" type="range" min="10" max="300"></label>
+      <label class="range">Sound volume <b id="vol-val"></b><input id="vol" type="range" min="0" max="100"></label>
+      <label class="range">Music volume <b id="mus-val"></b><input id="mus" type="range" min="0" max="100"></label>
+      <div class="mode-row">Game mode for this world:
+        <button data-mode="survival" class="mode-btn">Survival</button>
+        <button data-mode="creative" class="mode-btn">Creative</button>
+      </div>
+      <button class="secondary back">Back</button>
+    </div>
+
+    <div class="panel" id="newworld-panel" hidden>
+      <h2>Create a new world</h2>
+      <p class="note warn">This replaces your current world.</p>
+      <div class="mode-pick">
+        <label><input type="radio" name="nw-mode" value="survival" checked><b>Survival</b><span>Gather, craft, eat and survive the night.</span></label>
+        <label><input type="radio" name="nw-mode" value="creative"><b>Creative</b><span>Unlimited blocks, flying, no danger.</span></label>
+      </div>
+      <label class="range">Seed (optional)<input id="nw-seed" type="text" placeholder="random"></label>
+      <button id="create-world" class="primary">Create world</button>
+      <button class="secondary back">Back</button>
     </div>
   </div>
 
   <div id="inventory" class="overlay" hidden>
+    <div class="panel wide">
+      <div class="inv-cols">
+        <div>
+          <h2 id="inv-title">Inventory</h2>
+          <div id="inv-grid" class="slots"></div>
+          <div id="inv-hotbar" class="slots hotrow"></div>
+        </div>
+        <div id="recipes-panel">
+          <h2>Crafting</h2>
+          <div id="recipes"></div>
+          <p class="note">Click to craft · <kbd>Shift</kbd>-click to craft all</p>
+        </div>
+      </div>
+      <p class="note">Click to pick up / place · right-click to split · <kbd>E</kbd> to close</p>
+    </div>
+  </div>
+  <div id="cursor-item"></div>
+
+  <div id="death" class="overlay" hidden>
     <div class="panel">
-      <h2>Blocks</h2>
-      <div id="inv-grid"></div>
-      <p class="note">Click a block to put it in the selected hotbar slot · <kbd>E</kbd> to close</p>
+      <h1 class="red">You fell</h1>
+      <p class="tag">Your items are safe. Try again?</p>
+      <button id="respawn" class="primary">Respawn</button>
     </div>
   </div>
 

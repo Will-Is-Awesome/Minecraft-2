@@ -1,30 +1,52 @@
-// WebGL2 renderer: chunk meshes, sun/moon, clouds and the block-selection outline.
+// WebGL2 renderer: lit chunk meshes, entities, particles, weather, sky and UI overlays.
 
 const WORLD_VS = `#version 300 es
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec2 aUV;
 layout(location=2) in float aShade;
+layout(location=3) in float aSky;
+layout(location=4) in float aBlk;
+layout(location=5) in float aAnim;
 uniform mat4 uProj, uView;
-out vec2 vUV; out float vShade; out float vDist;
+uniform float uTime;
+out vec2 vUV; out float vShade; out float vSky; out float vBlk; out float vDist; flat out int vAnim;
 void main() {
-  vec4 vp = uView * vec4(aPos, 1.0);
+  vec3 p = aPos;
+  int anim = int(aAnim + 0.5);
+  if (anim == 1) {
+    p.y += (sin(p.x * 1.3 + uTime * 1.7) + sin(p.z * 1.1 + uTime * 1.3)) * 0.035 - 0.04;
+  } else if (anim == 2) {
+    p.x += sin(uTime * 1.4 + p.y * 0.7 + p.z * 0.6) * 0.02;
+    p.z += cos(uTime * 1.2 + p.x * 0.6 + p.y * 0.5) * 0.02;
+  } else if (anim == 3) {
+    float w = uTime * 2.0 + aPos.x * 0.8 + aPos.z * 0.6;
+    p.x += sin(w) * 0.07;
+    p.z += cos(w * 0.8) * 0.05;
+  }
+  vec4 vp = uView * vec4(p, 1.0);
   gl_Position = uProj * vp;
-  vUV = aUV; vShade = aShade; vDist = length(vp.xyz);
+  vUV = aUV; vShade = aShade; vSky = aSky; vBlk = aBlk; vDist = length(vp.xyz); vAnim = anim;
 }`;
 
 const WORLD_FS = `#version 300 es
 precision highp float;
-in vec2 vUV; in float vShade; in float vDist;
+in vec2 vUV; in float vShade; in float vSky; in float vBlk; in float vDist; flat in int vAnim;
 uniform sampler2D uTex;
-uniform vec3 uFogColor; uniform vec2 uFog; uniform float uLight; uniform float uAlpha;
+uniform vec3 uFogColor; uniform vec2 uFog; uniform float uSkyMul; uniform float uAlpha;
 out vec4 outColor;
+float curve(float x) { return x / (3.0 - 2.0 * x); }
 void main() {
   vec4 c = texture(uTex, vUV);
   if (uAlpha >= 1.0 && c.a < 0.5) discard;
-  float l = vShade > 1.5 ? 1.0 : vShade * uLight;
-  vec3 col = c.rgb * l;
+  vec3 light = max(vec3(curve(vSky) * uSkyMul), curve(vBlk) * vec3(1.0, 0.84, 0.62));
+  light = max(light, vec3(0.03));
+  if (vAnim == 5) light = vec3(1.0);
+  vec3 col = c.rgb * vShade * light;
+  if (vAnim == 4) col = mix(col, vec3(1.0, 0.15, 0.1), 0.45);
   float f = clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);
-  outColor = vec4(mix(col, uFogColor, f), uAlpha);
+  float a = uAlpha < 1.0 ? uAlpha : 1.0;
+  if (vAnim == 6) a = c.a * 0.85;
+  outColor = vec4(mix(col, uFogColor, f), a);
 }`;
 
 const FLAT_VS = `#version 300 es
@@ -86,10 +108,12 @@ export function viewMatrix(yaw, pitch, eye) {
   ]);
 }
 
+const STRIDE = 9 * 4;
+
 export class Renderer {
   constructor(canvas) {
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
-    if (!gl) throw new Error('WebGL2 is not available in this browser.');
+    if (!gl) throw new Error('WebGL2 is not available.');
     this.gl = gl;
     this.canvas = canvas;
     this.world = compile(gl, WORLD_VS, WORLD_FS);
@@ -98,22 +122,25 @@ export class Renderer {
     gl.disable(gl.CULL_FACE);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
-    // Unit-cube outline for the targeted block.
     const e = 0.003, lo = -e, hi = 1 + e;
     const C = [[lo, lo, lo], [hi, lo, lo], [hi, lo, hi], [lo, lo, hi], [lo, hi, lo], [hi, hi, lo], [hi, hi, hi], [lo, hi, hi]];
     const E = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7];
-    this.outline = this.makeFlat(new Float32Array(E.flatMap((i) => C[i])), gl.STATIC_DRAW);
-    this.sky = this.makeFlat(new Float32Array(18), gl.DYNAMIC_DRAW);
-    this.clouds = this.makeFlat(new Float32Array(0), gl.DYNAMIC_DRAW);
+    this.outline = this.makeFlat(new Float32Array(E.flatMap((i) => C[i])));
+    this.sky = this.makeFlat(new Float32Array(18));
+    this.clouds = this.makeFlat(new Float32Array(0));
+    this.rain = this.makeFlat(new Float32Array(0));
+    this.bolt = this.makeFlat(new Float32Array(0));
+    this.dyn = this.makePart(new Float32Array(0), gl.DYNAMIC_DRAW); // entities, particles
+    this.crack = this.makePart(new Float32Array(0), gl.DYNAMIC_DRAW);
   }
 
-  makeFlat(data, usage) {
+  makeFlat(data) {
     const gl = this.gl;
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
     const vbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, data, usage);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
     gl.bindVertexArray(null);
@@ -127,6 +154,13 @@ export class Renderer {
     obj.count = data.length / 3;
   }
 
+  updatePart(obj, data) {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, obj.vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    obj.count = data.length / 9;
+  }
+
   setAtlas(canvas) {
     const gl = this.gl;
     this.tex = gl.createTexture();
@@ -138,22 +172,21 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
 
-  makePart(data) {
-    if (!data.length) return null;
+  makePart(data, usage) {
     const gl = this.gl;
+    if (!data.length && usage !== gl.DYNAMIC_DRAW) return null;
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
     const vbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 24, 12);
-    gl.enableVertexAttribArray(2);
-    gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 24, 20);
+    gl.bufferData(gl.ARRAY_BUFFER, data, usage || gl.STATIC_DRAW);
+    const attrs = [[0, 3, 0], [1, 2, 12], [2, 1, 20], [3, 1, 24], [4, 1, 28], [5, 1, 32]];
+    for (const [loc, size, off] of attrs) {
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, STRIDE, off);
+    }
     gl.bindVertexArray(null);
-    return { vao, vbo, count: data.length / 6 };
+    return { vao, vbo, count: data.length / 9 };
   }
 
   freePart(part) {
@@ -184,13 +217,11 @@ export class Renderer {
     this.gl.viewport(0, 0, w, h);
   }
 
-  // s: { proj, view, eye, sky, fog:[near,far], light, chunks, target, sunDir, sunColor, moonColor, cloudData, cloudColor }
   render(s) {
     const gl = this.gl;
     gl.clearColor(s.sky[0], s.sky[1], s.sky[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    // Sun and moon, drawn far away relative to the camera.
     const F = this.flat;
     gl.useProgram(F.p);
     gl.uniformMatrix4fv(F.u.uProj, false, s.proj);
@@ -200,6 +231,7 @@ export class Renderer {
     gl.depthMask(false);
     gl.enable(gl.BLEND);
     for (const [dir, color, size] of [[s.sunDir, s.sunColor, 34], [s.sunDir.map((v) => -v), s.moonColor, 22]]) {
+      if (color[3] <= 0.01) continue;
       this.updateFlat(this.sky, billboard(dir, 400, size));
       gl.uniform4fv(F.u.uColor, color);
       gl.bindVertexArray(this.sky.vao);
@@ -208,14 +240,14 @@ export class Renderer {
     gl.disable(gl.BLEND);
     gl.depthMask(true);
 
-    // Opaque + cutout geometry.
     const W = this.world;
     gl.useProgram(W.p);
     gl.uniformMatrix4fv(W.u.uProj, false, s.proj);
     gl.uniformMatrix4fv(W.u.uView, false, s.view);
     gl.uniform3fv(W.u.uFogColor, s.sky);
     gl.uniform2fv(W.u.uFog, s.fog);
-    gl.uniform1f(W.u.uLight, s.light);
+    gl.uniform1f(W.u.uSkyMul, s.skyMul);
+    gl.uniform1f(W.u.uTime, s.time);
     gl.uniform1f(W.u.uAlpha, 1);
     gl.uniform1i(W.u.uTex, 0);
     gl.activeTexture(gl.TEXTURE0);
@@ -233,9 +265,28 @@ export class Renderer {
       }
     }
 
-    // Selection outline.
+    // Entities, items and particles
+    if (s.dynData && s.dynData.length) {
+      this.updatePart(this.dyn, s.dynData);
+      gl.bindVertexArray(this.dyn.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, this.dyn.count);
+    }
+
+    // Mining cracks
+    if (s.crackData) {
+      this.updatePart(this.crack, s.crackData);
+      gl.enable(gl.BLEND);
+      gl.depthMask(false);
+      gl.uniform1f(W.u.uAlpha, 0.999);
+      gl.bindVertexArray(this.crack.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, this.crack.count);
+      gl.uniform1f(W.u.uAlpha, 1);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+
+    gl.useProgram(F.p);
     if (s.target) {
-      gl.useProgram(F.p);
       gl.uniform3f(F.u.uOffset, s.target[0], s.target[1], s.target[2]);
       gl.uniform4f(F.u.uColor, 0.05, 0.05, 0.05, 1);
       gl.uniform2f(F.u.uFog, 0, 0);
@@ -243,10 +294,16 @@ export class Renderer {
       gl.drawArrays(gl.LINES, 0, this.outline.count);
     }
 
-    // Clouds and water (translucent).
     gl.enable(gl.BLEND);
+    if (s.boltData) {
+      this.updateFlat(this.bolt, s.boltData);
+      gl.uniform3f(F.u.uOffset, 0, 0, 0);
+      gl.uniform4f(F.u.uColor, 0.92, 0.95, 1, 0.95);
+      gl.uniform2f(F.u.uFog, 0, 0);
+      gl.bindVertexArray(this.bolt.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, this.bolt.count);
+    }
     if (s.cloudData) {
-      gl.useProgram(F.p);
       this.updateFlat(this.clouds, s.cloudData);
       gl.uniform3f(F.u.uOffset, 0, 0, 0);
       gl.uniform4fv(F.u.uColor, s.cloudColor);
@@ -254,6 +311,7 @@ export class Renderer {
       gl.bindVertexArray(this.clouds.vao);
       gl.drawArrays(gl.TRIANGLES, 0, this.clouds.count);
     }
+
     gl.useProgram(W.p);
     gl.uniform1f(W.u.uAlpha, 0.74);
     gl.depthMask(false);
@@ -262,6 +320,16 @@ export class Renderer {
       gl.bindVertexArray(part.vao);
       gl.drawArrays(gl.TRIANGLES, 0, part.count);
     }
+
+    if (s.rainData && s.rainData.length) {
+      gl.useProgram(F.p);
+      this.updateFlat(this.rain, s.rainData);
+      gl.uniform3f(F.u.uOffset, 0, 0, 0);
+      gl.uniform4fv(F.u.uColor, s.rainColor);
+      gl.uniform2f(F.u.uFog, 0, 0);
+      gl.bindVertexArray(this.rain.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, this.rain.count);
+    }
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     gl.bindVertexArray(null);
@@ -269,7 +337,6 @@ export class Renderer {
 }
 
 function billboard(dir, dist, size) {
-  // Build a square facing the origin, centered at dir*dist.
   const n = Math.hypot(dir[0], dir[1], dir[2]);
   const d = dir.map((v) => v / n);
   let up = Math.abs(d[1]) > 0.99 ? [1, 0, 0] : [0, 1, 0];

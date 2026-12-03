@@ -1,15 +1,16 @@
-// Turns chunk voxel data into vertex arrays with per-vertex ambient occlusion
-// and a cheap "sky exposure" shadow term.
-import { CS, WH, idx } from './world.js';
-import { BLOCKS, B, OPAQUE, OCCLUDES } from './blocks.js';
+// Turns chunk voxel data into vertex arrays with smooth lighting, ambient
+// occlusion, cross-shaped plants, torches and variable-height water.
+// Vertex layout (9 floats): x y z  u v  shade  sky block  anim
+import { CS, WH, idx } from './consts.js';
+import { BLOCKS, B, OPAQUE, OCCLUDES, LIGHT_OP, isWater, waterLevel } from './blocks.js';
 
-const PW = CS + 2;          // padded width
-const PH = WH + 2;          // padded height
+const PW = CS + 2;
+const PH = WH + 2;
 const P = new Uint8Array(PW * PW * PH);
-const topOpaque = new Int16Array(PW * PW);
-const topAny = new Int16Array(PW * PW);
+const L = new Uint8Array(PW * PW * PH);
 const pi = (x, y, z) => ((y + 1) * PW + (z + 1)) * PW + (x + 1);
 const DY = PW * PW, DZ = PW;
+export const STRIDE = 9;
 
 // Each corner: [x, y, z, u, v]  (v = 0 is the top of the texture)
 const FACES = [
@@ -20,8 +21,8 @@ const FACES = [
   { n: [0, 0, 1], s: 0.65, c: [[0, 1, 1, 0, 0], [1, 1, 1, 1, 0], [1, 0, 1, 1, 1], [0, 0, 1, 0, 1]] },
   { n: [0, 0, -1], s: 0.65, c: [[1, 1, 0, 0, 0], [0, 1, 0, 1, 0], [0, 0, 0, 1, 1], [1, 0, 0, 0, 1]] },
 ];
+export { FACES };
 
-// Precompute padded-index offsets for the neighbor and AO samples.
 const toD = (v) => v[0] + v[2] * DZ + v[1] * DY;
 for (const f of FACES) {
   f.nd = toD(f.n);
@@ -31,94 +32,147 @@ for (const f of FACES) {
     const eu = [0, 0, 0], ew = [0, 0, 0];
     eu[u] = c[u] ? 1 : -1;
     ew[w] = c[w] ? 1 : -1;
-    const s1 = f.n.map((v, k) => v + eu[k]);
-    const s2 = f.n.map((v, k) => v + ew[k]);
-    const cc = f.n.map((v, k) => v + eu[k] + ew[k]);
-    return [toD(s1), toD(s2), toD(cc)];
+    return [
+      toD(f.n.map((v, k) => v + eu[k])),
+      toD(f.n.map((v, k) => v + ew[k])),
+      toD(f.n.map((v, k) => v + eu[k] + ew[k])),
+    ];
   });
 }
-const AO_CURVE = [0.42, 0.62, 0.8, 1.0];
+const AO_CURVE = [0.5, 0.68, 0.84, 1.0];
 const EPS = 0.01;
+const QUAD = [0, 1, 2, 0, 2, 3];
+const QUAD_FLIP = [1, 2, 3, 1, 3, 0];
+
+const uvx = (tile, px) => ((tile % 16) * 16 + px) / 256;
+const uvy = (tile, px) => (Math.floor(tile / 16) * 16 + px) / 256;
 
 export function buildMesh(world, cx, cz) {
   const near = [];
   for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) near.push(world.getChunk(cx + dx, cz + dz));
 
-  // Fill padded block array + heightmaps.
+  let maxY = 0;
   for (let pz = -1; pz <= CS; pz++) for (let px = -1; px <= CS; px++) {
     const ncx = px < 0 ? 0 : px >= CS ? 2 : 1;
     const ncz = pz < 0 ? 0 : pz >= CS ? 2 : 1;
     const ch = near[ncz * 3 + ncx];
     const lx = px - (ncx - 1) * CS, lz = pz - (ncz - 1) * CS;
-    P[pi(px, -1, pz)] = B.BEDROCK;
-    P[pi(px, WH, pz)] = B.AIR;
-    let tO = -1, tA = -1;
-    for (let y = WH - 1; y >= 0; y--) {
-      const b = ch ? ch.data[idx(lx, y, lz)] : B.STONE;
-      P[pi(px, y, pz)] = b;
-      if (tA < 0 && b !== B.AIR && b !== B.WATER && b !== B.GLASS) tA = y;
-      if (tO < 0 && OPAQUE[b]) tO = y;
+    P[pi(px, -1, pz)] = B.BEDROCK; L[pi(px, -1, pz)] = 0;
+    P[pi(px, WH, pz)] = B.AIR; L[pi(px, WH, pz)] = 0xf0;
+    for (let y = 0; y < WH; y++) {
+      const p = pi(px, y, pz);
+      if (ch) {
+        const i = idx(lx, y, lz);
+        const b = ch.data[i];
+        P[p] = b;
+        L[p] = ch.light[i];
+        if (b && y > maxY && px >= 0 && px < CS && pz >= 0 && pz < CS) maxY = y;
+      } else { P[p] = B.STONE; L[p] = 0; }
     }
-    const col = (pz + 1) * PW + (px + 1);
-    topOpaque[col] = tO;
-    topAny[col] = tA;
   }
 
   const solid = [];
   const water = [];
   const ox = cx * CS, oz = cz * CS;
-  const light = [0, 0, 0, 0];
-  const aos = [0, 0, 0, 0];
+  const sky = [0, 0, 0, 0], blk = [0, 0, 0, 0], shade = [0, 0, 0, 0], aos = [0, 0, 0, 0];
 
-  for (let y = 0; y < WH; y++) for (let z = 0; z < CS; z++) for (let x = 0; x < CS; x++) {
+  const vert = (out, x, y, z, u, v, s, sk, bl, an) => out.push(x, y, z, u, v, s, sk, bl, an);
+
+  for (let y = 0; y <= Math.min(maxY, WH - 1); y++) for (let z = 0; z < CS; z++) for (let x = 0; x < CS; x++) {
     const p = pi(x, y, z);
     const id = P[p];
     if (id === B.AIR) continue;
     const def = BLOCKS[id];
-    const isWater = id === B.WATER;
-    const waterTop = isWater && P[p + DY] !== B.WATER;
-    const out = isWater ? water : solid;
+    const wx = ox + x, wz = oz + z;
 
+    if (def.shape === 'cross') {
+      const l = L[p];
+      const sk = (l >> 4) / 15, bl = (l & 15) / 15;
+      const t = def.side;
+      const quads = [[0.15, 0.15, 0.85, 0.85], [0.15, 0.85, 0.85, 0.15]];
+      for (const [ax, az, bx, bz] of quads) {
+        const c = [[ax, 1, az, 0, 0], [bx, 1, bz, 16, 0], [bx, 0, bz, 16, 16], [ax, 0, az, 0, 16]];
+        for (const k of QUAD) {
+          const q = c[k];
+          vert(solid, wx + q[0], y + q[1], wz + q[2], uvx(t, q[3] ? 16 - EPS : EPS), uvy(t, q[4] ? 16 - EPS : EPS), 0.95, sk, bl, q[1] ? 3 : 0);
+        }
+      }
+      continue;
+    }
+
+    if (def.shape === 'torch') {
+      const l = L[p];
+      const sk = (l >> 4) / 15;
+      const t = def.side;
+      const x0 = 7 / 16, x1 = 9 / 16, h = 10 / 16;
+      for (let fi = 0; fi < 5; fi++) {
+        if (fi === 3) continue;
+        const f = FACES[fi];
+        for (const k of QUAD) {
+          const c = f.c[k];
+          const vx = c[0] ? x1 : x0, vz = c[2] ? x1 : x0, vy = c[1] ? h : 0;
+          let u, v;
+          if (fi === 2) { u = uvx(t, c[3] ? 9 - EPS : 7 + EPS); v = uvy(t, c[4] ? 8 - EPS : 6 + EPS); }
+          else { u = uvx(t, c[3] ? 9 - EPS : 7 + EPS); v = uvy(t, c[4] ? 16 - EPS : 6 + EPS); }
+          vert(solid, wx + vx, y + vy, wz + vz, u, v, f.s, sk, 1, 0);
+        }
+      }
+      continue;
+    }
+
+    if (def.shape === 'fluid') {
+      const above = P[p + DY];
+      const lvl = waterLevel(id);
+      const hTop = isWater(above) ? 1 : lvl === 8 ? 0.875 : Math.max(0.12, (lvl / 8) * 0.875);
+      for (let fi = 0; fi < 6; fi++) {
+        const f = FACES[fi];
+        const nb = P[p + f.nd];
+        let vis = !isWater(nb) && !OPAQUE[nb];
+        if (fi === 2 && hTop < 1 && !isWater(nb)) vis = true;
+        if (!vis) continue;
+        const nl = L[p + f.nd] || L[p];
+        const sk = (nl >> 4) / 15, bl = (nl & 15) / 15;
+        const t = def.top;
+        for (const k of QUAD) {
+          const c = f.c[k];
+          const vy = c[1] ? hTop : 0;
+          vert(water, wx + c[0], y + vy, wz + c[2],
+            uvx(t, c[3] ? 16 - EPS : EPS), uvy(t, c[4] ? 16 - EPS : EPS), f.s, sk, bl, fi === 2 && c[1] && hTop < 1 ? 1 : 0);
+        }
+      }
+      continue;
+    }
+
+    // Cubes
+    const anim = def.cutout ? 2 : 0;
     for (let fi = 0; fi < 6; fi++) {
       const f = FACES[fi];
       const nb = P[p + f.nd];
-      if (isWater) {
-        if (nb === B.WATER || OPAQUE[nb]) continue;
-      } else if (OPAQUE[nb] || (nb === id && !def.cutout)) continue;
-
+      if (OPAQUE[nb] || (nb === id && !def.cutout)) continue;
       const tile = fi === 2 ? def.top : fi === 3 ? def.bottom : def.side;
-      const tu = (tile % 16) * 16, tv = Math.floor(tile / 16) * 16;
-
-      // Sky-exposure shadow from the neighbor cell's column.
-      const nx = x + f.n[0], ny = y + f.n[1], nz = z + f.n[2];
-      const col = (nz + 1) * PW + (nx + 1);
-      let sh = 1;
-      if (ny < topOpaque[col]) sh = Math.max(0.1, 0.62 - (topOpaque[col] - ny) * 0.045);
-      else if (ny < topAny[col]) sh = 0.72;
-
+      const pn = p + f.nd;
       for (let k = 0; k < 4; k++) {
-        let ao = 3;
-        if (!isWater) {
-          const o = f.ao[k];
-          const s1 = OCCLUDES[P[p + o[0]]], s2 = OCCLUDES[P[p + o[1]]], c = OCCLUDES[P[p + o[2]]];
-          ao = s1 && s2 ? 0 : 3 - (s1 + s2 + c);
-        }
+        const o = f.ao[k];
+        const a1 = p + o[0], a2 = p + o[1], a3 = p + o[2];
+        const s1 = OCCLUDES[P[a1]], s2 = OCCLUDES[P[a2]], cc = OCCLUDES[P[a3]];
+        const ao = s1 && s2 ? 0 : 3 - (s1 + s2 + cc);
         aos[k] = ao;
-        light[k] = def.emissive ? 2.0 : f.s * AO_CURVE[ao] * sh;
+        // Smooth light: average the transparent cells touching this corner.
+        let ss = 0, sb = 0, n = 0;
+        const add = (q) => { if (LIGHT_OP[P[q]] < 15) { const l = L[q]; ss += l >> 4; sb += l & 15; n++; } };
+        add(pn); add(a1); add(a2);
+        if (!(s1 && s2)) add(a3);
+        if (!n) { const l = L[pn]; ss = l >> 4; sb = l & 15; n = 1; }
+        sky[k] = ss / n / 15;
+        blk[k] = sb / n / 15;
+        shade[k] = f.s * AO_CURVE[ao];
       }
-
-      const order = aos[0] + aos[2] < aos[1] + aos[3] ? [1, 2, 3, 1, 3, 0] : [0, 1, 2, 0, 2, 3];
+      const order = aos[0] + aos[2] < aos[1] + aos[3] ? QUAD_FLIP : QUAD;
       for (let q = 0; q < 6; q++) {
         const k = order[q];
         const c = f.c[k];
-        out.push(
-          ox + x + c[0],
-          y + (waterTop && c[1] === 1 ? 0.875 : c[1]),
-          oz + z + c[2],
-          (tu + (c[3] ? 16 - EPS : EPS)) / 256,
-          (tv + (c[4] ? 16 - EPS : EPS)) / 256,
-          light[k],
-        );
+        vert(solid, wx + c[0], y + c[1], wz + c[2],
+          uvx(tile, c[3] ? 16 - EPS : EPS), uvy(tile, c[4] ? 16 - EPS : EPS), shade[k], sky[k], blk[k], anim);
       }
     }
   }

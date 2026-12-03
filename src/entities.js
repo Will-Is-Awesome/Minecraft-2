@@ -1,0 +1,374 @@
+// Creatures (Bramblebuck, Hollow), dropped items and block particles.
+import { Body, rayBox } from './physics.js';
+import { B, BLOCKS, T, SOLID, isWater } from './blocks.js';
+import { I, ITEMS } from './items.js';
+import { FACES } from './mesher.js';
+
+const U = 1 / 16;
+
+// Box model parts in 1/16 block units. Front of the model faces -Z.
+const MODELS = {
+  buck: [
+    { box: [-4, 9, -9, 4, 17, 9], t: { top: T.BUCK_HIDE, bottom: T.BUCK_BELLY, side: T.BUCK_HIDE } },
+    { box: [-4, 0, -8, -1, 9, -5], t: { all: T.BUCK_HIDE }, pivot: [-2.5, 9, -6.5], swing: 1 },
+    { box: [1, 0, -8, 4, 9, -5], t: { all: T.BUCK_HIDE }, pivot: [2.5, 9, -6.5], swing: -1 },
+    { box: [-4, 0, 5, -1, 9, 8], t: { all: T.BUCK_HIDE }, pivot: [-2.5, 9, 6.5], swing: -1 },
+    { box: [1, 0, 5, 4, 9, 8], t: { all: T.BUCK_HIDE }, pivot: [2.5, 9, 6.5], swing: 1 },
+    { box: [-2, 14, -12, 2, 21, -7], t: { all: T.BUCK_HIDE } },
+    { box: [-3, 18, -17, 3, 24, -10], t: { front: T.BUCK_FACE, all: T.BUCK_HIDE } },
+    { box: [-4, 24, -14, -3, 30, -13], t: { all: T.ANTLER } },
+    { box: [3, 24, -14, 4, 30, -13], t: { all: T.ANTLER } },
+    { box: [-7, 28, -14, -3, 29, -13], t: { all: T.ANTLER } },
+    { box: [3, 28, -14, 7, 29, -13], t: { all: T.ANTLER } },
+  ],
+  hollow: [
+    { box: [-4, 0, -2, -0.5, 12, 2], t: { all: T.HOLLOW_SKIN }, pivot: [-2, 12, 0], swing: 1 },
+    { box: [0.5, 0, -2, 4, 12, 2], t: { all: T.HOLLOW_SKIN }, pivot: [2, 12, 0], swing: -1 },
+    { box: [-4, 12, -2, 4, 24, 2], t: { all: T.HOLLOW_SKIN } },
+    { box: [-7, 12, -2, -4, 24, 2], t: { all: T.HOLLOW_SKIN }, pivot: [-5.5, 22, 0], swing: 0.3, base: 1.4 },
+    { box: [4, 12, -2, 7, 24, 2], t: { all: T.HOLLOW_SKIN }, pivot: [5.5, 22, 0], swing: -0.3, base: 1.4 },
+    { box: [-4, 24, -4, 4, 32, 4], t: { front: T.HOLLOW_FACE, all: T.HOLLOW_SKIN }, glowFront: true },
+  ],
+};
+
+export const MOB_TYPES = {
+  buck: { name: 'Bramblebuck', half: 0.45, height: 1.4, health: 10, speed: 2.2, hostile: false, model: 'buck' },
+  hollow: { name: 'Hollow', half: 0.3, height: 1.95, health: 20, speed: 3.0, hostile: true, model: 'hollow' },
+};
+
+let nextId = 1;
+
+export class Mob extends Body {
+  constructor(world, type, x, y, z) {
+    const t = MOB_TYPES[type];
+    super(world, t.half, t.height);
+    this.id = nextId++;
+    this.type = type;
+    this.def = t;
+    this.pos = [x, y, z];
+    this.health = t.health;
+    this.yaw = Math.random() * Math.PI * 2;
+    this.walk = 0;
+    this.hurtTime = 0;
+    this.attackCd = 0;
+    this.think = 0;
+    this.dir = [0, 0];
+    this.fleeTime = 0;
+    this.soundTimer = 3 + Math.random() * 10;
+  }
+}
+
+export class EntityManager {
+  constructor(world, player, audio) {
+    this.world = world;
+    this.player = player;
+    this.audio = audio;
+    this.mobs = [];
+    this.items = [];
+    this.particles = [];
+    this.spawnTimer = 0;
+    this.onPickup = null;   // (id, count, dur) -> leftover
+    this.onPlayerHit = null;
+  }
+
+  spawnItem(id, count, x, y, z, dur) {
+    if (count <= 0) return;
+    const body = new Body(this.world, 0.125, 0.25);
+    body.pos = [x, y, z];
+    body.vel = [(Math.random() - 0.5) * 3, 4, (Math.random() - 0.5) * 3];
+    this.items.push({ id, count, dur, body, age: 0, spin: Math.random() * 6 });
+  }
+
+  spawnParticles(blockId, x, y, z, n = 14) {
+    const def = BLOCKS[blockId];
+    const tile = def.side ?? T.DIRT;
+    for (let i = 0; i < n; i++) {
+      this.particles.push({
+        pos: [x + Math.random(), y + Math.random(), z + Math.random()],
+        vel: [(Math.random() - 0.5) * 4, Math.random() * 4, (Math.random() - 0.5) * 4],
+        life: 0.5 + Math.random() * 0.5,
+        tile, u: Math.floor(Math.random() * 12), v: Math.floor(Math.random() * 12),
+      });
+    }
+  }
+
+  spawnMob(type, x, y, z) {
+    const m = new Mob(this.world, type, x, y, z);
+    if (m.collides()) return null;
+    this.mobs.push(m);
+    return m;
+  }
+
+  // Nearest creature hit by a ray within maxDist.
+  hitTest(o, d, maxDist) {
+    let best = null;
+    for (const m of this.mobs) {
+      const h = m.half;
+      const t = rayBox(o, d, [m.pos[0] - h, m.pos[1], m.pos[2] - h], [m.pos[0] + h, m.pos[1] + m.height, m.pos[2] + h]);
+      if (t !== null && t <= maxDist && (!best || t < best.t)) best = { mob: m, t };
+    }
+    return best;
+  }
+
+  hurtMob(m, dmg, from) {
+    m.health -= dmg;
+    m.hurtTime = 0.35;
+    const dx = m.pos[0] - from[0], dz = m.pos[2] - from[2];
+    const l = Math.hypot(dx, dz) || 1;
+    m.vel[0] += (dx / l) * 7;
+    m.vel[2] += (dz / l) * 7;
+    m.vel[1] = 5;
+    m.fleeTime = 5;
+    this.audio.play(m.def.hostile ? 'hollowHurt' : 'buckHurt', { pos: m.pos });
+    if (m.health <= 0) this.killMob(m);
+  }
+
+  killMob(m) {
+    this.mobs.splice(this.mobs.indexOf(m), 1);
+    const [x, y, z] = m.pos;
+    if (m.type === 'buck') this.spawnItem(I.MEAT_RAW, 1 + Math.floor(Math.random() * 2), x, y + 0.5, z);
+    if (m.type === 'hollow') {
+      if (Math.random() < 0.6) this.spawnItem(I.ESSENCE, 1, x, y + 0.8, z);
+      if (Math.random() < 0.3) this.spawnItem(I.COAL, 1, x, y + 0.8, z);
+    }
+    for (let i = 0; i < 3; i++) this.spawnParticles(m.type === 'buck' ? B.DIRT : B.COAL_ORE, x - 0.5, y + i * 0.5, z - 0.5, 6);
+  }
+
+  update(dt, ctx) {
+    const p = this.player;
+    // ---- Spawning ----
+    this.spawnTimer -= dt;
+    if (this.spawnTimer <= 0) {
+      this.spawnTimer = 1;
+      this.trySpawn(ctx);
+    }
+
+    // ---- Creatures ----
+    for (let i = this.mobs.length - 1; i >= 0; i--) {
+      const m = this.mobs[i];
+      const dx = p.pos[0] - m.pos[0], dz = p.pos[2] - m.pos[2], dy = p.pos[1] - m.pos[1];
+      const dist = Math.hypot(dx, dz);
+      if (dist > 96 || m.pos[1] < -20 || !this.world.getChunk(Math.floor(m.pos[0]) >> 4, Math.floor(m.pos[2]) >> 4)) {
+        this.mobs.splice(i, 1);
+        continue;
+      }
+      m.updateWater();
+      m.hurtTime = Math.max(0, m.hurtTime - dt);
+      m.attackCd = Math.max(0, m.attackCd - dt);
+      m.fleeTime = Math.max(0, m.fleeTime - dt);
+      m.think -= dt;
+      let speed = m.def.speed;
+      let mx = 0, mz = 0;
+      const chasing = m.def.hostile && p.survival && !p.dead && dist < 24 && Math.abs(dy) < 12;
+      if (chasing) {
+        mx = dx / (dist || 1); mz = dz / (dist || 1);
+        if (dist < 1.3 && Math.abs(dy) < 1.6 && m.attackCd <= 0) {
+          m.attackCd = 1;
+          p.damage(3, [mx, 0, mz]);
+          this.audio.play('hollowAttack', { pos: m.pos });
+        }
+        if (dist < 0.9) { mx = 0; mz = 0; }
+      } else if (m.fleeTime > 0 && !m.def.hostile) {
+        mx = -dx / (dist || 1); mz = -dz / (dist || 1);
+        speed *= 1.8;
+      } else {
+        if (m.think <= 0) {
+          m.think = 2 + Math.random() * 4;
+          if (Math.random() < 0.55) { const a = Math.random() * Math.PI * 2; m.dir = [Math.sin(a), Math.cos(a)]; }
+          else m.dir = [0, 0];
+        }
+        [mx, mz] = m.dir;
+        speed *= 0.5;
+      }
+      const k = Math.min(1, dt * (m.onGround ? 10 : 2));
+      m.vel[0] += (mx * speed - m.vel[0]) * k;
+      m.vel[2] += (mz * speed - m.vel[2]) * k;
+      if (m.inWater) { m.vel[1] = Math.min(m.vel[1] + 24 * dt, 2.5); }
+      else m.vel[1] -= 28 * dt;
+      if (m.hitWall && m.onGround && (mx || mz)) m.vel[1] = 7.8;
+      m.move(dt);
+      const hs = Math.hypot(m.vel[0], m.vel[2]);
+      m.walk += hs * dt * 3.2;
+      if (mx || mz) {
+        const target = Math.atan2(-mx, -mz);
+        let diff = target - m.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        m.yaw += diff * Math.min(1, dt * 8);
+      }
+      // Hollows dissolve in sunlight
+      if (m.def.hostile && ctx.day > 0.6) {
+        const l = this.world.getLight(Math.floor(m.pos[0]), Math.floor(m.pos[1] + 1.6), Math.floor(m.pos[2]));
+        if (l.sky >= 13) {
+          m.health -= dt * 3;
+          if (Math.random() < dt * 8) this.spawnParticles(B.COAL_ORE, m.pos[0] - 0.5, m.pos[1] + 1, m.pos[2] - 0.5, 1);
+          if (m.health <= 0) { this.mobs.splice(this.mobs.indexOf(m), 1); continue; }
+        }
+      }
+      m.soundTimer -= dt;
+      if (m.soundTimer <= 0) {
+        m.soundTimer = 6 + Math.random() * 12;
+        if (dist < 32) this.audio.play(m.def.hostile ? 'hollowIdle' : 'buckIdle', { pos: m.pos });
+      }
+    }
+
+    // ---- Items ----
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const it = this.items[i];
+      it.age += dt;
+      const b = it.body;
+      b.updateWater();
+      if (b.inWater) b.vel[1] = Math.min(b.vel[1] + 20 * dt, 1.5);
+      else b.vel[1] -= 20 * dt;
+      const fr = b.onGround ? Math.max(0, 1 - 8 * dt) : 1;
+      b.vel[0] *= fr; b.vel[2] *= fr;
+      b.move(dt);
+      if (it.age > 300 || b.pos[1] < -20) { this.items.splice(i, 1); continue; }
+      const dd = Math.hypot(p.pos[0] - b.pos[0], p.pos[1] + 0.8 - b.pos[1], p.pos[2] - b.pos[2]);
+      if (it.age > 0.6 && !p.dead && dd < 1.7 && this.onPickup) {
+        const left = this.onPickup(it.id, it.count, it.dur);
+        if (left < it.count) this.audio.play('pop');
+        if (left <= 0) this.items.splice(i, 1);
+        else it.count = left;
+      }
+    }
+
+    // ---- Particles ----
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const q = this.particles[i];
+      q.life -= dt;
+      if (q.life <= 0) { this.particles.splice(i, 1); continue; }
+      q.vel[1] -= 18 * dt;
+      for (let a = 0; a < 3; a++) q.pos[a] += q.vel[a] * dt;
+      if (SOLID[this.world.getBlock(Math.floor(q.pos[0]), Math.floor(q.pos[1]), Math.floor(q.pos[2]))]) {
+        q.pos[1] = Math.floor(q.pos[1]) + 1.01; q.vel = [0, 0, 0];
+      }
+    }
+  }
+
+  trySpawn(ctx) {
+    const p = this.player;
+    const w = this.world;
+    const passive = this.mobs.filter((m) => !m.def.hostile).length;
+    const hostile = this.mobs.length - passive;
+    const pick = (rmin, rmax) => {
+      const a = Math.random() * Math.PI * 2, r = rmin + Math.random() * (rmax - rmin);
+      return [Math.floor(p.pos[0] + Math.sin(a) * r), Math.floor(p.pos[2] + Math.cos(a) * r)];
+    };
+    const ready = (x, z) => { const c = w.getChunk(x >> 4, z >> 4); return c && c.mesh; };
+    if (passive < 10 && Math.random() < 0.4) {
+      const [x, z] = pick(24, 56);
+      if (ready(x, z)) {
+        const y = w.topSolidY(x, z);
+        if (w.getBlock(x, y, z) === B.GRASS && w.getLight(x, y + 1, z).sky >= 12) {
+          const n = 1 + Math.floor(Math.random() * 3);
+          for (let i = 0; i < n; i++) this.spawnMob('buck', x + 0.5 + Math.random() * 2, y + 1.01, z + 0.5 + Math.random() * 2);
+        }
+      }
+    }
+    if (p.survival && hostile < 10) {
+      for (let tries = 0; tries < 3; tries++) {
+        const [x, z] = pick(18, 44);
+        if (!ready(x, z)) continue;
+        // Random height near the player: caves count too.
+        const y = Math.floor(p.pos[1]) + Math.floor(Math.random() * 24) - 12;
+        let sy = -1;
+        for (let k = y; k > y - 12 && k > 1; k--) {
+          if (SOLID[w.getBlock(x, k - 1, z)] && !SOLID[w.getBlock(x, k, z)] && !SOLID[w.getBlock(x, k + 1, z)] && !isWater(w.getBlock(x, k, z))) { sy = k; break; }
+        }
+        if (sy < 0) continue;
+        const l = w.getLight(x, sy, z);
+        const eff = Math.max(l.sky * ctx.day, l.block);
+        if (eff <= 5) { this.spawnMob('hollow', x + 0.5, sy + 0.01, z + 0.5); break; }
+      }
+    }
+  }
+
+  // ---------- Geometry (world vertex format) ----------
+  buildMesh(camYaw) {
+    const out = [];
+    const v = (x, y, z, u, vv, s, sk, bl, an) => out.push(x, y, z, u, vv, s, sk, bl, an);
+    const tu = (t, px) => ((t % 16) * 16 + px) / 256;
+    const tv = (t, px) => (Math.floor(t / 16) * 16 + px) / 256;
+    const lightAt = (x, y, z) => {
+      const l = this.world.getLight(Math.floor(x), Math.floor(y), Math.floor(z));
+      return [l.sky / 15, l.block / 15];
+    };
+
+    // Box helper: corner transform fn(local [x,y,z]) -> world
+    const box = (min, max, tiles, xf, sk, bl, anim, glowFront) => {
+      for (let fi = 0; fi < 6; fi++) {
+        const f = FACES[fi];
+        const tile = fi === 5 && tiles.front !== undefined ? tiles.front
+          : fi === 2 ? (tiles.top ?? tiles.all ?? tiles.side) : fi === 3 ? (tiles.bottom ?? tiles.all ?? tiles.side) : (tiles.side ?? tiles.all);
+        const an = glowFront && fi === 5 ? 5 : anim;
+        for (const k of [0, 1, 2, 0, 2, 3]) {
+          const c = f.c[k];
+          const lp = [c[0] ? max[0] : min[0], c[1] ? max[1] : min[1], c[2] ? max[2] : min[2]];
+          const wp = xf(lp);
+          v(wp[0], wp[1], wp[2], tu(tile, c[3] ? 15.99 : 0.01), tv(tile, c[4] ? 15.99 : 0.01), f.s, sk, bl, an);
+        }
+      }
+    };
+
+    for (const m of this.mobs) {
+      const [sk, bl] = lightAt(m.pos[0], m.pos[1] + 1, m.pos[2]);
+      const cy = Math.cos(m.yaw), sy = Math.sin(m.yaw);
+      const anim = m.hurtTime > 0 ? 4 : 0;
+      const swingAmt = Math.min(1, Math.hypot(m.vel[0], m.vel[2]) / 2);
+      for (const part of MODELS[m.def.model]) {
+        const [x0, y0, z0, x1, y1, z1] = part.box;
+        let ang = 0;
+        if (part.pivot) ang = (part.base || 0) + Math.sin(m.walk) * 0.7 * swingAmt * (part.swing || 0);
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        const xf = (lp) => {
+          let [x, y, z] = lp;
+          if (part.pivot) {
+            const py = part.pivot[1], pz = part.pivot[2];
+            const yy = y - py, zz = z - pz;
+            y = py + yy * ca - zz * sa;
+            z = pz + yy * sa + zz * ca;
+          }
+          x *= U; y *= U; z *= U;
+          return [m.pos[0] + x * cy + z * sy, m.pos[1] + y, m.pos[2] - x * sy + z * cy];
+        };
+        box([x0, y0, z0], [x1, y1, z1], part.t, xf, sk, bl, anim, part.glowFront);
+      }
+    }
+
+    const rx = Math.cos(camYaw), rz = -Math.sin(camYaw);
+    for (const it of this.items) {
+      const b = it.body;
+      const [sk, bl] = lightAt(b.pos[0], b.pos[1] + 0.2, b.pos[2]);
+      const bob = Math.sin(it.age * 3) * 0.06 + 0.12;
+      const isBlock = it.id < 256 && BLOCKS[it.id].shape === 'cube';
+      if (isBlock) {
+        const a = it.age * 1.8 + it.spin, ca = Math.cos(a), sa = Math.sin(a);
+        const def = BLOCKS[it.id];
+        box([-0.125, 0, -0.125], [0.125, 0.25, 0.125], { top: def.top, bottom: def.bottom, side: def.side },
+          ([x, y, z]) => [b.pos[0] + x * ca + z * sa, b.pos[1] + bob + y, b.pos[2] - x * sa + z * ca], sk, bl, 0);
+      } else {
+        const tile = it.id < 256 ? BLOCKS[it.id].side : ITEMS[it.id].tile;
+        const s = 0.22, cy0 = b.pos[1] + bob, cy1 = cy0 + s * 2;
+        const L = [b.pos[0] - rx * s, b.pos[2] - rz * s], R = [b.pos[0] + rx * s, b.pos[2] + rz * s];
+        const q = [[L[0], cy1, L[1], 0, 0], [R[0], cy1, R[1], 16, 0], [R[0], cy0, R[1], 16, 16], [L[0], cy0, L[1], 0, 16]];
+        for (const k of [0, 1, 2, 0, 2, 3]) {
+          const c = q[k];
+          v(c[0], c[1], c[2], tu(tile, c[3] ? 15.99 : 0.01), tv(tile, c[4] ? 15.99 : 0.01), 1, sk, bl, 0);
+        }
+      }
+    }
+
+    for (const q of this.particles) {
+      const [sk, bl] = lightAt(q.pos[0], q.pos[1], q.pos[2]);
+      const s = 0.06;
+      const [x, y, z] = q.pos;
+      const corners = [[-1, 1, q.u, q.v], [1, 1, q.u + 3, q.v], [1, -1, q.u + 3, q.v + 3], [-1, -1, q.u, q.v + 3]];
+      for (const k of [0, 1, 2, 0, 2, 3]) {
+        const c = corners[k];
+        v(x + rx * s * c[0], y + s * c[1], z + rz * s * c[0], tu(q.tile, c[2]), tv(q.tile, c[3]), 0.9, sk, bl, 0);
+      }
+    }
+    return new Float32Array(out);
+  }
+}

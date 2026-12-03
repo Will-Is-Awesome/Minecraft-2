@@ -1,14 +1,23 @@
-// Blockhaven — game loop, input, UI and save/load.
-import { World, CS, WATER_LEVEL } from './world.js';
+// Blockhaven — game loop, input, survival/creative rules, saving and UI glue.
+import { World, CS, WH, SEA, LIT, BIOME, BIOME_NAMES } from './world.js';
 import { buildMesh } from './mesher.js';
 import { Renderer, perspective, viewMatrix } from './renderer.js';
-import { BLOCKS, B, PLACEABLE, DEFAULT_HOTBAR } from './blocks.js';
-import { buildAtlas, makeIcon } from './textures.js';
-import { Player, raycast } from './player.js';
+import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, blockDrops, DEFAULT_HOTBAR } from './blocks.js';
+import { ITEMS, Inventory, itemDef, isFood, I } from './items.js';
+import { buildAtlas } from './textures.js';
+import { Player } from './player.js';
+import { raycast } from './physics.js';
+import { EntityManager } from './entities.js';
+import { Weather, precipitationMesh } from './weather.js';
+import { Audio } from './audio.js';
+import { UI } from './ui.js';
+import { FACES } from './mesher.js';
 
-const SAVE_KEY = 'blockhaven-save-v1';
-const DAY_LENGTH = 600; // seconds per full day
-const REACH = 6;
+const SAVE_KEY = 'blockhaven-save-v2';
+const SETTINGS_KEY = 'blockhaven-settings';
+const NEW_KEY = 'blockhaven-new';
+const DAY_LENGTH = 1200;
+const REACH = 5;
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('game');
@@ -18,169 +27,226 @@ try {
   renderer = new Renderer(canvas);
 } catch (e) {
   $('play').textContent = 'WebGL2 unavailable';
-  $('play').disabled = true;
   throw e;
 }
 const atlas = buildAtlas();
 renderer.setAtlas(atlas);
 
-// ---------- Save / load ----------
+// ---------- Settings ----------
+const settings = { renderDist: 8, fov: 72, sens: 100, vol: 80, music: 50 };
+try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}); } catch { /* defaults */ }
+const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+
+// ---------- Save / new world ----------
 let save = null;
 try { save = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch { save = null; }
+let pending = null;
+try { pending = JSON.parse(localStorage.getItem(NEW_KEY)); } catch { pending = null; }
+if (pending) { save = null; localStorage.removeItem(NEW_KEY); }
 const params = new URLSearchParams(location.search);
-const seed = params.has('seed') ? Number(params.get('seed')) | 0 : save?.seed ?? (Math.random() * 2 ** 31) | 0;
+const seedFrom = (s) => {
+  if (s === undefined || s === null || s === '') return (Math.random() * 2 ** 31) | 0;
+  if (/^-?\d+$/.test(String(s))) return Number(s) | 0;
+  let h = 7;
+  for (const ch of String(s)) h = (Math.imul(h, 31) + ch.charCodeAt(0)) | 0;
+  return h;
+};
+let seed = params.has('seed') ? seedFrom(params.get('seed')) : save?.seed ?? seedFrom(pending?.seed);
 if (save && save.seed !== seed) save = null;
 
 const world = new World(seed, save?.mods);
 const player = new Player(world);
-let hotbar = save?.hotbar?.length === 9 ? save.hotbar : [...DEFAULT_HOTBAR];
-let selected = save?.selected ?? 0;
-let timeOfDay = save?.time ?? 0.06;
-let renderDist = save?.renderDist ?? 8;
-
-function ensureArea(x, z) {
-  const cx = Math.floor(x / CS), cz = Math.floor(z / CS);
-  for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-    if (!world.getChunk(cx + dx, cz + dz)) world.generate(cx + dx, cz + dz);
-  }
+player.mode = params.get('mode') || save?.mode || pending?.mode || 'survival';
+const inv = new Inventory(save?.inv);
+if (!save) {
+  if (player.mode === 'creative') DEFAULT_HOTBAR.forEach((id, i) => { inv.slots[i] = { id, count: 64 }; });
 }
+let selected = save?.selected ?? 0;
+let timeOfDay = save?.time ?? 0.03;
+const audio = new Audio();
+audio.setVolumes(settings.vol / 100, settings.music / 100);
+const weather = new Weather(save?.weather);
+const entities = new EntityManager(world, player, audio);
 
+// ---------- Spawning ----------
 function findSpawn() {
-  // Walk outward in a spiral until we find dry, non-desert land.
   let x = 0, z = 0, dx = 0, dz = -1;
-  for (let i = 0; i < 4000; i++) {
-    const info = world.terrainInfo(x * 8, z * 8);
-    if (info.h > WATER_LEVEL + 2 && info.h < 60 && !info.desert) return [x * 8 + 0.5, z * 8 + 0.5];
+  for (let i = 0; i < 6000; i++) {
+    const cl = world.climate(x * 8, z * 8);
+    if (cl.base > SEA + 3 && cl.base < SEA + 30 && cl.biome !== BIOME.DESERT && cl.biome !== BIOME.BADLANDS && cl.biome !== BIOME.MOUNTAINS) {
+      return [x * 8 + 0.5, z * 8 + 0.5];
+    }
     if (x === z || (x < 0 && x === -z) || (x > 0 && x === 1 - z)) [dx, dz] = [-dz, dx];
     x += dx; z += dz;
   }
   return [0.5, 0.5];
 }
 
-function respawn() {
-  const [sx, sz] = save?.spawn ?? findSpawn();
-  ensureArea(sx, sz);
-  player.pos = [sx, world.topSolidY(Math.floor(sx), Math.floor(sz)) + 1.01, sz];
+let spawn = save?.spawn ?? findSpawn();
+function placeAtSpawn() {
+  world.ensure(Math.floor(spawn[0]) >> 4, Math.floor(spawn[1]) >> 4, LIT);
+  player.pos = [spawn[0], world.topSolidY(Math.floor(spawn[0]), Math.floor(spawn[1])) + 1.01, spawn[1]];
   player.vel = [0, 0, 0];
-  return [sx, sz];
 }
-
-let spawn;
 if (save?.player) {
   const p = save.player;
   player.pos = [p.x, p.y, p.z];
-  player.yaw = p.yaw;
-  player.pitch = p.pitch;
-  player.fly = !!p.fly;
-  spawn = save.spawn;
-  ensureArea(p.x, p.z);
-} else {
-  spawn = respawn();
-}
+  player.yaw = p.yaw; player.pitch = p.pitch; player.fly = !!p.fly && player.mode === 'creative';
+  player.health = p.health ?? 20; player.hunger = p.hunger ?? 20;
+  player.saturation = p.saturation ?? 5; player.air = p.air ?? 10;
+  world.ensure(Math.floor(p.x) >> 4, Math.floor(p.z) >> 4, LIT);
+} else placeAtSpawn();
 
 function writeSave() {
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify({
-      seed, spawn, hotbar, selected, time: timeOfDay, renderDist,
-      player: { x: player.pos[0], y: player.pos[1], z: player.pos[2], yaw: player.yaw, pitch: player.pitch, fly: player.fly },
+      seed, spawn, mode: player.mode, inv: inv.serialize(), selected, time: timeOfDay, weather: weather.serialize(),
+      player: {
+        x: player.pos[0], y: player.pos[1], z: player.pos[2], yaw: player.yaw, pitch: player.pitch, fly: player.fly,
+        health: player.health, hunger: player.hunger, saturation: player.saturation, air: player.air,
+      },
       mods: world.serializeMods(),
     }));
-  } catch (e) {
-    console.warn('Save failed', e);
-  }
+  } catch (e) { console.warn('Save failed', e); }
 }
 setInterval(writeSave, 15000);
 window.addEventListener('beforeunload', writeSave);
 
 // ---------- Chunk streaming ----------
 const OFFSETS = [];
-for (let dz = -16; dz <= 16; dz++) for (let dx = -16; dx <= 16; dx++) {
-  OFFSETS.push([dx, dz, Math.hypot(dx, dz)]);
-}
+for (let dz = -16; dz <= 16; dz++) for (let dx = -16; dx <= 16; dx++) OFFSETS.push([dx, dz, Math.hypot(dx, dz)]);
 OFFSETS.sort((a, b) => a[2] - b[2]);
-
-function meshChunk(c) {
-  renderer.setChunkMesh(c, buildMesh(world, c.cx, c.cz));
-  c.dirty = false;
-}
 
 let lastUnload = 0;
 function updateChunks(budgetMs) {
   const t0 = performance.now();
-  const pcx = Math.floor(player.pos[0] / CS), pcz = Math.floor(player.pos[2] / CS);
+  const pcx = Math.floor(player.pos[0]) >> 4, pcz = Math.floor(player.pos[2]) >> 4;
   for (const [dx, dz, d] of OFFSETS) {
-    if (d > renderDist) break;
+    if (d > settings.renderDist) break;
     const cx = pcx + dx, cz = pcz + dz;
     const c = world.getChunk(cx, cz);
-    if (c && !c.dirty) continue;
-    for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) {
-      if (!world.getChunk(cx + ox, cz + oz)) world.generate(cx + ox, cz + oz);
-    }
-    meshChunk(world.getChunk(cx, cz));
+    if (c && c.mesh && !c.dirty) continue;
+    for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) world.ensure(cx + ox, cz + oz, LIT);
+    const ch = world.getChunk(cx, cz);
+    renderer.setChunkMesh(ch, buildMesh(world, cx, cz));
+    ch.dirty = false;
     if (performance.now() - t0 > budgetMs) return false;
   }
   if (t0 - lastUnload > 1000) {
     lastUnload = t0;
     for (const [k, c] of world.chunks) {
-      if (Math.hypot(c.cx - pcx, c.cz - pcz) > renderDist + 3) {
+      if (Math.hypot(c.cx - pcx, c.cz - pcz) > settings.renderDist + 4) {
         renderer.freeChunk(c);
         world.chunks.delete(k);
       }
     }
   }
-  return true; // everything in range is meshed
+  return true;
 }
 
 // ---------- UI ----------
-const icons = {};
-for (const id of PLACEABLE) icons[id] = makeIcon(atlas, BLOCKS[id]);
-
-const hotbarEl = $('hotbar');
-function renderHotbar() {
-  hotbarEl.innerHTML = '';
-  hotbar.forEach((id, i) => {
-    const slot = document.createElement('div');
-    slot.className = 'slot' + (i === selected ? ' selected' : '');
-    slot.innerHTML = `<img src="${icons[id]}" alt=""><span>${i + 1}</span>`;
-    hotbarEl.appendChild(slot);
-  });
-  const name = $('block-name');
-  name.textContent = BLOCKS[hotbar[selected]].name;
-  name.classList.remove('fade');
-  void name.offsetWidth;
-  name.classList.add('fade');
-}
-
-const grid = $('inv-grid');
-for (const id of PLACEABLE) {
-  const b = document.createElement('button');
-  b.className = 'inv-item';
-  b.title = BLOCKS[id].name;
-  b.innerHTML = `<img src="${icons[id]}" alt=""><small>${BLOCKS[id].name}</small>`;
-  b.addEventListener('click', () => { hotbar[selected] = id; renderHotbar(); });
-  grid.appendChild(b);
-}
-
-$('seed').textContent = seed;
-$('rd').value = renderDist;
-$('rd-val').textContent = renderDist;
-$('rd').addEventListener('input', (e) => {
-  renderDist = Number(e.target.value);
-  $('rd-val').textContent = renderDist;
+const ui = new UI(atlas, {
+  inv, player,
+  getSelected: () => selected,
+  setSelected: (i) => { selected = i; ui.renderHotbar(); },
+  mode: () => player.mode,
+  dropItem: (id, count, dur) => throwItem(id, count, dur),
+  sound: (n) => audio.play(n),
 });
-$('newworld').addEventListener('click', () => {
-  if (!confirm('Start a new world? Your current world will be erased.')) return;
+
+entities.onPickup = (id, count, dur) => {
+  const left = inv.add(id, count, dur);
+  if (left < count) ui.renderHotbar();
+  return left;
+};
+world.onBlockBroken = (x, y, z, id) => {
+  if (player.survival) for (const [did, n] of blockDrops(id)) entities.spawnItem(did, n, x + 0.5, y + 0.3, z + 0.5);
+};
+player.onHurt = () => {
+  audio.play('hurt');
+  const el = $('hurt-overlay');
+  el.classList.add('on');
+  setTimeout(() => el.classList.remove('on'), 120);
+};
+player.onDeath = () => {
+  state = 'dead';
+  document.exitPointerLock();
+  $('death').hidden = false;
+};
+player.onLand = (fall) => {
+  if (fall > 1.2) audio.play('step', { mat: BLOCKS[player.groundBlock()].sound, vol: 1.5 });
+};
+weather.onThunder = (delay, dist) => setTimeout(() => audio.play('thunder', { vol: Math.max(0.4, 1.2 - dist / 150), crack: dist < 60 ? 1 : 0.3 }), delay * 1000);
+
+function throwItem(id, count, dur) {
+  const e = player.eye(), d = player.look();
+  entities.spawnItem(id, count, e[0] + d[0] * 0.6, e[1] - 0.3 + d[1] * 0.6, e[2] + d[2] * 0.6, dur);
+  const it = entities.items[entities.items.length - 1];
+  if (it) { it.body.vel = [d[0] * 6, d[1] * 6 + 2, d[2] * 6]; it.age = -0.8; }
+}
+
+function updateWorldInfo() {
+  $('world-info').textContent = `${player.mode === 'creative' ? 'Creative' : 'Survival'} world · seed ${seed}`;
+  document.querySelectorAll('.mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === player.mode));
+}
+updateWorldInfo();
+
+// Settings panel
+const sliders = [
+  ['rd', 'renderDist', (v) => v],
+  ['fov', 'fov', (v) => v + '°'],
+  ['sens', 'sens', (v) => v + '%'],
+  ['vol', 'vol', (v) => v + '%'],
+  ['mus', 'music', (v) => v + '%'],
+];
+for (const [id, key, fmt] of sliders) {
+  const el = $(id);
+  el.value = settings[key];
+  $(id + '-val').textContent = fmt(settings[key]);
+  el.addEventListener('input', () => {
+    settings[key] = Number(el.value);
+    $(id + '-val').textContent = fmt(settings[key]);
+    audio.setVolumes(settings.vol / 100, settings.music / 100);
+    saveSettings();
+  });
+}
+const showPanel = (id) => {
+  for (const p of ['main-panel', 'settings-panel', 'newworld-panel']) $(p).hidden = p !== id;
+};
+$('open-settings').addEventListener('click', () => showPanel('settings-panel'));
+$('open-newworld').addEventListener('click', () => showPanel('newworld-panel'));
+document.querySelectorAll('.back').forEach((b) => b.addEventListener('click', () => showPanel('main-panel')));
+document.querySelectorAll('.mode-btn').forEach((b) => b.addEventListener('click', () => {
+  player.mode = b.dataset.mode;
+  if (player.mode === 'survival') player.fly = false;
+  updateWorldInfo();
+  ui.lastStats = '';
+  ui.renderHotbar();
+  writeSave();
+}));
+$('create-world').addEventListener('click', () => {
+  const mode = document.querySelector('input[name=nw-mode]:checked').value;
+  const s = $('nw-seed').value.trim();
   window.removeEventListener('beforeunload', writeSave);
   localStorage.removeItem(SAVE_KEY);
+  localStorage.setItem(NEW_KEY, JSON.stringify({ seed: s || null, mode }));
   location.href = location.pathname;
 });
+$('respawn').addEventListener('click', () => {
+  $('death').hidden = true;
+  placeAtSpawn();
+  player.respawnStats();
+  state = 'menu';
+  lock();
+});
 
-// state: 'menu' | 'playing' | 'inventory'
-let state = 'menu';
+// ---------- State / pointer lock ----------
+let state = 'menu'; // menu | playing | inventory | dead
 let ready = false;
-const menu = $('menu'), inv = $('inventory');
+const menu = $('menu');
 
 function lock() {
+  audio.init();
   const p = canvas.requestPointerLock?.();
   if (p && p.catch) p.catch(() => {});
 }
@@ -190,42 +256,62 @@ document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement === canvas) {
     state = 'playing';
     menu.hidden = true;
-    inv.hidden = true;
+    showPanel('main-panel');
+    if (!$('inventory').hidden) ui.closeInventory();
   } else if (state === 'playing') {
     state = 'menu';
     menu.hidden = false;
+    $('play').textContent = 'Resume';
     writeSave();
   }
 });
 
 // ---------- Input ----------
 const keys = new Set();
-const mouse = { left: false, right: false, cooldown: 0 };
+const mouse = { left: false, right: false, placeCd: 0, attackCd: 0 };
 let lastSpace = 0;
 let showDebug = false;
 
+function selectSlot(i) {
+  selected = (i + 9) % 9;
+  ui.renderHotbar();
+  const s = inv.slots[selected];
+  if (s) ui.toast(itemDef(s.id).name);
+}
+
 window.addEventListener('keydown', (e) => {
   if (state === 'inventory') {
-    if (e.code === 'KeyE' || e.code === 'Escape') { e.preventDefault(); lock(); }
+    if (e.code === 'KeyE' || e.code === 'Escape') { e.preventDefault(); ui.closeInventory(); lock(); }
     return;
   }
   if (state !== 'playing') return;
   keys.add(e.code);
-  if (['Space', 'F3', 'Tab'].includes(e.code)) e.preventDefault();
-  if (e.code === 'Space' && !e.repeat) {
+  if (['Space', 'F3', 'Tab', 'KeyQ'].includes(e.code) || e.ctrlKey) e.preventDefault();
+  if (e.code === 'Space' && !e.repeat && player.mode === 'creative') {
     const now = performance.now();
     if (now - lastSpace < 300) player.fly = !player.fly;
     lastSpace = now;
   }
-  if (e.code === 'KeyF' && !e.repeat) player.fly = !player.fly;
+  if (e.code === 'KeyF' && !e.repeat && player.mode === 'creative') player.fly = !player.fly;
   if (e.code === 'F3') { showDebug = !showDebug; $('debug').hidden = !showDebug; }
   if (e.code.startsWith('Digit')) {
     const n = Number(e.code.slice(5));
-    if (n >= 1 && n <= 9) { selected = n - 1; renderHotbar(); }
+    if (n >= 1 && n <= 9) selectSlot(n - 1);
+  }
+  if (e.code === 'KeyQ' && !e.repeat) {
+    const s = inv.slots[selected];
+    if (s) {
+      const n = e.ctrlKey ? s.count : 1;
+      throwItem(s.id, n, s.dur);
+      if (player.survival) { s.count -= n; if (s.count <= 0) inv.slots[selected] = null; }
+      ui.renderHotbar();
+    }
   }
   if (e.code === 'KeyE') {
     state = 'inventory';
-    inv.hidden = false;
+    keys.clear();
+    mouse.left = mouse.right = false;
+    ui.openInventory();
     document.exitPointerLock();
   }
 });
@@ -234,59 +320,168 @@ window.addEventListener('blur', () => keys.clear());
 
 document.addEventListener('mousemove', (e) => {
   if (state !== 'playing') return;
-  const sens = 0.0024;
+  const sens = 0.0024 * settings.sens / 100;
   player.yaw -= e.movementX * sens;
   player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch - e.movementY * sens));
 });
 canvas.addEventListener('mousedown', (e) => {
   if (state !== 'playing') return;
-  if (e.button === 0) { mouse.left = true; mouse.cooldown = 0; }
-  if (e.button === 2) { mouse.right = true; mouse.cooldown = 0; }
-  if (e.button === 1) { // pick block
-    e.preventDefault();
-    const hit = raycast(world, player.eye(), player.look(), REACH);
-    if (hit && PLACEABLE.includes(hit.id)) {
-      const at = hotbar.indexOf(hit.id);
-      if (at >= 0) selected = at; else hotbar[selected] = hit.id;
-      renderHotbar();
-    }
-  }
+  if (e.button === 0) { mouse.left = true; tryAttack(); }
+  if (e.button === 2) { mouse.right = true; mouse.placeCd = 0; }
+  if (e.button === 1) { e.preventDefault(); pickBlock(); }
 });
 window.addEventListener('mouseup', (e) => {
   if (e.button === 0) mouse.left = false;
   if (e.button === 2) mouse.right = false;
 });
-canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+document.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('wheel', (e) => {
   if (state !== 'playing') return;
-  selected = (selected + (e.deltaY > 0 ? 1 : 8)) % 9;
-  renderHotbar();
+  selectSlot(selected + (e.deltaY > 0 ? 1 : -1));
 }, { passive: true });
 
-function remesh(chunks) {
-  for (const c of chunks) if (world.neighborsReady(c.cx, c.cz)) meshChunk(c);
+// ---------- Interaction ----------
+const heldTool = () => {
+  const s = inv.slots[selected];
+  return s && ITEMS[s.id]?.tool ? { slot: s, ...ITEMS[s.id].tool } : null;
+};
+
+function useTool() {
+  if (!player.survival) return;
+  const t = heldTool();
+  if (!t) return;
+  t.slot.dur--;
+  if (t.slot.dur <= 0) {
+    inv.slots[selected] = null;
+    audio.play('break', { mat: 'wood' });
+    ui.toast('Your tool broke!');
+  }
+  ui.renderHotbar();
 }
 
-function interact(dt) {
-  mouse.cooldown -= dt;
-  if (mouse.cooldown > 0 || (!mouse.left && !mouse.right)) return;
-  const hit = raycast(world, player.eye(), player.look(), REACH);
-  if (!hit) return;
-  mouse.cooldown = 0.22;
-  if (mouse.left) {
-    if (!BLOCKS[hit.id].breakable) return;
-    remesh(world.setBlock(...hit.hit, B.AIR));
-  } else if (mouse.right) {
-    const p = hit.hit.map((v, i) => v + hit.normal[i]);
-    const id = hotbar[selected];
-    const cur = world.getBlock(...p);
-    if (cur !== B.AIR && cur !== B.WATER) return;
-    if (BLOCKS[id].solid && player.overlapsBlock(...p)) return;
-    remesh(world.setBlock(...p, id));
+function canHarvest(def) {
+  if (!def.tool || !def.tier) return true;
+  const t = heldTool();
+  return !!t && t.type === def.tool && t.tier >= def.tier;
+}
+
+function breakTime(def) {
+  if (def.hardness <= 0) return 0.05;
+  const t = heldTool();
+  const speed = t && t.type === def.tool ? t.speed : 1;
+  return (def.hardness * (canHarvest(def) ? 1.5 : 5)) / speed;
+}
+
+function lookHit() {
+  const eye = player.eye(), dir = player.look();
+  const blockHit = raycast(world, eye, dir, REACH);
+  const mobHit = entities.hitTest(eye, dir, REACH - 1.5);
+  if (mobHit && (!blockHit || mobHit.t < blockHit.t)) return { mob: mobHit.mob };
+  return blockHit ? { block: blockHit } : null;
+}
+
+function tryAttack() {
+  const h = lookHit();
+  audio.play('swing');
+  if (!h || !h.mob || mouse.attackCd > 0) return;
+  const t = heldTool();
+  const dmg = t ? t.dmg : 1;
+  entities.hurtMob(h.mob, dmg, player.pos);
+  audio.play('hit', { pos: h.mob.pos });
+  mouse.attackCd = 0.45;
+  player.exhaustion += 0.1;
+  if (t) useTool();
+}
+
+const mining = { key: null, progress: 0, digTimer: 0, creativeCd: 0, hit: null };
+
+function breakBlock(hit) {
+  const [x, y, z] = hit.hit;
+  const def = BLOCKS[hit.id];
+  if (!world.setBlock(x, y, z, B.AIR)) return;
+  audio.play('break', { mat: def.sound, pos: [x + 0.5, y + 0.5, z + 0.5] });
+  entities.spawnParticles(hit.id, x, y, z);
+  if (player.survival) {
+    if (canHarvest(def)) for (const [id, n] of blockDrops(hit.id)) entities.spawnItem(id, n, x + 0.5, y + 0.3, z + 0.5);
+    player.exhaustion += 0.005;
+    if (def.hardness > 0) useTool();
   }
 }
 
-// ---------- Sky ----------
+function updateMining(dt, hit) {
+  mining.creativeCd -= dt;
+  if (!mouse.left || !hit || !hit.block) { mining.key = null; mining.progress = 0; mining.hit = null; return; }
+  const b = hit.block;
+  const def = BLOCKS[b.id];
+  const key = b.hit.join(',');
+  if (key !== mining.key) { mining.key = key; mining.progress = 0; }
+  mining.hit = b;
+  if (def.hardness < 0) return;
+  if (!player.survival) {
+    if (mining.creativeCd <= 0) { breakBlock(b); mining.creativeCd = 0.22; mining.key = null; }
+    return;
+  }
+  mining.progress += dt / breakTime(def);
+  mining.digTimer -= dt;
+  if (mining.digTimer <= 0) { mining.digTimer = 0.24; audio.play('dig', { mat: def.sound, pos: b.hit }); }
+  if (mining.progress >= 1) { breakBlock(b); mining.key = null; mining.progress = 0; }
+}
+
+let eatTimer = 0;
+function updateUse(dt, hit) {
+  mouse.placeCd -= dt;
+  const s = inv.slots[selected];
+  const eating = mouse.right && s && isFood(s.id) && player.survival && player.hunger < 20;
+  if (eating) {
+    eatTimer += dt;
+    if (Math.floor((eatTimer - dt) / 0.27) !== Math.floor(eatTimer / 0.27)) audio.play('eat');
+    if (eatTimer >= 1.4) {
+      const f = ITEMS[s.id];
+      player.eat(f.food, f.sat);
+      inv.takeOne(selected);
+      audio.play('burp');
+      eatTimer = 0;
+      ui.renderHotbar();
+    }
+  } else eatTimer = 0;
+  $('eat-bar').hidden = !eating;
+  if (eating) $('eat-bar').firstElementChild.style.width = Math.min(100, (eatTimer / 1.4) * 100) + '%';
+  if (eating || !mouse.right || mouse.placeCd > 0 || !hit || !hit.block) return;
+
+  mouse.placeCd = 0.22;
+  if (!s || s.id >= 256) return;
+  const id = s.id;
+  const b = hit.block;
+  let p = b.hit.map((v, i) => v + b.normal[i]);
+  if (REPLACEABLE[b.id] && !isWater(b.id)) p = b.hit;
+  const cur = world.getBlock(...p);
+  if (!REPLACEABLE[cur]) return;
+  const def = BLOCKS[id];
+  if (def.solid) {
+    if (player.overlapsBlock(...p)) return;
+    if (entities.mobs.some((m) => m.overlapsBlock(...p))) return;
+  }
+  if (def.support) {
+    const below = world.getBlock(p[0], p[1] - 1, p[2]);
+    if (!SOLID[below]) return;
+    if (def.shape === 'cross' && ![B.GRASS, B.DIRT, B.SNOW, B.SAND, B.RED_SAND].includes(below)) return;
+  }
+  if (!world.setBlock(...p, id)) return;
+  audio.play('place', { mat: def.sound, pos: p });
+  if (player.survival) { inv.takeOne(selected); ui.renderHotbar(); }
+}
+
+function pickBlock() {
+  const h = lookHit();
+  if (!h || !h.block) return;
+  let id = h.block.id;
+  if (id === B.GRASS || id === B.SNOW) id = player.survival ? B.DIRT : id;
+  const at = inv.slots.findIndex((s, i) => i < 9 && s && s.id === id);
+  if (at >= 0) selectSlot(at);
+  else if (!player.survival) { inv.slots[selected] = { id, count: 64 }; selectSlot(selected); }
+}
+
+// ---------- Sky & weather ----------
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
@@ -295,32 +490,39 @@ function skyState() {
   const sunDir = [Math.cos(ang), Math.sin(ang), 0.25];
   const elev = Math.sin(ang);
   const day = clamp01((elev + 0.12) / 0.4);
-  const night = [0.02, 0.03, 0.08], noon = [0.53, 0.74, 1.0], dusk = [0.95, 0.55, 0.32];
-  let sky = mix(night, noon, day);
-  const duskAmt = Math.max(0, 1 - Math.abs(elev) / 0.25) * 0.55;
-  sky = mix(sky, dusk, duskAmt);
+  const rain = weather.amount;
+  let sky = mix([0.02, 0.03, 0.08], [0.53, 0.74, 1.0], day);
+  sky = mix(sky, [0.95, 0.55, 0.32], Math.max(0, 1 - Math.abs(elev) / 0.25) * 0.55 * (1 - rain));
+  sky = mix(sky, [0.42 * day + 0.04, 0.45 * day + 0.045, 0.5 * day + 0.06], rain * 0.85);
+  let skyMul = (0.1 + 0.9 * day) * (1 - 0.4 * rain);
+  if (weather.flash > 0) {
+    skyMul = Math.max(skyMul, weather.flash * 1.1);
+    sky = mix(sky, [0.85, 0.88, 1], weather.flash * 0.7);
+  }
+  const vis = 1 - rain;
+  const cl = 0.2 + 0.8 * day * (1 - 0.5 * rain);
   return {
-    sky, sunDir,
-    light: 0.16 + 0.84 * day,
-    sunColor: [1.0, 0.95, 0.7, elev > -0.15 ? 1 : 0],
-    moonColor: [0.85, 0.88, 0.95, elev < 0.15 ? 0.95 : 0],
-    cloudColor: [0.18 + 0.82 * day, 0.18 + 0.82 * day, 0.2 + 0.8 * day, 0.8],
+    sky, sunDir, day, skyMul,
+    sunColor: [1.0, 0.95, 0.7, (elev > -0.15 ? 1 : 0) * vis],
+    moonColor: [0.85, 0.88, 0.95, (elev < 0.15 ? 0.95 : 0) * vis],
+    cloudColor: [cl, cl, cl * 1.05, 0.8 + 0.15 * rain],
   };
 }
 
-const CLOUD_Y = 118, CLOUD_CELL = 12;
+const CLOUD_Y = 150, CLOUD_CELL = 12;
 let cloudData = null, cloudKey = '';
 function buildClouds(t) {
   const drift = t * 1.2;
   const pcx = Math.floor(player.pos[0] / CLOUD_CELL), pcz = Math.floor((player.pos[2] + drift) / CLOUD_CELL);
-  const key = pcx + ',' + pcz + ',' + renderDist;
+  const thr = 0.18 - weather.amount * 0.32;
+  const key = pcx + ',' + pcz + ',' + settings.renderDist + ',' + thr.toFixed(2);
   if (key === cloudKey) return cloudData;
   cloudKey = key;
-  const R = Math.ceil((renderDist * 16 * 1.6) / CLOUD_CELL);
+  const R = Math.ceil((settings.renderDist * 16 * 1.6) / CLOUD_CELL);
   const v = [];
   for (let dz = -R; dz <= R; dz++) for (let dx = -R; dx <= R; dx++) {
     const gx = pcx + dx, gz = pcz + dz;
-    if (world.noise.fbm2(gx * 0.18 + 900, gz * 0.18 - 900, 2) < 0.18) continue;
+    if (world.noise.fbm2(gx * 0.18 + 900, gz * 0.18 - 900, 2) < thr) continue;
     const x0 = gx * CLOUD_CELL, z0 = gz * CLOUD_CELL - drift, x1 = x0 + CLOUD_CELL, z1 = z0 + CLOUD_CELL;
     v.push(x0, CLOUD_Y, z0, x1, CLOUD_Y, z0, x1, CLOUD_Y, z1, x0, CLOUD_Y, z0, x1, CLOUD_Y, z1, x0, CLOUD_Y, z1);
   }
@@ -328,10 +530,39 @@ function buildClouds(t) {
   return cloudData;
 }
 
+function precipitationType() {
+  const b = world.biomeAt(Math.floor(player.pos[0]), Math.floor(player.pos[2]));
+  if (b === BIOME.DESERT || b === BIOME.BADLANDS) return null;
+  if (b === BIOME.TUNDRA || b === BIOME.TAIGA || (b === BIOME.MOUNTAINS && player.pos[1] > SEA + 45)) return 'snow';
+  return 'rain';
+}
+
+function crackMesh(hit, progress) {
+  if (!hit || progress <= 0) return null;
+  const stage = Math.min(9, Math.floor(progress * 10));
+  const tile = T.CRACK0 + stage;
+  const [x, y, z] = hit.hit;
+  const e = 0.004;
+  const out = [];
+  const l = world.getLight(x + hit.normal[0], y + hit.normal[1], z + hit.normal[2]);
+  for (const f of FACES) {
+    for (const k of [0, 1, 2, 0, 2, 3]) {
+      const c = f.c[k];
+      out.push(x + (c[0] ? 1 + e : -e), y + (c[1] ? 1 + e : -e), z + (c[2] ? 1 + e : -e),
+        ((tile % 16) * 16 + (c[3] ? 15.99 : 0.01)) / 256, (Math.floor(tile / 16) * 16 + (c[4] ? 15.99 : 0.01)) / 256,
+        f.s, Math.max(0.6, l.sky / 15), l.block / 15, 6);
+    }
+  }
+  return new Float32Array(out);
+}
+
 // ---------- Main loop ----------
 let last = performance.now();
 let elapsed = 0;
 let fps = 0, fpsAcc = 0, fpsFrames = 0;
+let stepDist = 0, wasInWater = false;
+let heightCache = new Map(), heightCacheAge = 0;
+let fovNow = settings.fov;
 
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
@@ -342,70 +573,115 @@ function frame(now) {
 
   const allLoaded = updateChunks(state === 'playing' ? 5 : 14);
   if (!ready) {
-    const pcx = Math.floor(player.pos[0] / CS), pcz = Math.floor(player.pos[2] / CS);
-    const c = world.getChunk(pcx, pcz);
-    if (allLoaded || (c && c.mesh && elapsed > 1.5)) {
+    const c = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
+    if (allLoaded || (c && c.mesh && elapsed > 2)) {
       ready = true;
       $('play').textContent = save?.player ? 'Resume' : 'Play';
       $('play').disabled = false;
     }
   }
 
-  if (state === 'playing') {
-    timeOfDay = (timeOfDay + dt / DAY_LENGTH) % 1;
-    const pc = world.getChunk(Math.floor(player.pos[0] / CS), Math.floor(player.pos[2] / CS));
-    if (pc) {
-      player.update(dt, {
-        forward: keys.has('KeyW') || keys.has('ArrowUp'),
-        back: keys.has('KeyS') || keys.has('ArrowDown'),
-        left: keys.has('KeyA') || keys.has('ArrowLeft'),
-        right: keys.has('KeyD') || keys.has('ArrowRight'),
-        jump: keys.has('Space'),
-        down: keys.has('ShiftLeft') || keys.has('ShiftRight'),
-        sprint: player.fly ? keys.has('ControlLeft') || keys.has('KeyR') : keys.has('ShiftLeft') || keys.has('KeyR'),
-      });
-    }
-    if (player.pos[1] < -30) respawn();
-    interact(dt);
-  }
-
-  renderer.resize();
-  const eye = player.eye();
   const sk = skyState();
-  let sky = sk.sky;
-  const fogFar = Math.max(24, renderDist * 16 - 8);
-  let fog = [fogFar * 0.55, fogFar];
-  if (player.headInWater) {
-    sky = mix(sky, [0.05, 0.18, 0.45], 0.85).map((v) => v * (0.3 + 0.7 * sk.light));
-    fog = [1, 28];
-  }
+  const simulating = ready && (state === 'playing' || state === 'inventory');
+  let hit = null;
+  if (simulating) {
+    timeOfDay = (timeOfDay + dt / DAY_LENGTH) % 1;
+    const pc = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
+    const active = state === 'playing';
+    if (pc && pc.mesh) {
+      const prev = [player.pos[0], player.pos[2]];
+      player.update(dt, {
+        forward: active && (keys.has('KeyW') || keys.has('ArrowUp')),
+        back: active && (keys.has('KeyS') || keys.has('ArrowDown')),
+        left: active && (keys.has('KeyA') || keys.has('ArrowLeft')),
+        right: active && (keys.has('KeyD') || keys.has('ArrowRight')),
+        jump: active && keys.has('Space'),
+        down: active && (keys.has('ShiftLeft') || keys.has('ShiftRight')),
+        sprint: active && (keys.has('ControlLeft') || keys.has('ControlRight') || keys.has('KeyR')),
+      });
+      if (player.onGround && !player.inWater) {
+        stepDist += Math.hypot(player.pos[0] - prev[0], player.pos[2] - prev[1]);
+        if (stepDist > 2.1) { stepDist = 0; audio.play('step', { mat: BLOCKS[player.groundBlock()].sound }); }
+      }
+      if (player.inWater && !wasInWater && player.vel[1] < -3) audio.play('splash');
+      wasInWater = player.inWater;
+    }
+    if (player.pos[1] < -40) {
+      if (player.survival) player.damage(1000); else placeAtSpawn();
+    }
+    mouse.attackCd -= dt;
+    if (active && !player.dead) {
+      hit = lookHit();
+      updateMining(dt, hit);
+      updateUse(dt, hit);
+    } else { mining.key = null; mining.progress = 0; }
+    world.tick(dt);
+    entities.update(dt, { day: sk.day, mode: player.mode });
+    weather.update(dt, player.eye());
+  } else if (state !== 'menu') hit = lookHit();
+
+  // Audio
+  const eye = player.eye();
+  audio.setListener(eye, player.yaw);
+  const precip = precipitationType();
+  const lightHere = world.getLight(Math.floor(eye[0]), Math.floor(eye[1]), Math.floor(eye[2]));
+  audio.setRain(precip === 'rain' && simulating ? weather.amount * (0.25 + 0.75 * lightHere.sky / 15) : 0);
+  audio.update(dt);
+
+  // HUD
+  ui.renderStats();
   $('water-overlay').classList.toggle('on', player.headInWater);
 
-  const hit = state !== 'menu' ? raycast(world, eye, player.look(), REACH) : null;
+  // Render
+  renderer.resize();
+  let sky = sk.sky;
+  const fogFar = Math.max(24, settings.renderDist * 16 - 8) * (1 - 0.35 * weather.amount);
+  let fog = [fogFar * 0.5, fogFar];
+  if (player.headInWater) {
+    sky = mix(sky, [0.05, 0.18, 0.45], 0.85).map((v) => v * (0.3 + 0.7 * sk.skyMul));
+    fog = [1, 26];
+  }
+  heightCacheAge += dt;
+  if (heightCacheAge > 1) { heightCache = new Map(); heightCacheAge = 0; }
+  const fovTarget = settings.fov + (player.sprinting ? 8 : 0) + (player.fly && keys.has('ControlLeft') ? 6 : 0);
+  fovNow += (fovTarget - fovNow) * Math.min(1, dt * 10);
+  const target = hit && hit.block ? hit.block.hit : null;
   renderer.render({
-    proj: perspective((player.fly && keys.has('ControlLeft') ? 80 : 72) * Math.PI / 180, canvas.width / canvas.height, 0.05, 1200),
+    proj: perspective(fovNow * Math.PI / 180, canvas.width / canvas.height, 0.05, 1200),
     view: viewMatrix(player.yaw, player.pitch, eye),
-    eye, sky, fog, light: sk.light,
+    eye, sky, fog, skyMul: sk.skyMul, time: elapsed,
     chunks: world.chunks.values(),
-    target: hit ? hit.hit : null,
+    target,
+    crackData: player.survival ? crackMesh(mining.hit, mining.progress) : null,
+    dynData: entities.buildMesh(player.yaw),
     sunDir: sk.sunDir, sunColor: sk.sunColor, moonColor: sk.moonColor,
     cloudData: buildClouds(elapsed), cloudColor: sk.cloudColor,
+    boltData: weather.boltMesh(player.yaw),
+    rainData: precip ? precipitationMesh(world, eye, player.yaw, elapsed, weather.amount, precip === 'snow', heightCache) : null,
+    rainColor: precip === 'snow' ? [1, 1, 1, 0.85] : [0.6, 0.68, 0.85, 0.45 * (0.3 + 0.7 * sk.skyMul)],
   });
 
   if (showDebug) {
     const p = player.pos;
-    const hours = Math.floor(((timeOfDay * 24) + 6) % 24), mins = Math.floor((timeOfDay * 1440) % 60);
+    const hours = Math.floor((timeOfDay * 24 + 6) % 24), mins = Math.floor((timeOfDay * 1440) % 60);
+    const fl = world.getLight(Math.floor(p[0]), Math.floor(p[1] + 0.5), Math.floor(p[2]));
     $('debug').textContent =
       `${fps} fps\nXYZ ${p[0].toFixed(1)} ${p[1].toFixed(1)} ${p[2].toFixed(1)}\n` +
-      `chunks ${world.chunks.size}  render ${renderDist}\n` +
-      `time ${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}  ${player.fly ? 'flying' : player.onGround ? 'ground' : 'air'}\n` +
-      `seed ${seed}${hit ? `\nlooking at ${BLOCKS[hit.id].name} ${hit.hit.join(' ')}` : ''}`;
+      `biome ${BIOME_NAMES[world.biomeAt(Math.floor(p[0]), Math.floor(p[2]))]}  light sky ${fl.sky} block ${fl.block}\n` +
+      `chunks ${world.chunks.size}  creatures ${entities.mobs.length}  items ${entities.items.length}\n` +
+      `time ${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}  weather ${weather.type} (${weather.amount.toFixed(2)})\n` +
+      `${player.mode}  seed ${seed}` + (hit && hit.block ? `\nlooking at ${BLOCKS[hit.block.id].name}` : hit && hit.mob ? `\nlooking at ${hit.mob.def.name}` : '');
   }
   requestAnimationFrame(frame);
 }
 
-renderHotbar();
+ui.renderHotbar();
 requestAnimationFrame(frame);
 
-// Exposed for debugging / automated smoke tests.
-window.game = { world, player, get state() { return state; }, get ready() { return ready; }, setTime: (t) => { timeOfDay = t; } };
+// Exposed for debugging and automated smoke tests.
+window.game = {
+  world, player, inv, entities, weather, ui,
+  get state() { return state; }, get ready() { return ready; },
+  setTime: (t) => { timeOfDay = t; },
+  breakBlock, placeAtSpawn,
+};
