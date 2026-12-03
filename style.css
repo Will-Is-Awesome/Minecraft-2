@@ -1,0 +1,48 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #fff; user-select: none; }
+#game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+#crosshair { position: fixed; left: 50%; top: 50%; width: 20px; height: 20px; transform: translate(-50%, -50%); pointer-events: none; mix-blend-mode: difference; }
+#crosshair::before, #crosshair::after { content: ""; position: absolute; background: #fff; }
+#crosshair::before { left: 9px; top: 0; width: 2px; height: 20px; }
+#crosshair::after { top: 9px; left: 0; height: 2px; width: 20px; }
+
+#water-overlay { position: fixed; inset: 0; pointer-events: none; background: rgba(20, 60, 160, 0.35); opacity: 0; transition: opacity .15s; }
+#water-overlay.on { opacity: 1; }
+
+#hotbar { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; padding: 4px; background: rgba(0, 0, 0, .45); border: 2px solid rgba(255, 255, 255, .15); border-radius: 6px; }
+.slot { position: relative; width: 52px; height: 52px; border: 2px solid rgba(255, 255, 255, .18); border-radius: 4px; display: grid; place-items: center; background: rgba(255, 255, 255, .06); }
+.slot.selected { border-color: #fff; box-shadow: 0 0 0 2px rgba(0, 0, 0, .6), 0 0 10px rgba(255, 255, 255, .5); background: rgba(255, 255, 255, .18); }
+.slot img { width: 40px; height: 40px; image-rendering: pixelated; }
+.slot span { position: absolute; left: 4px; top: 1px; font-size: 11px; opacity: .7; text-shadow: 1px 1px 0 #000; }
+
+#block-name { position: fixed; bottom: 86px; left: 50%; transform: translateX(-50%); font-weight: 600; text-shadow: 2px 2px 0 rgba(0, 0, 0, .7); opacity: 0; pointer-events: none; }
+#block-name.fade { animation: fade 2s ease-out forwards; }
+@keyframes fade { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
+
+#debug { position: fixed; left: 8px; top: 8px; margin: 0; padding: 6px 8px; background: rgba(0, 0, 0, .45); font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; border-radius: 4px; pointer-events: none; }
+
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: radial-gradient(ellipse at center, rgba(0, 0, 0, .35), rgba(0, 0, 0, .75)); }
+.overlay[hidden] { display: none; }
+.panel { width: min(560px, 92vw); padding: 28px 32px; background: rgba(18, 22, 30, .82); border: 2px solid rgba(255, 255, 255, .12); border-radius: 12px; text-align: center; backdrop-filter: blur(6px); }
+h1 { margin: 0; font-size: 46px; letter-spacing: 6px; color: #f5e9c8; text-shadow: 4px 4px 0 #3a5a2a, 8px 8px 0 rgba(0, 0, 0, .4); }
+h2 { margin: 0 0 16px; }
+.tag { margin: 6px 0 22px; opacity: .75; }
+button { font: inherit; cursor: pointer; }
+#play, #newworld { display: block; width: 100%; padding: 12px; margin: 10px 0; border-radius: 8px; border: 2px solid #8fd16a; background: #4c8a34; color: #fff; font-size: 18px; font-weight: 700; }
+#play:hover:not(:disabled) { background: #5ca13f; }
+#play:disabled { opacity: .6; cursor: progress; }
+#newworld.secondary { background: transparent; border-color: rgba(255, 255, 255, .25); font-size: 15px; font-weight: 500; padding: 8px; }
+#newworld.secondary:hover { background: rgba(255, 255, 255, .08); }
+.range { display: block; margin: 14px 0; text-align: left; font-size: 14px; }
+.range input { width: 100%; accent-color: #8fd16a; }
+.seed { font-size: 12px; opacity: .55; margin: 4px 0 14px; }
+.controls { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; text-align: left; font-size: 13px; opacity: .85; }
+kbd { display: inline-block; padding: 1px 6px; border-radius: 4px; background: rgba(255, 255, 255, .12); border: 1px solid rgba(255, 255, 255, .2); font: 12px ui-monospace, Menlo, monospace; }
+.note { font-size: 12px; opacity: .6; margin: 16px 0 0; }
+
+#inv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.inv-item { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px; border-radius: 6px; border: 2px solid rgba(255, 255, 255, .12); background: rgba(255, 255, 255, .05); color: #fff; }
+.inv-item:hover { border-color: #fff; background: rgba(255, 255, 255, .14); }
+.inv-item img { width: 44px; height: 44px; image-rendering: pixelated; }
+.inv-item small { font-size: 11px; opacity: .8; }
