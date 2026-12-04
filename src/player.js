@@ -33,7 +33,7 @@ export class Player extends Body {
   get survival() { return this.mode === 'survival'; }
 
   eye() {
-    const bob = this.onGround && !this.fly ? Math.sin(this.bob * 2) * 0.05 * Math.min(1, Math.hypot(this.vel[0], this.vel[2]) / 4) : 0;
+    const bob = this.bobbing !== false && this.onGround && !this.fly ? Math.sin(this.bob * 2) * 0.05 * Math.min(1, Math.hypot(this.vel[0], this.vel[2]) / 4) : 0;
     return [this.pos[0], this.pos[1] + EYE + bob, this.pos[2]];
   }
 

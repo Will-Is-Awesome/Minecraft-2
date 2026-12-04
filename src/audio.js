@@ -4,6 +4,8 @@ export class Audio {
     this.ctx = null;
     this.master = 0.8;
     this.musicVol = 0.5;
+    this.sfxVol = 1;     // blocks, creatures, the player
+    this.ambientVol = 1; // rain and thunder
     this.listener = { pos: [0, 0, 0], yaw: 0 };
     this.musicTimer = 20;
     this.rainLevel = 0;
@@ -20,6 +22,12 @@ export class Audio {
     this.out.connect(ctx.destination);
     this.musicBus = ctx.createGain();
     this.musicBus.gain.value = this.musicVol;
+    this.sfxBus = ctx.createGain();
+    this.sfxBus.gain.value = this.sfxVol;
+    this.sfxBus.connect(this.out);
+    this.ambientBus = ctx.createGain();
+    this.ambientBus.gain.value = this.ambientVol;
+    this.ambientBus.connect(this.out);
     // Simple echo for the music.
     const delay = ctx.createDelay(1);
     delay.delayTime.value = 0.42;
@@ -41,15 +49,17 @@ export class Audio {
     rf.type = 'lowpass'; rf.frequency.value = 1400;
     this.rainGain = ctx.createGain();
     this.rainGain.gain.value = 0;
-    rs.connect(rf); rf.connect(this.rainGain); this.rainGain.connect(this.out);
+    rs.connect(rf); rf.connect(this.rainGain); this.rainGain.connect(this.ambientBus);
     rs.start();
   }
 
-  setVolumes(master, music) {
-    this.master = master; this.musicVol = music;
+  setVolumes(master, music, sfx = this.sfxVol, ambient = this.ambientVol) {
+    this.master = master; this.musicVol = music; this.sfxVol = sfx; this.ambientVol = ambient;
     if (!this.ctx) return;
     this.out.gain.value = master;
     this.musicBus.gain.value = music;
+    this.sfxBus.gain.value = sfx;
+    this.ambientBus.gain.value = ambient;
   }
 
   setListener(pos, yaw) { this.listener.pos = pos; this.listener.yaw = yaw; }
@@ -60,7 +70,7 @@ export class Audio {
   }
 
   // Routing for a positional sound: returns the node to connect into.
-  bus(vol, pos) {
+  bus(vol, pos, out = this.sfxBus) {
     const ctx = this.ctx;
     const g = ctx.createGain();
     let gain = vol;
@@ -73,8 +83,8 @@ export class Audio {
       const p = ctx.createStereoPanner();
       const rx = Math.cos(this.listener.yaw), rz = -Math.sin(this.listener.yaw);
       p.pan.value = Math.max(-1, Math.min(1, (dx * rx + dz * rz) / (dist || 1)));
-      g.connect(p); p.connect(this.out);
-    } else g.connect(this.out);
+      g.connect(p); p.connect(out);
+    } else g.connect(out);
     g.gain.value = gain;
     return g;
   }
@@ -114,7 +124,8 @@ export class Audio {
     const t = this.ctx.currentTime;
     const p = opts.pitch ?? (0.9 + Math.random() * 0.2);
     const vol = opts.vol ?? 1;
-    const dest = this.bus(vol, opts.pos);
+    // Thunder belongs with the weather; everything else is a sound effect.
+    const dest = this.bus(vol, opts.pos, name === 'thunder' ? this.ambientBus : this.sfxBus);
     if (!dest) return;
     const mat = (m, dur, v) => {
       switch (m) {

@@ -79,12 +79,20 @@ Players install mods in the launcher. Mod authors should start in the [Modding S
 
 **Also**
 - Creative mode with every block and item, flying and no danger (switch per world in Settings)
+- Difficulty per world: Peaceful (no Hollows, health and hunger refill), Easy, Normal and Hard
 - Synthesized sound effects, rain ambience, thunder and a generative ambient soundtrack
-- Settings for render distance, field of view, mouse sensitivity, sound and music volume
+- Settings, from the title screen or the pause menu:
+  - **Video**: render distance, field of view, brightness, resolution scale, max framerate, clouds, particles, waving plants and water, smooth distant textures, view bobbing, FOV effects, fullscreen
+  - **Controls**: mouse sensitivity, invert mouse, hold or toggle sneak and sprint, rebindable keys
+  - **Audio**: master, music, effects and weather volume
+  - **Interface**: UI scale (auto or 75–200%), FPS and coordinates display, crosshair, damage flash
+  - **Game**: game mode and difficulty for the current world
 - Sprint FOV boost, view bobbing, sneaking that stops you walking off edges
 - Automatic saving (world edits, inventory, stats, time and weather)
 
 ## Controls
+
+Default keys; all except the mouse, 1–9 and Esc can be changed in Settings → Controls.
 
 | Key | Action |
 | --- | --- |
@@ -99,8 +107,9 @@ Players install mods in the launcher. Mod authors should start in the [Modding S
 | 1–9, mouse wheel | Select hotbar slot |
 | Middle click | Pick block |
 | F or Space ×2 | Toggle flying (creative) |
+| F1 | Hide the HUD |
 | F3 | Debug info |
-| Esc | Pause |
+| Esc | Pause menu (Resume, Settings, Save and quit) |
 
 ## Code layout
 
@@ -109,6 +118,7 @@ Players install mods in the launcher. Mod authors should start in the [Modding S
 | `src/boot.js` | Entry point: loads mods, then starts the game |
 | `src/modding.js` | Mod loader and mod API |
 | `src/main.js` | Game loop, input, survival/creative rules, chunk streaming, save/load |
+| `src/settings.js`, `src/settings-ui.js` | Player settings (defaults, limits, saving) and the Settings screen built from them |
 | `src/world.js` | Terrain, biomes, caves, decoration, flowing water, falling blocks, edits |
 | `src/light.js` | Sky and block light flood-fill engine |
 | `src/mesher.js` | Chunk → vertex mesh with smooth lighting, AO, plants, torches, water |

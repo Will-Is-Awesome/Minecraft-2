@@ -13,9 +13,10 @@ import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { FACES } from './mesher.js';
 import { emit as emitModEvent, loadedMods, connectGame } from './modding.js';
+import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel } from './settings.js';
+import { buildSettingsScreen } from './settings-ui.js';
 
 const SAVE_KEY = 'blockhaven-save-v2';
-const SETTINGS_KEY = 'blockhaven-settings';
 const NEW_KEY = 'blockhaven-new';
 const DAY_LENGTH = 1200;
 const REACH = 5;
@@ -34,9 +35,9 @@ const atlas = buildAtlas();
 renderer.setAtlas(atlas);
 
 // ---------- Settings ----------
-const settings = { renderDist: 8, fov: 72, sens: 100, vol: 80, music: 50 };
-try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}); } catch { /* defaults */ }
-const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+// See settings.js for the list; applySetting (below) puts each one into effect.
+const settings = loadSettings();
+const saveSettings = () => storeSettings(settings);
 
 // ---------- Save / new world ----------
 let save = null;
@@ -58,6 +59,13 @@ if (save && save.seed !== seed) save = null;
 const world = new World(seed, save?.mods);
 const player = new Player(world);
 player.mode = params.get('mode') || save?.mode || pending?.mode || 'survival';
+const DIFFICULTIES = {
+  peaceful: { label: 'Peaceful', hint: 'No Hollows. Health and hunger refill on their own.', mobDamage: 0 },
+  easy: { label: 'Easy', hint: 'Hollows hit for 1 heart.', mobDamage: 2 },
+  normal: { label: 'Normal', hint: 'Hollows hit for 1½ hearts.', mobDamage: 3 },
+  hard: { label: 'Hard', hint: 'Hollows hit for 2½ hearts.', mobDamage: 5 },
+};
+let difficulty = DIFFICULTIES[save?.difficulty] ? save.difficulty : DIFFICULTIES[pending?.difficulty] ? pending.difficulty : 'normal';
 const inv = new Inventory(save?.inv);
 if (!save) {
   if (player.mode === 'creative') DEFAULT_HOTBAR.forEach((id, i) => { inv.slots[i] = { id, count: 64 }; });
@@ -65,7 +73,6 @@ if (!save) {
 let selected = save?.selected ?? 0;
 let timeOfDay = save?.time ?? 0.03;
 const audio = new Audio();
-audio.setVolumes(settings.vol / 100, settings.music / 100);
 const weather = new Weather(save?.weather);
 const entities = new EntityManager(world, player, audio);
 
@@ -101,7 +108,7 @@ if (save?.player) {
 function writeSave() {
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify({
-      seed, spawn, mode: player.mode, inv: inv.serialize(), selected, time: timeOfDay, weather: weather.serialize(),
+      seed, spawn, mode: player.mode, difficulty, inv: inv.serialize(), selected, time: timeOfDay, weather: weather.serialize(),
       player: {
         x: player.pos[0], y: player.pos[1], z: player.pos[2], yaw: player.yaw, pitch: player.pitch, fly: player.fly,
         health: player.health, hunger: player.hunger, saturation: player.saturation, air: player.air,
@@ -165,6 +172,7 @@ world.onBlockBroken = (x, y, z, id) => {
 };
 player.onHurt = () => {
   audio.play('hurt');
+  if (!settings.hurtFlash) return;
   const el = $('hurt-overlay');
   el.classList.add('on');
   setTimeout(() => el.classList.remove('on'), 120);
@@ -203,45 +211,145 @@ if (loadedMods.length) {
   if (failed.length) info.classList.add('warn');
 }
 
-// Settings panel
-const sliders = [
-  ['rd', 'renderDist', (v) => v],
-  ['fov', 'fov', (v) => v + '°'],
-  ['sens', 'sens', (v) => v + '%'],
-  ['vol', 'vol', (v) => v + '%'],
-  ['mus', 'music', (v) => v + '%'],
-];
-for (const [id, key, fmt] of sliders) {
-  const el = $(id);
-  el.value = settings[key];
-  $(id + '-val').textContent = fmt(settings[key]);
-  el.addEventListener('input', () => {
-    settings[key] = Number(el.value);
-    $(id + '-val').textContent = fmt(settings[key]);
-    audio.setVolumes(settings.vol / 100, settings.music / 100);
-    saveSettings();
-  });
+// ---------- Settings: putting them into effect ----------
+const PARTICLES = { all: { bits: 1, weather: 1 }, decreased: { bits: 0.4, weather: 0.5 }, minimal: { bits: 0, weather: 0.2 } };
+
+function applyUiScale() {
+  const v = settings.uiScale;
+  // Auto: 100% at 1280×760, larger on big windows, never below 80%.
+  const scale = v === 'auto' ? Math.max(0.8, Math.min(2, Math.min(innerWidth / 1280, innerHeight / 760))) : v / 100;
+  document.documentElement.style.setProperty('--ui', String(Math.round(scale * 100) / 100));
 }
+window.addEventListener('resize', () => { if (settings.uiScale === 'auto') applyUiScale(); });
+
+function applySetting(key) {
+  switch (key) {
+    case 'vol': case 'music': case 'sfx': case 'ambient':
+      audio.setVolumes(settings.vol / 100, settings.music / 100, settings.sfx / 100, settings.ambient / 100); break;
+    case 'brightness': renderer.brightness = settings.brightness / 100; break;
+    case 'renderScale':
+      renderer.scale = settings.renderScale / 100;
+      canvas.style.imageRendering = settings.renderScale < 100 ? 'pixelated' : '';
+      break;
+    case 'mipmaps': renderer.setMipmaps(settings.mipmaps); break;
+    case 'waving': renderer.waving = settings.waving; break;
+    case 'viewBobbing': player.bobbing = settings.viewBobbing; break;
+    case 'particles': entities.particleScale = PARTICLES[settings.particles].bits; break;
+    case 'uiScale': applyUiScale(); break;
+    case 'crosshair': $('crosshair').hidden = !settings.crosshair; break;
+    case 'keys': renderControlsHelp(); break;
+    case 'sneakMode': toggled.sneak = false; break;
+    case 'sprintMode': toggled.sprint = false; break;
+    default: break;
+  }
+}
+
+// The controls list on the title screen follows the key bindings.
+function renderControlsHelp() {
+  const k = (a) => keyLabel(settings.keys[a]);
+  const rows = [
+    [`${k('forward')} ${k('left')} ${k('back')} ${k('right')}`, 'move'],
+    [k('jump'), 'jump / swim'],
+    [k('sprint'), 'sprint'],
+    [k('sneak'), 'sneak'],
+    ['Left click', 'mine / attack'],
+    ['Right click', 'place / eat'],
+    [k('inventory'), 'inventory & crafting'],
+    [k('drop'), 'drop item'],
+    ['1–9', 'select · wheel too'],
+    ['Middle click', 'pick block'],
+    [k('fly'), 'fly (creative)'],
+    [k('hideHud'), 'hide HUD'],
+    [k('debug'), 'debug screen'],
+  ];
+  $('controls-help').replaceChildren(...rows.map(([key, what]) => {
+    const d = document.createElement('div');
+    const kb = document.createElement('kbd');
+    kb.textContent = key;
+    d.append(kb, ` ${what}`);
+    return d;
+  }));
+}
+
+// Fullscreen isn't stored: it follows the window.
+const liveSettings = {
+  get: (key) => (key === 'fullscreen' ? Boolean(document.fullscreenElement) : undefined),
+  set: (key, on) => {
+    if (key !== 'fullscreen') return;
+    const p = on ? document.documentElement.requestFullscreen?.() : document.exitFullscreen?.();
+    if (p && p.catch) p.catch(() => {});
+  },
+};
+
+// The Game tab: this world's game mode and difficulty.
+function renderWorldSettings(el) {
+  const row = document.createElement('div');
+  row.className = 'mode-row';
+  const span = document.createElement('span');
+  span.textContent = 'Game mode for this world';
+  row.append(span);
+  for (const [mode, label] of [['survival', 'Survival'], ['creative', 'Creative']]) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `mode-btn${player.mode === mode ? ' active' : ''}`;
+    b.dataset.mode = mode;
+    b.textContent = label;
+    b.addEventListener('click', () => {
+      player.mode = mode;
+      if (player.mode === 'survival') player.fly = false;
+      updateWorldInfo();
+      ui.lastStats = '';
+      ui.renderHotbar();
+      writeSave();
+    });
+    row.append(b);
+  }
+  const diff = document.createElement('label');
+  diff.className = 'select';
+  const dl = document.createElement('span');
+  dl.textContent = 'Difficulty';
+  const select = document.createElement('select');
+  for (const [id, d] of Object.entries(DIFFICULTIES)) {
+    const o = document.createElement('option');
+    o.value = id; o.textContent = d.label;
+    select.append(o);
+  }
+  select.value = difficulty;
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent = DIFFICULTIES[difficulty].hint;
+  select.addEventListener('change', () => {
+    difficulty = select.value;
+    hint.textContent = DIFFICULTIES[difficulty].hint;
+    writeSave();
+  });
+  diff.append(dl, select);
+  const note = document.createElement('p');
+  note.className = 'hint';
+  note.textContent = 'These are saved with the world. Everything else applies to every world.';
+  el.append(row, diff, hint, note);
+}
+
+const settingsScreen = buildSettingsScreen($('settings-screen'), {
+  settings,
+  live: liveSettings,
+  renderCustom: (key, el) => { if (key === 'world') renderWorldSettings(el); },
+  onChange: (key) => { applySetting(key); saveSettings(); },
+});
+document.addEventListener('fullscreenchange', () => { if (!$('settings-panel').hidden) settingsScreen.refresh(); });
+
 const showPanel = (id) => {
   for (const p of ['main-panel', 'settings-panel', 'newworld-panel']) $(p).hidden = p !== id;
 };
-$('open-settings').addEventListener('click', () => showPanel('settings-panel'));
+$('open-settings').addEventListener('click', () => { settingsScreen.refresh(); showPanel('settings-panel'); });
 $('open-newworld').addEventListener('click', () => showPanel('newworld-panel'));
 document.querySelectorAll('.back').forEach((b) => b.addEventListener('click', () => showPanel('main-panel')));
-document.querySelectorAll('.mode-btn').forEach((b) => b.addEventListener('click', () => {
-  player.mode = b.dataset.mode;
-  if (player.mode === 'survival') player.fly = false;
-  updateWorldInfo();
-  ui.lastStats = '';
-  ui.renderHotbar();
-  writeSave();
-}));
 $('create-world').addEventListener('click', () => {
   const mode = document.querySelector('input[name=nw-mode]:checked').value;
   const s = $('nw-seed').value.trim();
   window.removeEventListener('beforeunload', writeSave);
   localStorage.removeItem(SAVE_KEY);
-  localStorage.setItem(NEW_KEY, JSON.stringify({ seed: s || null, mode }));
+  localStorage.setItem(NEW_KEY, JSON.stringify({ seed: s || null, mode, difficulty: $('nw-difficulty').value }));
   location.href = location.pathname;
 });
 $('respawn').addEventListener('click', () => {
@@ -264,6 +372,20 @@ function lock() {
 }
 $('play').addEventListener('click', () => { if (ready) lock(); });
 
+// Save and quit. The desktop app closes its window (which quits the game); a browser
+// tab can't close itself, so there it saves and says so.
+const desktop = Boolean(window.blockhavenHost);
+function updateSaveQuit() {
+  // On the desktop it's always there (also before playing); in a browser once there's something to save.
+  $('save-quit').hidden = !(desktop || $('play').textContent === 'Resume');
+  $('save-quit').textContent = desktop ? 'Save and quit' : 'Save game';
+}
+$('save-quit').addEventListener('click', () => {
+  writeSave();
+  if (desktop) { window.close(); return; }
+  $('save-note').textContent = 'World saved. You can close this tab; it saves on its own too.';
+});
+
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement === canvas) {
     state = 'playing';
@@ -275,11 +397,23 @@ document.addEventListener('pointerlockchange', () => {
     menu.hidden = false;
     $('play').textContent = 'Resume';
     writeSave();
+    $('save-note').textContent = 'Your world saves automatically.';
+    updateSaveQuit();
   }
 });
 
 // ---------- Input ----------
 const keys = new Set();
+// Is this key bound to the action? Left and right Shift/Ctrl/Alt count as one key.
+const sameKey = (a, b) => a === b || (a && b && a.replace(/Right$/, 'Left') === b.replace(/Right$/, 'Left') && /^(Shift|Control|Alt|Meta)/.test(a));
+const bound = (code, action) => Boolean(settings.keys[action]) && sameKey(code, settings.keys[action]);
+const held = (action) => { for (const c of keys) if (bound(c, action)) return true; return false; };
+// Sneak and sprint can be set to toggle instead of hold.
+const toggled = { sneak: false, sprint: false };
+const sneaking = () => (settings.sneakMode === 'toggle' ? toggled.sneak : held('sneak'));
+// R also sprints unless it's bound to something else (Ctrl+W closes a browser tab).
+const sprintHeld = () => held('sprint') || (keys.has('KeyR') && !Object.values(settings.keys).includes('KeyR'));
+const sprinting = () => (settings.sprintMode === 'toggle' ? toggled.sprint : sprintHeld());
 const mouse = { left: false, right: false, placeCd: 0, attackCd: 0, useBlocked: false };
 let lastSpace = 0;
 let showDebug = false;
@@ -293,24 +427,27 @@ function selectSlot(i) {
 
 window.addEventListener('keydown', (e) => {
   if (state === 'inventory') {
-    if (e.code === 'KeyE' || e.code === 'Escape') { e.preventDefault(); ui.closeInventory(); lock(); }
+    if (bound(e.code, 'inventory') || e.code === 'Escape') { e.preventDefault(); ui.closeInventory(); lock(); }
     return;
   }
   if (state !== 'playing') return;
   keys.add(e.code);
-  if (['Space', 'F3', 'Tab', 'KeyQ'].includes(e.code) || e.ctrlKey) e.preventDefault();
-  if (e.code === 'Space' && !e.repeat && player.mode === 'creative') {
+  if (e.code === 'Space' || e.code === 'Tab' || /^F\d+$/.test(e.code) || e.ctrlKey || KEY_ACTIONS.some(([a]) => bound(e.code, a))) e.preventDefault();
+  if (bound(e.code, 'jump') && !e.repeat && player.mode === 'creative') {
     const now = performance.now();
     if (now - lastSpace < 300) player.fly = !player.fly;
     lastSpace = now;
   }
-  if (e.code === 'KeyF' && !e.repeat && player.mode === 'creative') player.fly = !player.fly;
-  if (e.code === 'F3') { showDebug = !showDebug; $('debug').hidden = !showDebug; }
+  if (bound(e.code, 'sneak') && !e.repeat && settings.sneakMode === 'toggle') toggled.sneak = !toggled.sneak;
+  if (bound(e.code, 'sprint') && !e.repeat && settings.sprintMode === 'toggle') toggled.sprint = !toggled.sprint;
+  if (bound(e.code, 'fly') && !e.repeat && player.mode === 'creative') player.fly = !player.fly;
+  if (bound(e.code, 'debug')) { showDebug = !showDebug; $('debug').hidden = !showDebug; }
+  if (bound(e.code, 'hideHud') && !e.repeat) document.body.classList.toggle('hud-hidden');
   if (e.code.startsWith('Digit')) {
     const n = Number(e.code.slice(5));
     if (n >= 1 && n <= 9) selectSlot(n - 1);
   }
-  if (e.code === 'KeyQ' && !e.repeat) {
+  if (bound(e.code, 'drop') && !e.repeat) {
     const s = inv.slots[selected];
     if (s) {
       const n = e.ctrlKey ? s.count : 1;
@@ -319,7 +456,7 @@ window.addEventListener('keydown', (e) => {
       ui.renderHotbar();
     }
   }
-  if (e.code === 'KeyE') {
+  if (bound(e.code, 'inventory')) {
     state = 'inventory';
     keys.clear();
     mouse.left = mouse.right = false;
@@ -334,7 +471,7 @@ document.addEventListener('mousemove', (e) => {
   if (state !== 'playing') return;
   const sens = 0.0024 * settings.sens / 100;
   player.yaw -= e.movementX * sens;
-  player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch - e.movementY * sens));
+  player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch - e.movementY * sens * (settings.invertY ? -1 : 1)));
 });
 canvas.addEventListener('mousedown', (e) => {
   if (state !== 'playing') return;
@@ -591,8 +728,11 @@ let fps = 0, fpsAcc = 0, fpsFrames = 0;
 let stepDist = 0, wasInWater = false;
 let heightCache = new Map(), heightCacheAge = 0;
 let fovNow = settings.fov;
+let infoTimer = 0;
 
 function frame(now) {
+  // Max framerate: skip display frames until enough time has passed.
+  if (settings.maxFps > 0 && now - last < 1000 / settings.maxFps - 1.5) { requestAnimationFrame(frame); return; }
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   elapsed += dt;
@@ -608,6 +748,7 @@ function frame(now) {
       emitModEvent('ready', {});
       $('play').textContent = save?.player ? 'Resume' : 'Play';
       $('play').disabled = false;
+      updateSaveQuit();
     }
   }
 
@@ -621,14 +762,21 @@ function frame(now) {
     if (pc && pc.mesh) {
       const prev = [player.pos[0], player.pos[2]];
       player.update(dt, {
-        forward: active && (keys.has('KeyW') || keys.has('ArrowUp')),
-        back: active && (keys.has('KeyS') || keys.has('ArrowDown')),
-        left: active && (keys.has('KeyA') || keys.has('ArrowLeft')),
-        right: active && (keys.has('KeyD') || keys.has('ArrowRight')),
-        jump: active && keys.has('Space'),
-        down: active && (keys.has('ShiftLeft') || keys.has('ShiftRight')),
-        sprint: active && (keys.has('ControlLeft') || keys.has('ControlRight') || keys.has('KeyR')),
+        forward: active && (held('forward') || keys.has('ArrowUp')),
+        back: active && (held('back') || keys.has('ArrowDown')),
+        left: active && (held('left') || keys.has('ArrowLeft')),
+        right: active && (held('right') || keys.has('ArrowRight')),
+        jump: active && held('jump'),
+        down: active && sneaking(),
+        sprint: active && sprinting(),
       });
+      // Peaceful: hunger and health refill on their own.
+      if (difficulty === 'peaceful' && player.survival && !player.dead) {
+        player.exhaustion = 0;
+        player.hunger = Math.min(20, player.hunger + dt * 0.5);
+        player.peacefulRegen = (player.peacefulRegen || 0) + dt;
+        if (player.peacefulRegen >= 2) { player.peacefulRegen = 0; player.health = Math.min(20, player.health + 1); }
+      }
       if (player.onGround && !player.inWater) {
         stepDist += Math.hypot(player.pos[0] - prev[0], player.pos[2] - prev[1]);
         if (stepDist > 2.1) { stepDist = 0; audio.play('step', { mat: BLOCKS[player.groundBlock()].sound }); }
@@ -646,7 +794,7 @@ function frame(now) {
       updateUse(dt, hit);
     } else { mining.key = null; mining.progress = 0; }
     world.tick(dt);
-    entities.update(dt, { day: sk.day, mode: player.mode });
+    entities.update(dt, { day: sk.day, mode: player.mode, peaceful: difficulty === 'peaceful', mobDamage: DIFFICULTIES[difficulty].mobDamage });
     weather.update(dt, player.eye());
   } else if (state !== 'menu') hit = lookHit();
 
@@ -673,7 +821,7 @@ function frame(now) {
   }
   heightCacheAge += dt;
   if (heightCacheAge > 1) { heightCache = new Map(); heightCacheAge = 0; }
-  const fovTarget = settings.fov + (player.sprinting ? 8 : 0) + (player.fly && keys.has('ControlLeft') ? 6 : 0);
+  const fovTarget = settings.fov + (settings.fovEffects ? (player.sprinting ? 8 : 0) + (player.fly && sprinting() ? 6 : 0) : 0);
   fovNow += (fovTarget - fovNow) * Math.min(1, dt * 10);
   const target = hit && hit.block ? hit.block.hit : null;
   renderer.render({
@@ -685,11 +833,25 @@ function frame(now) {
     crackData: player.survival ? crackMesh(mining.hit, mining.progress) : null,
     dynData: entities.buildMesh(player.yaw),
     sunDir: sk.sunDir, sunColor: sk.sunColor, moonColor: sk.moonColor,
-    cloudData: buildClouds(elapsed), cloudColor: sk.cloudColor,
+    cloudData: settings.clouds ? buildClouds(elapsed) : null, cloudColor: sk.cloudColor,
     boltData: weather.boltMesh(player.yaw),
-    rainData: precip ? precipitationMesh(world, eye, player.yaw, elapsed, weather.amount, precip === 'snow', heightCache) : null,
+    rainData: precip ? precipitationMesh(world, eye, player.yaw, elapsed, weather.amount * PARTICLES[settings.particles].weather, precip === 'snow', heightCache) : null,
     rainColor: precip === 'snow' ? [1, 1, 1, 0.85] : [0.6, 0.68, 0.85, 0.45 * (0.3 + 0.7 * sk.skyMul)],
   });
+
+  // FPS and coordinates (Settings → Interface); the debug screen shows both already.
+  infoTimer -= dt;
+  const info = $('info-box');
+  info.hidden = showDebug || !(settings.showFps || settings.showCoords);
+  if (!info.hidden && infoTimer <= 0) {
+    infoTimer = 0.25;
+    const p = player.pos;
+    const facing = ['north', 'west', 'south', 'east'][Math.round(((player.yaw % (2 * Math.PI)) + 2 * Math.PI) / (Math.PI / 2)) % 4];
+    info.textContent = [
+      settings.showFps ? `${fps} FPS` : null,
+      settings.showCoords ? `${Math.floor(p[0])}, ${Math.floor(p[1])}, ${Math.floor(p[2])} · facing ${facing}` : null,
+    ].filter(Boolean).join('\n');
+  }
 
   if (showDebug) {
     const p = player.pos;
@@ -705,6 +867,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+for (const key of Object.keys(settings)) applySetting(key);
 ui.renderHotbar();
 requestAnimationFrame(frame);
 
@@ -717,7 +880,7 @@ connectGame({
   sound: (name, opts) => audio.play(name, opts),
   toast: (text) => ui.toast(text),
   refresh: () => ui.renderHotbar(),
-  sneaking: () => keys.has('ShiftLeft') || keys.has('ShiftRight'),
+  sneaking: () => sneaking(),
   raycast: (reach) => {
     const h = raycast(world, player.eye(), player.look(), Math.max(0, Math.min(64, reach)));
     return h ? { x: h.hit[0], y: h.hit[1], z: h.hit[2], id: h.id, normal: [...h.normal] } : null;
@@ -739,8 +902,9 @@ connectGame({
 
 // Exposed for debugging and automated smoke tests.
 window.game = {
-  world, player, inv, entities, weather, ui,
+  world, player, inv, entities, weather, ui, settings,
   get state() { return state; }, get ready() { return ready; },
+  get difficulty() { return difficulty; },
   setTime: (t) => { timeOfDay = t; },
   breakBlock, placeAtSpawn,
 };

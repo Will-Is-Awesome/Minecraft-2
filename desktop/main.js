@@ -37,6 +37,15 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
 
+// The game's own icon for its window, taskbar button and Dock tile. A full build also
+// has it baked into the program file (desktop/build.mjs), but the launcher runs the
+// game on a shared stock Electron, so the running game has to set it itself.
+// Windows wants an .ico; the others take the png.
+const ICON = path.join(__dirname, 'icons', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+// On Windows the taskbar groups windows, and picks their icon, by this id. Without it
+// the game would group under the stock Electron program and show its icon.
+if (process.platform === 'win32') app.setAppUserModelId('com.blockhaven.game');
+
 function createWindow() {
   const win = new BrowserWindow({
     width: launch.width || 1280,
@@ -45,6 +54,7 @@ function createWindow() {
     minWidth: 800,
     minHeight: 500,
     title: 'Blockhaven',
+    icon: ICON,
     backgroundColor: '#000000',
     autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(__dirname, 'preload.js') },
@@ -67,6 +77,7 @@ function createWindow() {
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
+  if (process.platform === 'darwin' && app.dock) app.dock.setIcon(ICON);
   protocol.handle('app', (request) => {
     const { pathname } = new URL(request.url);
     const decoded = decodeURIComponent(pathname);
@@ -88,6 +99,7 @@ app.whenReady().then(() => {
   });
 });
 
+// Closing the game window (or Save and quit) ends the game, on macOS too.
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  app.quit();
 });
