@@ -244,6 +244,7 @@ function createApi(mod, base, pending) {
             minY: Math.max(1, o.minY ?? 4),
             maxY: Math.min(127, o.maxY ?? 64),
             size: Math.max(1, Math.min(32, o.size ?? 5)),
+            mod: mod.id,
           });
         });
       },
@@ -261,6 +262,24 @@ function createApi(mod, base, pending) {
     },
   };
   return Object.freeze(api);
+}
+
+// Undo everything a mod registered (used when its loading fails part-way).
+// Its ids stay reserved so a later fixed version gets the same ones.
+function rollback(modId) {
+  for (const [key, id] of names) {
+    if (!key.startsWith(`${modId}:`)) continue;
+    if (id < 256) BLOCKS[id] = BLOCKS[B.AIR];
+    else delete ITEMS[id];
+    names.delete(key);
+    for (let i = CREATIVE_ITEMS.length - 1; i >= 0; i--) if (CREATIVE_ITEMS[i] === id) CREATIVE_ITEMS.splice(i, 1);
+  }
+  for (const list of [RECIPES, EXTRA_ORES]) {
+    for (let i = list.length - 1; i >= 0; i--) if (list[i].mod === modId) list.splice(i, 1);
+  }
+  for (const list of listeners.values()) {
+    for (let i = list.length - 1; i >= 0; i--) if (list[i].modId === modId) list.splice(i, 1);
+  }
 }
 
 // Called by the game. A failing listener is reported once and then disabled.
@@ -314,6 +333,9 @@ export async function loadMods(mods) {
     } catch (e) {
       record.ok = false;
       record.error = e.message || String(e);
+      pending.lateResolve.length = before.late; // drop its queued steps
+      pending.length = before.tasks;
+      rollback(m.id);
       console.error(`Mod ${m.id} failed to load:`, e);
     }
   }

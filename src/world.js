@@ -278,11 +278,12 @@ export class World {
 
     // Ore veins
     const rng = mulberry32((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ this.seed) >>> 0);
-    const vein = (id, count, ymin, ymax, len) => {
+    // `clamp` keeps every block of the vein inside ymin..ymax (mod ores); vanilla veins may wander.
+    const vein = (id, count, ymin, ymax, len, clamp = false) => {
       for (let v = 0; v < count; v++) {
         let x = Math.floor(rng() * 16), y = ymin + Math.floor(rng() * (ymax - ymin)), z = Math.floor(rng() * 16);
         for (let k = 0; k < len; k++) {
-          if (x >= 0 && x < 16 && z >= 0 && z < 16 && y > 0 && y < WH) {
+          if (x >= 0 && x < 16 && z >= 0 && z < 16 && y > 0 && y < WH && (!clamp || (y >= ymin && y <= ymax))) {
             const i = idx(x, y, z);
             if (d[i] === B.STONE) d[i] = id;
           }
@@ -293,7 +294,7 @@ export class World {
     };
     vein(B.COAL_ORE, 16, 6, 110, 7);
     vein(B.ORE, 4, 4, 34, 4);
-    for (const o of EXTRA_ORES) vein(o.block, o.count, o.minY, o.maxY, o.size);
+    for (const o of EXTRA_ORES) vein(o.block, o.count, o.minY, o.maxY, o.size, true);
 
     // Player edits
     const m = this.mods.get(cx + ',' + cz);
