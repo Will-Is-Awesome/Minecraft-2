@@ -33,14 +33,9 @@ The builds are unsigned. On Windows, SmartScreen may warn you: choose *More info
 
 ### Block Haven Launcher
 
-The [launcher](https://github.com/Will-Is-Awesome/Minecraft-2-Launcher) installs and runs desktop builds, keeps several versions side by side, and gives each installation its own worlds, settings and mods. To publish a build for it:
+The [launcher](https://github.com/Will-Is-Awesome/Minecraft-2-Launcher) installs and runs desktop builds, keeps several versions side by side, and gives each installation its own worlds, settings and mods. It reads the list of game versions from [`releases/`](releases/README.md) on this repo's `main` branch, and downloads the builds from this repo's GitHub Releases.
 
-```bash
-npm run build:all
-node desktop/launcher-release.mjs --type release --changelog "What changed"
-```
-
-This writes `dist/launcher/`: a version repository (`version_manifest.json`, version files and zips) that you can host on any static server. Then point the launcher's **Version source** setting at it. The **Desktop builds** workflow uploads it as the `Blockhaven-launcher-repository` artifact.
+To publish a new version, bump `version` in `package.json`, commit, and push a tag such as `v2.4.0`. The **Desktop builds** workflow builds every platform, creates the GitHub Release and updates `releases/`. To publish by hand instead, or to host versions elsewhere, see [releases/README.md](releases/README.md).
 
 When the launcher starts the game, it passes `--game-dir`, `--player-name`, `--width`/`--height`/`--fullscreen`, `--max-memory`, `--mods-manifest` and `--safe-mode` (see `desktop/launch-args.js`). Saves then go in `<game-dir>/data`, so each installation keeps its own world. Without those arguments, the game runs exactly as before.
 
@@ -132,5 +127,6 @@ Players install mods in the launcher. Mod authors should start in the [Modding S
 | `desktop/main.js` | Electron entry point for the desktop app; serves mod files |
 | `desktop/launch-args.js` | Parses the launcher's arguments and mod list |
 | `desktop/preload.js` | Exposes launcher info to the game (`window.blockhavenHost`) |
-| `desktop/launcher-release.mjs` | Builds a launcher version repository from the desktop zips |
+| `desktop/launcher-release.mjs` | Publishes desktop builds as launcher versions (`releases/`) |
+| `releases/` | The launcher's version list (builds are on GitHub Releases) |
 | `desktop/build.mjs` | Packages the desktop app for each platform |

@@ -29,7 +29,7 @@ for (const [platform, arch] of targets) {
     appBundleId: 'com.blockhaven.game',
     appCategoryType: 'public.app-category.games',
     win32metadata: { ProductName: 'Blockhaven', FileDescription: 'Blockhaven', CompanyName: 'Blockhaven' },
-    ignore: [/^\/node_modules($|\/)/, /^\/dist($|\/)/, /^\/\.git($|\/)/, /^\/\.gitignore$/, /^\/\.github($|\/)/, /^\/desktop\/build\.mjs$/],
+    ignore: [/^\/node_modules($|\/)/, /^\/dist($|\/)/, /^\/\.git($|\/)/, /^\/\.gitignore$/, /^\/\.github($|\/)/, /^\/releases($|\/)/, /^\/desktop\/build\.mjs$/],
   });
   if (!outDir) throw new Error(`Packaging failed for ${platform}-${arch}`);
   const zip = `${path.basename(outDir)}.zip`;
