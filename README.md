@@ -27,7 +27,7 @@ npm run build:linux  # dist/Blockhaven-linux-x64.zip   -> blockhaven
 npm run build:all    # all of the above
 ```
 
-Unzip a build and run the program inside it. Keep the other files in the folder next to it. The **Desktop builds** GitHub Actions workflow produces the same zips. Run it from the Actions tab, or push a `v*` tag. `F11` toggles fullscreen.
+Unzip a build and run the program inside it. Keep the other files in the folder next to it. The **Desktop builds** GitHub Actions workflow produces the same zips. Run it from the Actions tab, or push a `v*` tag. `F11` toggles fullscreen, and the game reopens the way it was left.
 
 The builds are unsigned. On Windows, SmartScreen may warn you: choose *More info → Run anyway*. On macOS, right-click the app and choose *Open* the first time.
 
@@ -82,13 +82,14 @@ Players install mods in the launcher. Mod authors should start in the [Modding S
 - Difficulty per world: Peaceful (no Hollows, health and hunger refill), Easy, Normal and Hard
 - Synthesized sound effects, rain ambience, thunder and a generative ambient soundtrack
 - Settings, from the title screen or the pause menu:
-  - **Video**: render distance, field of view, brightness, resolution scale, max framerate, clouds, particles, waving plants and water, smooth distant textures, view bobbing, FOV effects, fullscreen
+  - **Video**: render distance (up to 32 chunks), field of view, brightness, resolution scale, max framerate (up to Unlimited in the desktop app), clouds, particles, waving plants and water, smooth distant textures, view bobbing, FOV effects, fullscreen
   - **Controls**: mouse sensitivity, invert mouse, hold or toggle sneak and sprint, rebindable keys
   - **Audio**: master, music, effects and weather volume
   - **Interface**: UI scale (auto or 75–200%), FPS and coordinates display, crosshair, damage flash
-  - **Game**: game mode and difficulty for the current world
+  - **Game**: name, game mode and difficulty of the current world
 - Sprint FOV boost, view bobbing, sneaking that stops you walking off edges
-- Automatic saving (world edits, inventory, stats, time and weather)
+- A title screen with **Singleplayer**, **Settings** and (in the desktop app) **Quit game**. Singleplayer lists your saved worlds, each with its own name: play, rename or delete them, or create a new one. **Save and quit to title** in the pause menu goes back there
+- Automatic saving (world edits, inventory, stats, time and weather). The desktop app keeps each world in its own file in its data folder (`worlds/`); a browser keeps them in its storage, which holds a few MB per site
 
 ## Controls
 

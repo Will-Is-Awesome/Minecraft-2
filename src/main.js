@@ -13,11 +13,11 @@ import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { FACES } from './mesher.js';
 import { emit as emitModEvent, loadedMods, connectGame } from './modding.js';
-import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel } from './settings.js';
+import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
+import * as worlds from './worlds.js';
+import { liveSettings, onFullscreenChange, applyUiScale as applyUiScaleTo, rememberFramerate } from './window-settings.js';
 
-const SAVE_KEY = 'blockhaven-save-v2';
-const NEW_KEY = 'blockhaven-new';
 const DAY_LENGTH = 1200;
 const REACH = 5;
 
@@ -39,22 +39,36 @@ renderer.setAtlas(atlas);
 const settings = loadSettings();
 const saveSettings = () => storeSettings(settings);
 
-// ---------- Save / new world ----------
-let save = null;
-try { save = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch { save = null; }
-let pending = null;
-try { pending = JSON.parse(localStorage.getItem(NEW_KEY)); } catch { pending = null; }
-if (pending) { save = null; localStorage.removeItem(NEW_KEY); }
+// ---------- Saved worlds ----------
+// See worlds.js. The page plays one world; switching worlds reloads it with another.
+worlds.migrate();
 const params = new URLSearchParams(location.search);
 const seedFrom = (s) => {
   if (s === undefined || s === null || s === '') return (Math.random() * 2 ** 31) | 0;
+  if (typeof s === 'number') return s | 0;
   if (/^-?\d+$/.test(String(s))) return Number(s) | 0;
   let h = 7;
   for (const ch of String(s)) h = (Math.imul(h, 31) + ch.charCodeAt(0)) | 0;
   return h;
 };
-let seed = params.has('seed') ? seedFrom(params.get('seed')) : save?.seed ?? seedFrom(pending?.seed);
+let worldId;
+if (params.has('seed')) {
+  // ?seed=… (for testing) plays a world of its own for that seed.
+  const n = seedFrom(params.get('seed'));
+  worldId = `seed-${String(n).replace('-', 'm')}`;
+  if (!worlds.getWorld(worldId)) worlds.createWorld({ id: worldId, name: `Seed ${n}`, seed: n });
+} else {
+  worldId = worlds.currentWorldId();
+  if (!worldId || !worlds.getWorld(worldId)) worldId = worlds.listWorlds()[0]?.id;
+  if (!worldId) worldId = worlds.createWorld({ name: worlds.uniqueName() }).id;
+}
+worlds.setCurrentWorld(worldId);
+const worldEntry = worlds.getWorld(worldId);
+let save = worlds.readSave(worldId);
+let seed = typeof save?.seed === 'number' ? save.seed : seedFrom(worldEntry.seed);
 if (save && save.seed !== seed) save = null;
+worlds.updateWorld(worldId, { seed, lastPlayed: Date.now() });
+const pending = save ? null : worldEntry; // a new world: its mode and difficulty from Create world
 
 const world = new World(seed, save?.mods);
 const player = new Player(world);
@@ -105,24 +119,39 @@ if (save?.player) {
   world.ensure(Math.floor(p.x) >> 4, Math.floor(p.z) >> 4, LIT);
 } else placeAtSpawn();
 
+let saving = true; // off once this world is deleted
+let saveError = '';
 function writeSave() {
+  if (!saving) return;
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify({
+    worlds.writeSave(worldId, {
       seed, spawn, mode: player.mode, difficulty, inv: inv.serialize(), selected, time: timeOfDay, weather: weather.serialize(),
       player: {
         x: player.pos[0], y: player.pos[1], z: player.pos[2], yaw: player.yaw, pitch: player.pitch, fly: player.fly,
         health: player.health, hunger: player.hunger, saturation: player.saturation, air: player.air,
       },
       mods: world.serializeMods(),
-    }));
-  } catch (e) { console.warn('Save failed', e); }
+    });
+    worlds.updateWorld(worldId, { mode: player.mode, difficulty, lastPlayed: Date.now() });
+    saveError = '';
+  } catch (e) {
+    console.warn('Save failed', e);
+    saveError = worlds.savesToFiles
+      ? 'This world could not be saved. Is the disk full?'
+      : 'This world could not be saved: the browser\'s storage is full. Delete a world you no longer need.';
+  }
+  if (saveError || $('save-note').classList.contains('warn')) {
+    $('save-note').textContent = saveError || 'Your world saves automatically.';
+    $('save-note').classList.toggle('warn', Boolean(saveError));
+  }
 }
 setInterval(writeSave, 15000);
 window.addEventListener('beforeunload', writeSave);
 
 // ---------- Chunk streaming ----------
 const OFFSETS = [];
-for (let dz = -16; dz <= 16; dz++) for (let dx = -16; dx <= 16; dx++) OFFSETS.push([dx, dz, Math.hypot(dx, dz)]);
+const MAX_DIST = SETTINGS.find((s) => s.key === 'renderDist').max;
+for (let dz = -MAX_DIST; dz <= MAX_DIST; dz++) for (let dx = -MAX_DIST; dx <= MAX_DIST; dx++) OFFSETS.push([dx, dz, Math.hypot(dx, dz)]);
 OFFSETS.sort((a, b) => a[2] - b[2]);
 
 let lastUnload = 0;
@@ -195,7 +224,9 @@ function throwItem(id, count, dur) {
 }
 
 function updateWorldInfo() {
-  $('world-info').textContent = `${player.mode === 'creative' ? 'Creative' : 'Survival'} world · seed ${seed}`;
+  const name = worlds.getWorld(worldId)?.name || worldEntry.name;
+  $('world-name').textContent = name;
+  $('world-info').textContent = `${player.mode === 'creative' ? 'Creative' : 'Survival'} · ${DIFFICULTIES[difficulty].label} · seed ${seed}`;
   document.querySelectorAll('.mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === player.mode));
 }
 updateWorldInfo();
@@ -214,12 +245,7 @@ if (loadedMods.length) {
 // ---------- Settings: putting them into effect ----------
 const PARTICLES = { all: { bits: 1, weather: 1 }, decreased: { bits: 0.4, weather: 0.5 }, minimal: { bits: 0, weather: 0.2 } };
 
-function applyUiScale() {
-  const v = settings.uiScale;
-  // Auto: 100% at 1280×760, larger on big windows, never below 80%.
-  const scale = v === 'auto' ? Math.max(0.8, Math.min(2, Math.min(innerWidth / 1280, innerHeight / 760))) : v / 100;
-  document.documentElement.style.setProperty('--ui', String(Math.round(scale * 100) / 100));
-}
+const applyUiScale = () => applyUiScaleTo(settings);
 window.addEventListener('resize', () => { if (settings.uiScale === 'auto') applyUiScale(); });
 
 function applySetting(key) {
@@ -240,6 +266,8 @@ function applySetting(key) {
     case 'keys': renderControlsHelp(); break;
     case 'sneakMode': toggled.sneak = false; break;
     case 'sprintMode': toggled.sprint = false; break;
+    // The desktop app switches the framerate limit off at startup, so it keeps this choice.
+    case 'maxFps': rememberFramerate(settings); break;
     default: break;
   }
 }
@@ -271,18 +299,25 @@ function renderControlsHelp() {
   }));
 }
 
-// Fullscreen isn't stored: it follows the window.
-const liveSettings = {
-  get: (key) => (key === 'fullscreen' ? Boolean(document.fullscreenElement) : undefined),
-  set: (key, on) => {
-    if (key !== 'fullscreen') return;
-    const p = on ? document.documentElement.requestFullscreen?.() : document.exitFullscreen?.();
-    if (p && p.catch) p.catch(() => {});
-  },
-};
-
-// The Game tab: this world's game mode and difficulty.
+// The Game tab: this world's name, game mode and difficulty.
 function renderWorldSettings(el) {
+  const nameRow = document.createElement('label');
+  nameRow.className = 'select';
+  const nl = document.createElement('span');
+  nl.textContent = 'World name';
+  const nameInput = document.createElement('input');
+  nameInput.type = 'text';
+  nameInput.className = 'world-name-input';
+  nameInput.maxLength = worlds.MAX_NAME;
+  nameInput.value = worlds.getWorld(worldId)?.name || '';
+  nameInput.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') nameInput.blur(); });
+  nameInput.addEventListener('change', () => {
+    const w = worlds.renameWorld(worldId, nameInput.value);
+    nameInput.value = w ? w.name : nameInput.value;
+    updateWorldInfo();
+  });
+  nameRow.append(nl, nameInput);
+  el.append(nameRow);
   const row = document.createElement('div');
   row.className = 'mode-row';
   const span = document.createElement('span');
@@ -321,6 +356,7 @@ function renderWorldSettings(el) {
   select.addEventListener('change', () => {
     difficulty = select.value;
     hint.textContent = DIFFICULTIES[difficulty].hint;
+    updateWorldInfo();
     writeSave();
   });
   diff.append(dl, select);
@@ -336,22 +372,14 @@ const settingsScreen = buildSettingsScreen($('settings-screen'), {
   renderCustom: (key, el) => { if (key === 'world') renderWorldSettings(el); },
   onChange: (key) => { applySetting(key); saveSettings(); },
 });
-document.addEventListener('fullscreenchange', () => { if (!$('settings-panel').hidden) settingsScreen.refresh(); });
+onFullscreenChange(() => { if (!$('settings-panel').hidden) settingsScreen.refresh(); });
 
 const showPanel = (id) => {
-  for (const p of ['main-panel', 'settings-panel', 'newworld-panel']) $(p).hidden = p !== id;
+  for (const p of ['main-panel', 'settings-panel']) $(p).hidden = p !== id;
 };
 $('open-settings').addEventListener('click', () => { settingsScreen.refresh(); showPanel('settings-panel'); });
-$('open-newworld').addEventListener('click', () => showPanel('newworld-panel'));
-document.querySelectorAll('.back').forEach((b) => b.addEventListener('click', () => showPanel('main-panel')));
-$('create-world').addEventListener('click', () => {
-  const mode = document.querySelector('input[name=nw-mode]:checked').value;
-  const s = $('nw-seed').value.trim();
-  window.removeEventListener('beforeunload', writeSave);
-  localStorage.removeItem(SAVE_KEY);
-  localStorage.setItem(NEW_KEY, JSON.stringify({ seed: s || null, mode, difficulty: $('nw-difficulty').value }));
-  location.href = location.pathname;
-});
+document.querySelectorAll('#menu .back').forEach((b) => b.addEventListener('click', () => showPanel('main-panel')));
+
 $('respawn').addEventListener('click', () => {
   $('death').hidden = true;
   placeAtSpawn();
@@ -364,6 +392,7 @@ $('respawn').addEventListener('click', () => {
 let state = 'menu'; // menu | playing | inventory | dead
 let ready = false;
 const menu = $('menu');
+menu.hidden = false; // hidden behind the title screen until a world is opened
 
 function lock() {
   audio.init();
@@ -372,18 +401,11 @@ function lock() {
 }
 $('play').addEventListener('click', () => { if (ready) lock(); });
 
-// Save and quit. The desktop app closes its window (which quits the game); a browser
-// tab can't close itself, so there it saves and says so.
-const desktop = Boolean(window.blockhavenHost);
-function updateSaveQuit() {
-  // On the desktop it's always there (also before playing); in a browser once there's something to save.
-  $('save-quit').hidden = !(desktop || $('play').textContent === 'Resume');
-  $('save-quit').textContent = desktop ? 'Save and quit' : 'Save game';
-}
+// Save and quit to the title screen: save, then start the page afresh (boot.js shows the title).
 $('save-quit').addEventListener('click', () => {
   writeSave();
-  if (desktop) { window.close(); return; }
-  $('save-note').textContent = 'World saved. You can close this tab; it saves on its own too.';
+  saving = false;
+  location.href = location.pathname;
 });
 
 document.addEventListener('pointerlockchange', () => {
@@ -398,7 +420,6 @@ document.addEventListener('pointerlockchange', () => {
     $('play').textContent = 'Resume';
     writeSave();
     $('save-note').textContent = 'Your world saves automatically.';
-    updateSaveQuit();
   }
 });
 
@@ -748,8 +769,7 @@ function frame(now) {
       emitModEvent('ready', {});
       $('play').textContent = save?.player ? 'Resume' : 'Play';
       $('play').disabled = false;
-      updateSaveQuit();
-    }
+      }
   }
 
   const sk = skyState();
@@ -873,6 +893,7 @@ requestAnimationFrame(frame);
 
 // The running game, for the mod API (see modding.js).
 connectGame({
+  worldId,
   world, player, inv, entities,
   selected: () => selected,
   getTime: () => timeOfDay,

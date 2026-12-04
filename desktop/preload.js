@@ -1,5 +1,19 @@
-// Exposes what the launcher passed (player name, mods, ...) to the game as window.blockhavenHost.
+// Exposes what the launcher passed (player name, mods, ...) to the game as window.blockhavenHost,
+// plus the window settings the desktop app keeps for the game (fullscreen, unlimited framerate)
+// and its world save files.
 const { contextBridge, ipcRenderer } = require('electron');
 
 const info = ipcRenderer.sendSync('blockhaven:host-info');
-contextBridge.exposeInMainWorld('blockhavenHost', info);
+contextBridge.exposeInMainWorld('blockhavenHost', {
+  ...info,
+  isFullscreen: () => ipcRenderer.sendSync('blockhaven:is-fullscreen'),
+  setFullscreen: (on) => ipcRenderer.send('blockhaven:set-fullscreen', Boolean(on)),
+  onFullscreenChange: (cb) => ipcRenderer.on('blockhaven:fullscreen', (_e, on) => cb(Boolean(on))),
+  // World saves are files in the game's data folder (see src/worlds.js).
+  worldFiles: {
+    read: (id) => ipcRenderer.sendSync('blockhaven:world-read', id),
+    write: (id, text) => ipcRenderer.sendSync('blockhaven:world-write', id, text),
+    remove: (id) => ipcRenderer.sendSync('blockhaven:world-delete', id),
+  },
+  setUnlimitedFps: (on) => ipcRenderer.send('blockhaven:set-unlimited-fps', Boolean(on)),
+});

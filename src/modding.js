@@ -10,6 +10,7 @@ import { I, ITEMS, RECIPES, CREATIVE_ITEMS } from './items.js';
 import { EXTRA_ORES, GEN_HOOKS, BIOME_NAMES } from './world.js';
 import { blockDrops } from './blocks.js';
 import { EXTRA_TILES, TILE } from './textures.js';
+import { modStoreKey } from './worlds.js';
 
 export const MOD_API_VERSION = '1.1.0';
 
@@ -35,17 +36,20 @@ const need = () => {
 };
 const fl = Math.floor;
 
-// Per-world storage shared by all mods; reset when a different world is loaded.
+// Per-world storage shared by all mods: each saved world has its own (see worlds.js).
 let store = null;
+let storeKey = null;
 function modStore(modId) {
   const g = need();
-  if (!store || store.seed !== g.world.seed) {
-    try { store = JSON.parse(localStorage.getItem(STORE_KEY)); } catch { store = null; }
-    if (!store || store.seed !== g.world.seed) store = { seed: g.world.seed, mods: {} };
+  const key = g.worldId ? modStoreKey(g.worldId) : STORE_KEY;
+  if (!store || storeKey !== key) {
+    storeKey = key;
+    try { store = JSON.parse(localStorage.getItem(key)); } catch { store = null; }
+    if (!store || typeof store !== 'object' || !store.mods) store = { seed: g.world.seed, mods: {} };
   }
   return (store.mods[modId] ||= {});
 }
-function saveStore() { try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); } catch { /* storage full */ } }
+function saveStore() { try { localStorage.setItem(storeKey, JSON.stringify(store)); } catch { /* storage full */ } }
 
 // World generation hook: world.js calls this for each newly populated chunk.
 GEN_HOOKS.push((raw) => {
