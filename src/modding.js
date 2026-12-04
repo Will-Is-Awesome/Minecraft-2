@@ -7,10 +7,11 @@
 // Full documentation: the Minecraft-2-Modding-Support repository (docs/api.md).
 import { B, BLOCKS, FLOW_BASE, defineBlock, refreshBlockTables } from './blocks.js';
 import { I, ITEMS, RECIPES, CREATIVE_ITEMS } from './items.js';
-import { EXTRA_ORES } from './world.js';
+import { EXTRA_ORES, GEN_HOOKS, BIOME_NAMES } from './world.js';
+import { blockDrops } from './blocks.js';
 import { EXTRA_TILES, TILE } from './textures.js';
 
-export const MOD_API_VERSION = '1.0.0';
+export const MOD_API_VERSION = '1.1.0';
 
 // Ids handed to mods. Block ids must fit the world's Uint8 storage.
 const BLOCK_IDS = { first: 64, last: 255 };
@@ -21,6 +22,41 @@ const KEY_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const TOOLS = ['pickaxe', 'axe', 'shovel', 'sword'];
 const SHAPES = ['cube', 'cross'];
 const SOUNDS = ['stone', 'dirt', 'grass', 'sand', 'wood', 'glass', 'snow'];
+const UI_SOUNDS = ['place', 'break', 'swing', 'hit', 'eat', 'burp', 'splash', 'thunder', 'hurt'];
+const STORE_KEY = 'blockhaven-mod-store';
+
+// The running game (world, player, inventory, ...). main.js connects it once
+// the world exists; until then the world/player API throws a clear error.
+let game = null;
+export function connectGame(g) { game = g; }
+const need = () => {
+  if (!game) throw new Error('The world is not loaded yet: use the world and player API from the "ready" event or later');
+  return game;
+};
+const fl = Math.floor;
+
+// Per-world storage shared by all mods; reset when a different world is loaded.
+let store = null;
+function modStore(modId) {
+  const g = need();
+  if (!store || store.seed !== g.world.seed) {
+    try { store = JSON.parse(localStorage.getItem(STORE_KEY)); } catch { store = null; }
+    if (!store || store.seed !== g.world.seed) store = { seed: g.world.seed, mods: {} };
+  }
+  return (store.mods[modId] ||= {});
+}
+function saveStore() { try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); } catch { /* storage full */ } }
+
+// World generation hook: world.js calls this for each newly populated chunk.
+GEN_HOOKS.push((raw) => {
+  if (!listeners.get('chunkGenerated')?.length) return;
+  emit('chunkGenerated', {
+    ...raw,
+    setBlock: (x, y, z, ref) => raw.setBlock(fl(x), fl(y), fl(z), resolve(ref)),
+    getBlock: (x, y, z) => raw.getBlock(fl(x), fl(y), fl(z)),
+    biome: (x, z) => biomeKey(raw.biome(fl(x), fl(z))),
+  });
+});
 
 const listeners = new Map(); // event -> [{ modId, fn }]
 const names = new Map();     // 'mod:key' -> id, for everything mods registered
@@ -118,22 +154,6 @@ function createApi(mod, base, pending) {
     return tile;
   };
 
-  // Resolve a reference to a block or item: a number, a vanilla name ("STONE",
-  // "COAL") or a namespaced key ("ruby_mod:ruby").
-  const resolve = (ref) => {
-    if (typeof ref === 'number') return ref;
-    if (typeof ref !== 'string') throw new Error(`Bad block/item reference ${JSON.stringify(ref)}`);
-    if (ref.includes(':')) {
-      const id = names.get(ref);
-      if (id === undefined) throw new Error(`Unknown block/item "${ref}" (is the mod that adds it loaded first?)`);
-      return id;
-    }
-    const up = ref.toUpperCase();
-    if (up in B) return B[up];
-    if (up in I) return I[up];
-    throw new Error(`Unknown block/item "${ref}"`);
-  };
-
   const api = {
     apiVersion: MOD_API_VERSION,
     mod: { id: mod.id, name: mod.name, version: mod.version },
@@ -196,6 +216,17 @@ function createApi(mod, base, pending) {
         if (def.creative !== false) CREATIVE_ITEMS.push(id);
         return id;
       },
+      /** What a block drops when mined (1.1): [[id, count], ...]. Random drops are rolled each call. */
+      drops: (ref) => blockDrops(resolve(ref)).map(([id, n]) => [id, n]),
+      /** Facts about any block (1.1): { id, key, name, shape, hardness, tool, tier, light, solid, transparent, color }. */
+      info(ref) {
+        const id = resolve(ref), b = BLOCKS[id];
+        if (id >= 256 || !b || (b === BLOCKS[B.AIR] && id !== B.AIR)) return null;
+        return {
+          id, key: nameOf(id), name: b.name, shape: b.shape, hardness: b.hardness, tool: b.tool, tier: b.tier,
+          light: b.emit, solid: !!b.solid, transparent: !b.opaque, color: game && b.top !== undefined ? game.tileColor(b.top) : null,
+        };
+      },
     },
 
     items: {
@@ -220,6 +251,21 @@ function createApi(mod, base, pending) {
         names.set(full, id);
         if (def.creative !== false) CREATIVE_ITEMS.push(id);
         return id;
+      },
+      /** Facts about any item or block-as-item (1.1): { id, key, name, stack, food, tool, isBlock }. */
+      info(ref) {
+        const id = resolve(ref);
+        if (id < 256) {
+          const b = BLOCKS[id];
+          return b && b !== BLOCKS[B.AIR] ? { id, key: nameOf(id), name: b.name, stack: 64, food: 0, tool: null, isBlock: true } : null;
+        }
+        const it = ITEMS[id];
+        if (!it) return null;
+        const t = it.tool;
+        return {
+          id, key: nameOf(id), name: it.name, stack: it.stack, food: it.food || 0, isBlock: false,
+          tool: t ? { type: t.type, tier: t.tier, speed: t.speed, durability: t.dur, damage: t.dmg } : null,
+        };
       },
     },
 
@@ -250,10 +296,103 @@ function createApi(mod, base, pending) {
       },
     },
 
+    // ---------- mod API 1.1: the running world and player ----------
+    // Everything below needs a loaded world: call it from 'ready' or later events.
+    world: {
+      getBlock: (x, y, z) => need().world.getBlock(fl(x), fl(y), fl(z)),
+      /** Whether the chunk holding x, z is loaded (getBlock returns air for unloaded chunks). */
+      isLoaded(x, z) { const c = need().world.getChunk(fl(x) >> 4, fl(z) >> 4); return !!c && c.state >= 2; },
+      /** Set a block (saved with the world). Returns true if it changed. */
+      setBlock: (x, y, z, ref) => need().world.setBlock(fl(x), fl(y), fl(z), resolve(ref)),
+      /** Break a block like the player would: particles, sound and (optionally) its drops. */
+      breakBlock(x, y, z, { drops = true } = {}) {
+        const g = need();
+        x = fl(x); y = fl(y); z = fl(z);
+        const id = g.world.getBlock(x, y, z);
+        if (!id || BLOCKS[id].hardness < 0 || !g.world.setBlock(x, y, z, B.AIR)) return false;
+        g.entities.spawnParticles(id, x, y, z, 8);
+        g.sound('break', { mat: BLOCKS[id].sound, pos: [x + 0.5, y + 0.5, z + 0.5] });
+        if (drops) for (const [did, n] of blockDrops(id)) g.entities.spawnItem(did, n, x + 0.5, y + 0.3, z + 0.5);
+        return true;
+      },
+      /** Drop an item stack into the world. */
+      dropItem: (x, y, z, ref, count = 1) => need().entities.spawnItem(resolve(ref), count | 0, x, y, z),
+      /** Height of the highest solid block in a column. */
+      topY: (x, z) => need().world.topSolidY(fl(x), fl(z)),
+      /** Biome name: ocean, plains, forest, birch_forest, taiga, tundra, desert, badlands, mountains. */
+      biome: (x, z) => biomeKey(need().world.biomeAt(fl(x), fl(z))),
+      light: (x, y, z) => need().world.getLight(fl(x), fl(y), fl(z)),
+      /** Time of day, 0..1: 0 = sunrise, 0.25 = noon, 0.5 = sunset, 0.75 = midnight. */
+      getTime: () => need().getTime(),
+      setTime: (t) => need().setTime(((+t % 1) + 1) % 1),
+      isNight: () => need().getTime() > 0.5,
+      get seed() { return need().world.seed; },
+      /** Block or item name for an id ("STONE", "mymod:thing"). */
+      nameOf: (id) => nameOf(id),
+    },
+
+    player: {
+      position: () => [...need().player.pos],
+      eye: () => need().player.eye(),
+      /** Unit vector the player is looking along. */
+      look: () => need().player.look(),
+      teleport(x, y, z) {
+        const p = need().player;
+        p.pos = [+x, +y, +z]; p.vel = [0, 0, 0]; p.fallDist = 0;
+      },
+      /** The block the player is looking at within `reach`: { x, y, z, id, normal } or null. */
+      raycast: (reach = 5) => need().raycast(reach),
+      stats() {
+        const p = need().player;
+        return { health: p.health, hunger: p.hunger, saturation: p.saturation, air: p.air, mode: p.mode, onGround: p.onGround, sneaking: need().sneaking(), velocity: [...p.vel] };
+      },
+      heal(n) { const p = need().player; p.health = Math.min(20, p.health + Math.max(0, n)); },
+      feed(food, saturation = food * 0.6) { need().player.eat(Math.max(0, food), Math.max(0, saturation)); },
+      damage(n) { need().player.damage(Math.max(0, n)); },
+      /** The selected hotbar stack: { id, count, slot } or null. */
+      heldItem() {
+        const g = need(), s = g.inv.slots[g.selected()];
+        return s ? { id: s.id, count: s.count, slot: g.selected() } : null;
+      },
+      /** How many of an item the player carries. */
+      count: (ref) => need().inv.countOf(resolve(ref)),
+      /** Give items; whatever doesn't fit drops at the player's feet. */
+      give(ref, n = 1) {
+        const g = need(), id = resolve(ref);
+        const left = g.inv.add(id, n | 0);
+        if (left > 0) g.entities.spawnItem(id, left, ...g.player.pos);
+        g.refresh();
+      },
+      /** Take items if the player has enough (always succeeds in creative). Returns true if taken. */
+      take(ref, n = 1) {
+        const g = need(), id = resolve(ref);
+        if (!g.player.survival) return true;
+        if (g.inv.countOf(id) < n) return false;
+        g.inv.remove(id, n); g.refresh();
+        return true;
+      },
+      /** Wear down the held tool by n uses. */
+      wearTool: (n = 1) => need().wearTool(n),
+    },
+
+    ui: {
+      /** Show a short message above the hotbar. */
+      toast: (text) => need().toast(String(text)),
+      sound(name, pos) { if (UI_SOUNDS.includes(name)) need().sound(name, pos ? { pos } : undefined); },
+    },
+
+    /** Small JSON storage for this mod, kept per world. */
+    storage: {
+      get(key, fallback = null) { const v = modStore(mod.id)[key]; return v === undefined ? fallback : structuredClone(v); },
+      set(key, value) { modStore(mod.id)[key] = structuredClone(value); saveStore(); },
+    },
+
     events: {
       /**
        * Listen for a game event. Events: 'ready' (world loaded), 'tick' ({ dt }),
-       * 'blockBroken' ({ x, y, z, id }), 'blockPlaced' ({ x, y, z, id }).
+       * 'blockBroken' ({ x, y, z, id }), 'blockPlaced' ({ x, y, z, id }),
+       * 'useItem' ({ item, count, hit, preventDefault }) and
+       * 'chunkGenerated' ({ cx, cz, x0, z0, getBlock, setBlock, topY, biome, random }).
        */
       on(event, fn) {
         if (!listeners.has(event)) listeners.set(event, []);
@@ -263,6 +402,31 @@ function createApi(mod, base, pending) {
   };
   return Object.freeze(api);
 }
+
+// Resolve a reference to a block or item: a number, a vanilla name ("STONE",
+// "COAL") or a namespaced key ("ruby_mod:ruby").
+function resolve(ref) {
+  if (typeof ref === 'number') return ref;
+  if (typeof ref !== 'string') throw new Error(`Bad block/item reference ${JSON.stringify(ref)}`);
+  if (ref.includes(':')) {
+    const id = names.get(ref);
+    if (id === undefined) throw new Error(`Unknown block/item "${ref}" (is the mod that adds it loaded first?)`);
+    return id;
+  }
+  const up = ref.toUpperCase();
+  if (up in B) return B[up];
+  if (up in I) return I[up];
+  throw new Error(`Unknown block/item "${ref}"`);
+}
+
+const biomeKey = (b) => (BIOME_NAMES[b] || 'plains').toLowerCase().replace(/ /g, '_');
+function nameOf(id) {
+  for (const [k, v] of names) if (v === id) return k;
+  for (const k in B) if (B[k] === id) return k;
+  for (const k in I) if (I[k] === id) return k;
+  return null;
+}
+export { biomeKey };
 
 // Undo everything a mod registered (used when its loading fails part-way).
 // Its ids stay reserved so a later fixed version gets the same ones.

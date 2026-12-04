@@ -48,6 +48,13 @@ When the launcher starts the game, it passes `--game-dir`, `--player-name`, `--w
 
 Since 2.2.0 the desktop game loads mods (mod API **1.0**). Mods can add blocks (with PNG or colour textures, light, tools and drops), items (food and tools), crafting recipes and ore veins. They can do this with a JSON file, with JavaScript, or both. Scripted mods also get events (`ready`, `tick`, `blockBroken`, `blockPlaced`). Mod blocks and items keep stable ids per installation, so saves survive mod changes.
 
+Game 2.3.0 adds mod API **1.1**:
+- the running world and player: blocks, time, biome, light, teleporting, health, inventory and the held tool
+- `useItem` and `chunkGenerated` events
+- per-world mod storage, toasts and sounds
+
+The 16-mod [Haven Unbound](https://github.com/Will-Is-Awesome/Blockhaven-Modpacks) pack, from [Blockhaven-Mods](https://github.com/Will-Is-Awesome/Blockhaven-Mods), is built on it.
+
 Players install mods in the launcher. Mod authors should start in the [Modding Support repo](https://github.com/Will-Is-Awesome/Minecraft-2-Modding-Support), which has the format, the API reference, templates and the `bhmod` tool. In the game, `src/boot.js` loads mods before `src/main.js` starts, and `src/modding.js` implements the API. A failing mod is skipped and listed in the main menu.
 
 ## Features

@@ -11,6 +11,8 @@ export { CS, WH, SEA, idx, GENERATED, POPULATED, LIT };
 
 // Ore veins added by mods: { block, count, minY, maxY, size } (see modding.js).
 export const EXTRA_ORES = [];
+// Called for every newly populated chunk with a chunk-local editor (see modding.js).
+export const GEN_HOOKS = [];
 
 export const BIOME = { OCEAN: 0, PLAINS: 1, FOREST: 2, BIRCH: 3, TAIGA: 4, TUNDRA: 5, DESERT: 6, BADLANDS: 7, MOUNTAINS: 8 };
 export const BIOME_NAMES = ['Ocean', 'Plains', 'Forest', 'Birch Forest', 'Taiga', 'Tundra', 'Desert', 'Badlands', 'Mountains'];
@@ -383,7 +385,36 @@ export class World {
       else if (feature === 'flower_r' && ground === B.GRASS) place(0, 1, 0, B.FLOWER_RED, false);
       else if (feature === 'flower_y' && ground === B.GRASS) place(0, 1, 0, B.FLOWER_YELLOW, false);
     }
-    if (!only) c.state = POPULATED;
+    if (!only) {
+      if (GEN_HOOKS.length) this.runGenHooks(c);
+      c.state = POPULATED;
+    }
+  }
+
+  // Lets mods decorate a chunk while it generates. Edits stay inside the chunk,
+  // never touch the player's changes and are not saved: hooks must be deterministic.
+  runGenHooks(c) {
+    const m = this.mods.get(c.cx + ',' + c.cz);
+    const inside = (x, y, z) => (x >> 4) === c.cx && (z >> 4) === c.cz && y >= 0 && y < WH;
+    const ctx = {
+      cx: c.cx, cz: c.cz, x0: c.cx * CS, z0: c.cz * CS,
+      getBlock: (x, y, z) => (inside(x, y, z) ? c.data[idx(x & 15, y, z & 15)] : B.AIR),
+      setBlock: (x, y, z, id) => {
+        if (!inside(x, y, z) || y === 0) return false;
+        const i = idx(x & 15, y, z & 15);
+        if (m && m.has(i)) return false;
+        c.data[i] = id;
+        return true;
+      },
+      topY: (x, z) => {
+        if (!inside(x, 0, z)) return 0;
+        for (let y = WH - 1; y > 0; y--) if (SOLID[c.data[idx(x & 15, y, z & 15)]]) return y;
+        return 0;
+      },
+      biome: (x, z) => (inside(x, 0, z) ? c.biome[(z & 15) * CS + (x & 15)] : 0),
+      random: (x, y, z, salt = 0) => hash3(x, y, z, this.seed + 977 + (salt | 0)),
+    };
+    for (const h of GEN_HOOKS) h(ctx);
   }
 
   // Advance a chunk through the pipeline. Returns the chunk.
