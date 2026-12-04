@@ -15,14 +15,13 @@ The format is documented in the launcher's [docs/version-format.md](https://gith
 
 ## Publishing a version
 
-**With GitHub Actions (normal way).** Bump `version` in `package.json`, commit, and push a matching tag:
+**With GitHub Actions (normal way).** Bump `version` in `package.json` in a pull request and merge it. When `main` changes, the **Desktop builds** workflow checks whether that version is published yet (whether `releases/versions/<version>.json` exists). If it isn't, the workflow:
 
-```bash
-git tag v2.4.0
-git push origin v2.4.0
-```
+1. builds Windows, macOS and Linux;
+2. creates the release, which also creates the `v<version>` tag on the merged commit, with the zips;
+3. commits the updated version list to the default branch.
 
-The **Desktop builds** workflow builds Windows, macOS and Linux, creates the release with the zips, then commits the updated version list to the default branch. A version with a prerelease part (`2.4.0-pre.1`) is published as a snapshot; players see it when **Show snapshots** is on.
+Merges that don't change the version stop after the check. Pushing a matching tag (`git push origin v2.4.0`) publishes the same way. The workflow's final commit pushes straight to the default branch, so it fails if that branch blocks direct pushes from GitHub Actions. A version with a prerelease part (`2.4.0-pre.1`) is published as a snapshot; players see it when **Show snapshots** is on.
 
 **By hand.**
 
