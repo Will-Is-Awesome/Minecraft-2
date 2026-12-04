@@ -87,14 +87,21 @@ jobs:
           git fetch --depth 1 origin "$DEFAULT_BRANCH"
           rm -rf releases
           git checkout FETCH_HEAD -- releases 2>/dev/null || true
-          node desktop/launcher-release.mjs --publish --tag "$tag" --github "$GITHUB_REPOSITORY"
+          # "What's new" for the launcher: the title of the pull request that was merged (or
+          # that the tagged commit came from), else the commit's subject.
+          changelog="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].title // empty' 2>/dev/null || true)"
+          if [ -z "$changelog" ]; then changelog="$(git log -1 --format=%s "$GITHUB_SHA")"; fi
+          echo "Changelog: $changelog"
+          node desktop/launcher-release.mjs --publish --tag "$tag" --github "$GITHUB_REPOSITORY" --changelog "$changelog"
           type="$(node -p "require('./releases/versions/$VERSION.json').type")"
           pre=""
           if [ "$type" != release ]; then pre="--prerelease"; fi
           # Upload the builds first, so the launcher never lists a version it can't download.
           # On a merge this also creates the tag, on the merged commit.
           gh release create "$tag" dist/launcher/packages/* --target "$GITHUB_SHA" --title "Blockhaven $VERSION" \
-            --notes "Install it from the Block Haven launcher, or download the zip for your computer below." $pre
+            --notes "$changelog
+
+          Install it from the Block Haven launcher, or download the zip for your computer below." $pre
           cp -r releases "$RUNNER_TEMP/releases"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
