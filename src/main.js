@@ -4,7 +4,7 @@ import { buildMesh } from './mesher.js';
 import { Renderer, perspective, viewMatrix } from './renderer.js';
 import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, blockDrops, DEFAULT_HOTBAR } from './blocks.js';
 import { ITEMS, Inventory, itemDef, isFood, I } from './items.js';
-import { buildAtlas } from './textures.js';
+import { buildAtlas, TILE } from './textures.js';
 import { Player } from './player.js';
 import { raycast } from './physics.js';
 import { EntityManager } from './entities.js';
@@ -12,7 +12,7 @@ import { Weather, precipitationMesh } from './weather.js';
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { FACES } from './mesher.js';
-import { emit as emitModEvent, loadedMods } from './modding.js';
+import { emit as emitModEvent, loadedMods, connectGame } from './modding.js';
 
 const SAVE_KEY = 'blockhaven-save-v2';
 const SETTINGS_KEY = 'blockhaven-settings';
@@ -280,7 +280,7 @@ document.addEventListener('pointerlockchange', () => {
 
 // ---------- Input ----------
 const keys = new Set();
-const mouse = { left: false, right: false, placeCd: 0, attackCd: 0 };
+const mouse = { left: false, right: false, placeCd: 0, attackCd: 0, useBlocked: false };
 let lastSpace = 0;
 let showDebug = false;
 
@@ -339,12 +339,12 @@ document.addEventListener('mousemove', (e) => {
 canvas.addEventListener('mousedown', (e) => {
   if (state !== 'playing') return;
   if (e.button === 0) { mouse.left = true; tryAttack(); }
-  if (e.button === 2) { mouse.right = true; mouse.placeCd = 0; }
+  if (e.button === 2) { mouse.right = true; mouse.placeCd = 0; mouse.useBlocked = fireUseItem(); }
   if (e.button === 1) { e.preventDefault(); pickBlock(); }
 });
 window.addEventListener('mouseup', (e) => {
   if (e.button === 0) mouse.left = false;
-  if (e.button === 2) mouse.right = false;
+  if (e.button === 2) { mouse.right = false; mouse.useBlocked = false; }
 });
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('wheel', (e) => {
@@ -440,11 +440,25 @@ function updateMining(dt, hit) {
   if (mining.progress >= 1) { breakBlock(b); mining.key = null; mining.progress = 0; }
 }
 
+// Right-click press: mods may react, and may cancel placing/eating for this click.
+function fireUseItem() {
+  const s = inv.slots[selected];
+  const h = lookHit();
+  const b = h && h.block;
+  let prevented = false;
+  emitModEvent('useItem', {
+    item: s ? s.id : null, count: s ? s.count : 0,
+    hit: b ? { x: b.hit[0], y: b.hit[1], z: b.hit[2], id: b.id, normal: [...b.normal] } : null,
+    preventDefault: () => { prevented = true; },
+  });
+  return prevented;
+}
+
 let eatTimer = 0;
 function updateUse(dt, hit) {
   mouse.placeCd -= dt;
   const s = inv.slots[selected];
-  const eating = mouse.right && s && isFood(s.id) && player.survival && player.hunger < 20;
+  const eating = mouse.right && !mouse.useBlocked && s && isFood(s.id) && player.survival && player.hunger < 20;
   if (eating) {
     eatTimer += dt;
     if (Math.floor((eatTimer - dt) / 0.27) !== Math.floor(eatTimer / 0.27)) audio.play('eat');
@@ -459,7 +473,7 @@ function updateUse(dt, hit) {
   } else eatTimer = 0;
   $('eat-bar').hidden = !eating;
   if (eating) $('eat-bar').firstElementChild.style.width = Math.min(100, (eatTimer / 1.4) * 100) + '%';
-  if (eating || !mouse.right || mouse.placeCd > 0 || !hit || !hit.block) return;
+  if (eating || !mouse.right || mouse.useBlocked || mouse.placeCd > 0 || !hit || !hit.block) return;
 
   mouse.placeCd = 0.22;
   if (!s || s.id >= 256) return;
@@ -693,6 +707,35 @@ function frame(now) {
 
 ui.renderHotbar();
 requestAnimationFrame(frame);
+
+// The running game, for the mod API (see modding.js).
+connectGame({
+  world, player, inv, entities,
+  selected: () => selected,
+  getTime: () => timeOfDay,
+  setTime: (t) => { timeOfDay = t; },
+  sound: (name, opts) => audio.play(name, opts),
+  toast: (text) => ui.toast(text),
+  refresh: () => ui.renderHotbar(),
+  sneaking: () => keys.has('ShiftLeft') || keys.has('ShiftRight'),
+  raycast: (reach) => {
+    const h = raycast(world, player.eye(), player.look(), Math.max(0, Math.min(64, reach)));
+    return h ? { x: h.hit[0], y: h.hit[1], z: h.hit[2], id: h.id, normal: [...h.normal] } : null;
+  },
+  wearTool: (n) => { for (let i = 0; i < n; i++) useTool(); },
+  tileColor: (() => {
+    const cache = new Map();
+    return (tile) => {
+      if (!cache.has(tile)) {
+        const d = atlas.getContext('2d').getImageData((tile % 16) * TILE, Math.floor(tile / 16) * TILE, TILE, TILE).data;
+        let r = 0, g = 0, b = 0, n = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 128) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
+        cache.set(tile, n ? [Math.round(r / n), Math.round(g / n), Math.round(b / n)] : [0, 0, 0]);
+      }
+      return cache.get(tile);
+    };
+  })(),
+});
 
 // Exposed for debugging and automated smoke tests.
 window.game = {
