@@ -7,6 +7,8 @@ export const B = {
   PINE_LOG: 21, PINE_LEAVES: 22, RED_SAND: 23, CLAY_ORANGE: 24, CLAY_CREAM: 25,
   CLAY_BROWN: 26, ICE: 27, SNOW_BLOCK: 28, TALL_GRASS: 29, FLOWER_RED: 30,
   FLOWER_YELLOW: 31, DEAD_BUSH: 32, TORCH: 33,
+  // Torches on the side of a block, named by the side of the torch the wall is on.
+  WALL_TORCH_E: 34, WALL_TORCH_W: 35, WALL_TORCH_S: 36, WALL_TORCH_N: 37,
 };
 
 // Flowing water uses ids FLOW_BASE+1 .. FLOW_BASE+7 (level 1..7). Sources are level 8.
@@ -86,6 +88,14 @@ BLOCKS[B.DEAD_BUSH] = plant('Dry Shrub', T.DEAD_BUSH, { drop: 'deadbush' });
 BLOCKS[B.TORCH] = def('Torch', T.TORCH, T.TORCH, T.TORCH, {
   shape: 'torch', opaque: false, solid: false, lightOp: 0, emit: 14, hardness: 0, support: true, sound: 'wood',
 });
+// Wall torches: `attach` points from the torch to the block holding it (+x east, +z south).
+// They lean away from it, and drop as an ordinary torch.
+for (const [id, attach] of [[B.WALL_TORCH_E, [1, 0]], [B.WALL_TORCH_W, [-1, 0]], [B.WALL_TORCH_S, [0, 1]], [B.WALL_TORCH_N, [0, -1]]]) {
+  BLOCKS[id] = { ...BLOCKS[B.TORCH], shape: 'wallTorch', support: false, attach, drop: B.TORCH };
+}
+/** The wall torch held up by the block in direction [dx, dz] (one of the four sides). */
+export const wallTorchFacing = (dx, dz) => (dx > 0 ? B.WALL_TORCH_E : dx < 0 ? B.WALL_TORCH_W : dz > 0 ? B.WALL_TORCH_S : B.WALL_TORCH_N);
+export const isTorch = (id) => id === B.TORCH || BLOCKS[id].shape === 'wallTorch';
 for (let l = 1; l <= 7; l++) BLOCKS[flowId(l)] = { ...BLOCKS[B.WATER] };
 
 // Fast lookup tables.
