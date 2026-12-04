@@ -1,19 +1,62 @@
 name: Desktop builds
 
-# Run by hand to get the desktop builds as artifacts. Pushing a tag like v2.4.0
-# (matching package.json) also publishes that version for the launcher: the builds
-# go on a GitHub Release and the version list in releases/ on the default branch is
-# updated. See releases/README.md.
+# Publishes game versions for the launcher (see releases/README.md):
+# - Merging into main publishes the version in package.json, if it isn't published yet.
+#   Every other merge stops after a quick check.
+# - Pushing a tag like v2.4.0 (matching package.json) does the same.
+# Publishing builds every platform, creates the GitHub Release (and its tag) with the
+# zips, then commits the updated version list in releases/ to the default branch.
+# Run by hand, the workflow only builds and uploads the zips as artifacts.
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ['v*']
 
 permissions:
   contents: write
 
+# One publish at a time, so two quick merges don't race on releases/.
+concurrency:
+  group: desktop-builds-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        name: Is this version published yet?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          publish=false
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version"
+              exit 1
+            fi
+            if [ -f "releases/versions/$version.json" ]; then
+              echo "Version $version is already in releases/; nothing to publish."
+            elif gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$version" > /dev/null 2>&1; then
+              echo "::warning::Release v$version exists but releases/ does not list it (an earlier publish may have stopped before committing releases/). Bump the version, or commit releases/ by hand."
+            else
+              echo "Version $version isn't published yet; publishing it."
+              publish=true
+            fi
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: check
+    if: needs.check.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,44 +67,50 @@ jobs:
       - run: npm ci
       - run: npm run build:all
       - name: Version repository for the Block Haven launcher
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        if: needs.check.outputs.publish != 'true'
         run: node desktop/launcher-release.mjs --type release
       - uses: actions/upload-artifact@v4
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        if: needs.check.outputs.publish != 'true'
         with:
           name: Blockhaven-launcher-repository
           path: dist/launcher/
       - name: Publish this version for the launcher
-        if: startsWith(github.ref, 'refs/tags/')
+        if: needs.check.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
           set -euo pipefail
-          version="$(node -p "require('./package.json').version")"
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match package.json version $version" >&2
-            exit 1
-          fi
+          tag="v$VERSION"
           # Start from the version list as it is on the default branch.
           git fetch --depth 1 origin "$DEFAULT_BRANCH"
           rm -rf releases
           git checkout FETCH_HEAD -- releases 2>/dev/null || true
-          node desktop/launcher-release.mjs --publish --tag "$GITHUB_REF_NAME" --github "$GITHUB_REPOSITORY"
-          type="$(node -p "require('./releases/versions/$version.json').type")"
+          node desktop/launcher-release.mjs --publish --tag "$tag" --github "$GITHUB_REPOSITORY"
+          type="$(node -p "require('./releases/versions/$VERSION.json').type")"
           pre=""
           if [ "$type" != release ]; then pre="--prerelease"; fi
           # Upload the builds first, so the launcher never lists a version it can't download.
-          gh release create "$GITHUB_REF_NAME" dist/launcher/packages/* --title "Blockhaven $version" --notes "Install it from the Block Haven launcher, or download the zip for your computer below." $pre
+          # On a merge this also creates the tag, on the merged commit.
+          gh release create "$tag" dist/launcher/packages/* --target "$GITHUB_SHA" --title "Blockhaven $VERSION" \
+            --notes "Install it from the Block Haven launcher, or download the zip for your computer below." $pre
           cp -r releases "$RUNNER_TEMP/releases"
-          git checkout -B publish-version FETCH_HEAD
-          rm -rf releases
-          cp -r "$RUNNER_TEMP/releases" releases
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add releases
-          git commit -m "Publish Blockhaven $version"
-          git push origin "HEAD:$DEFAULT_BRANCH"
+          # Commit the version list on top of the default branch; retry if it moved meanwhile.
+          for attempt in 1 2 3; do
+            git fetch --depth 1 origin "$DEFAULT_BRANCH"
+            git checkout -q -B publish-version FETCH_HEAD
+            rm -rf releases
+            cp -r "$RUNNER_TEMP/releases" releases
+            git add releases
+            git commit -q -m "Publish Blockhaven $VERSION"
+            if git push origin "HEAD:$DEFAULT_BRANCH"; then exit 0; fi
+            sleep $((attempt * 5))
+          done
+          echo "::error::Couldn't commit releases/ to $DEFAULT_BRANCH. The release is up; commit releases/ by hand (see releases/README.md)."
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: Blockhaven-windows

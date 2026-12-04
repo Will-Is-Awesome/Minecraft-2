@@ -35,7 +35,7 @@ The builds are unsigned. On Windows, SmartScreen may warn you: choose *More info
 
 The [launcher](https://github.com/Will-Is-Awesome/Minecraft-2-Launcher) installs and runs desktop builds, keeps several versions side by side, and gives each installation its own worlds, settings and mods. It reads the list of game versions from [`releases/`](releases/README.md) on this repo's `main` branch, and downloads the builds from this repo's GitHub Releases.
 
-To publish a new version, bump `version` in `package.json`, commit, and push a tag such as `v2.4.0`. The **Desktop builds** workflow builds every platform, creates the GitHub Release and updates `releases/`. To publish by hand instead, or to host versions elsewhere, see [releases/README.md](releases/README.md).
+To publish a new version, bump `version` in `package.json` and merge it into `main`. The **Desktop builds** workflow sees the unpublished version, builds every platform, creates the GitHub Release and its tag, and updates `releases/`. Pushing a tag such as `v2.4.0` does the same. To publish by hand instead, or to host versions elsewhere, see [releases/README.md](releases/README.md).
 
 When the launcher starts the game, it passes `--game-dir`, `--player-name`, `--width`/`--height`/`--fullscreen`, `--max-memory`, `--mods-manifest` and `--safe-mode` (see `desktop/launch-args.js`). Saves then go in `<game-dir>/data`, so each installation keeps its own world. Without those arguments, the game runs exactly as before.
 
