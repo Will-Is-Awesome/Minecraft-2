@@ -14,6 +14,7 @@ const OLD_MOD_STORE_KEY = 'blockhaven-mod-store';
 export const modStoreKey = (id) => `${OLD_MOD_STORE_KEY}:${id}`;
 
 export const DEFAULT_NAME = 'New World';
+export const DIFFICULTY_LABELS = { peaceful: 'Peaceful', easy: 'Easy', normal: 'Normal', hard: 'Hard' };
 export const MAX_NAME = 40;
 const ID_RE = /^[a-z0-9-]{1,40}$/;
 

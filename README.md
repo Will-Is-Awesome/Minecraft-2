@@ -88,7 +88,7 @@ Players install mods in the launcher. Mod authors should start in the [Modding S
   - **Interface**: UI scale (auto or 75–200%), FPS and coordinates display, crosshair, damage flash
   - **Game**: name, game mode and difficulty of the current world
 - Sprint FOV boost, view bobbing, sneaking that stops you walking off edges
-- Several saved worlds, each with its own name: create, play, rename and delete them from **Worlds** on the title screen
+- A title screen with **Singleplayer**, **Settings** and (in the desktop app) **Quit game**. Singleplayer lists your saved worlds, each with its own name: play, rename or delete them, or create a new one. **Save and quit to title** in the pause menu goes back there
 - Automatic saving (world edits, inventory, stats, time and weather). The desktop app keeps each world in its own file in its data folder (`worlds/`); a browser keeps them in its storage, which holds a few MB per site
 
 ## Controls

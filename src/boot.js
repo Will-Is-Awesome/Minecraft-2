@@ -1,16 +1,28 @@
-// Entry point: load mods (when started by the Block Haven launcher), then start the game.
+// Entry point: load mods (when started by the Block Haven launcher), show the title screen,
+// then start the game in the world picked there.
 // The desktop app's preload script exposes window.blockhavenHost; in a plain
 // browser there is no host and the game starts without mods.
 import { loadMods, MOD_API_VERSION } from './modding.js';
 
 const host = window.blockhavenHost || null;
 const mods = host && !host.safeMode ? host.mods || [] : [];
+// ?seed=… (for testing) goes straight into a world for that seed.
+const skipTitle = new URLSearchParams(location.search).has('seed');
 
 if (mods.length) {
-  const play = document.getElementById('play');
-  if (play) play.textContent = `Loading ${mods.length} mod${mods.length === 1 ? '' : 's'}…`;
+  if (!skipTitle) {
+    document.getElementById('title').hidden = false;
+    document.getElementById('t-single').disabled = true;
+    const status = document.getElementById('t-status');
+    status.hidden = false;
+    status.textContent = `Loading ${mods.length} mod${mods.length === 1 ? '' : 's'}…`;
+  }
   await loadMods(mods);
 }
 
 window.blockhaven = Object.freeze({ modApi: MOD_API_VERSION, host });
+if (!skipTitle) {
+  const { showTitle } = await import('./title.js');
+  await showTitle();
+}
 await import('./main.js');

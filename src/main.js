@@ -16,6 +16,7 @@ import { emit as emitModEvent, loadedMods, connectGame } from './modding.js';
 import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 import * as worlds from './worlds.js';
+import { liveSettings, onFullscreenChange, applyUiScale as applyUiScaleTo, rememberFramerate } from './window-settings.js';
 
 const DAY_LENGTH = 1200;
 const REACH = 5;
@@ -244,12 +245,7 @@ if (loadedMods.length) {
 // ---------- Settings: putting them into effect ----------
 const PARTICLES = { all: { bits: 1, weather: 1 }, decreased: { bits: 0.4, weather: 0.5 }, minimal: { bits: 0, weather: 0.2 } };
 
-function applyUiScale() {
-  const v = settings.uiScale;
-  // Auto: 100% at 1280×760, larger on big windows, never below 80%.
-  const scale = v === 'auto' ? Math.max(0.8, Math.min(2, Math.min(innerWidth / 1280, innerHeight / 760))) : v / 100;
-  document.documentElement.style.setProperty('--ui', String(Math.round(scale * 100) / 100));
-}
+const applyUiScale = () => applyUiScaleTo(settings);
 window.addEventListener('resize', () => { if (settings.uiScale === 'auto') applyUiScale(); });
 
 function applySetting(key) {
@@ -271,7 +267,7 @@ function applySetting(key) {
     case 'sneakMode': toggled.sneak = false; break;
     case 'sprintMode': toggled.sprint = false; break;
     // The desktop app switches the framerate limit off at startup, so it keeps this choice.
-    case 'maxFps': window.blockhavenHost?.setUnlimitedFps?.(settings.maxFps === -1); break;
+    case 'maxFps': rememberFramerate(settings); break;
     default: break;
   }
 }
@@ -302,22 +298,6 @@ function renderControlsHelp() {
     return d;
   }));
 }
-
-// Fullscreen follows the window. The desktop app sets and remembers it itself (desktop/main.js);
-// a browser tab uses the page's fullscreen, which browsers only allow after a click.
-const host = window.blockhavenHost;
-const liveSettings = {
-  get: (key) => {
-    if (key !== 'fullscreen') return undefined;
-    return host?.isFullscreen ? host.isFullscreen() : Boolean(document.fullscreenElement);
-  },
-  set: (key, on) => {
-    if (key !== 'fullscreen') return;
-    if (host?.setFullscreen) { host.setFullscreen(on); return; }
-    const p = on ? document.documentElement.requestFullscreen?.() : document.exitFullscreen?.();
-    if (p && p.catch) p.catch(() => {});
-  },
-};
 
 // The Game tab: this world's name, game mode and difficulty.
 function renderWorldSettings(el) {
@@ -392,129 +372,13 @@ const settingsScreen = buildSettingsScreen($('settings-screen'), {
   renderCustom: (key, el) => { if (key === 'world') renderWorldSettings(el); },
   onChange: (key) => { applySetting(key); saveSettings(); },
 });
-const refreshIfOpen = () => { if (!$('settings-panel').hidden) settingsScreen.refresh(); };
-document.addEventListener('fullscreenchange', refreshIfOpen);
-host?.onFullscreenChange?.(refreshIfOpen);
+onFullscreenChange(() => { if (!$('settings-panel').hidden) settingsScreen.refresh(); });
 
 const showPanel = (id) => {
-  for (const p of ['main-panel', 'settings-panel', 'worlds-panel', 'newworld-panel']) $(p).hidden = p !== id;
+  for (const p of ['main-panel', 'settings-panel']) $(p).hidden = p !== id;
 };
 $('open-settings').addEventListener('click', () => { settingsScreen.refresh(); showPanel('settings-panel'); });
-$('open-worlds').addEventListener('click', () => { renderWorldList(); showPanel('worlds-panel'); });
-$('open-newworld').addEventListener('click', () => {
-  $('nw-name').value = '';
-  $('nw-name').placeholder = worlds.uniqueName();
-  $('nw-seed').value = '';
-  showPanel('newworld-panel');
-  $('nw-name').focus();
-});
-document.querySelectorAll('.back').forEach((b) => b.addEventListener('click', () => {
-  if (b.dataset.back === 'worlds') renderWorldList();
-  showPanel(b.dataset.back === 'worlds' ? 'worlds-panel' : 'main-panel');
-}));
-
-// Leaves this world (saved) and loads another.
-function openWorld(id) {
-  writeSave();
-  worlds.setCurrentWorld(id);
-  location.href = location.pathname;
-}
-$('create-world').addEventListener('click', () => {
-  const mode = document.querySelector('input[name=nw-mode]:checked').value;
-  const s = $('nw-seed').value.trim();
-  const entry = worlds.createWorld({
-    name: worlds.cleanName($('nw-name').value, worlds.uniqueName()),
-    mode, difficulty: $('nw-difficulty').value, seed: s || null,
-  });
-  openWorld(entry.id);
-});
-$('nw-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('create-world').click(); });
-
-const timeAgo = (t) => {
-  if (!t) return 'never played';
-  const m = Math.round((Date.now() - t) / 60000);
-  if (m < 1) return 'played just now';
-  if (m < 60) return `played ${m} min ago`;
-  if (m < 60 * 24) return `played ${Math.round(m / 60)} h ago`;
-  return `played ${new Date(t).toLocaleDateString()}`;
-};
-const el = (tag, cls, text) => {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-};
-
-// The Worlds screen: play, rename or delete each saved world.
-function renderWorldList() {
-  const list = $('world-list');
-  list.replaceChildren();
-  for (const w of worlds.listWorlds()) {
-    const here = w.id === worldId;
-    const row = el('div', `world-row${here ? ' current' : ''}`);
-    const info = el('div', 'world-text');
-    const name = el('b', 'world-title', w.name);
-    const details = [w.mode === 'creative' ? 'Creative' : 'Survival', DIFFICULTIES[w.difficulty]?.label || 'Normal', here ? 'open now' : timeAgo(w.lastPlayed)];
-    info.append(name, el('span', 'world-meta', details.join(' · ')));
-    const actions = el('div', 'world-actions');
-    const play = el('button', 'small primary', here ? 'Back to it' : 'Play');
-    play.addEventListener('click', () => (here ? showPanel('main-panel') : openWorld(w.id)));
-    const rename = el('button', 'small secondary', 'Rename');
-    rename.addEventListener('click', () => startRename(w, info, actions));
-    const del = el('button', 'small danger', 'Delete');
-    del.addEventListener('click', () => confirmDelete(w, row, actions));
-    actions.append(play, rename, del);
-    row.append(info, actions);
-    list.append(row);
-  }
-}
-
-function startRename(w, info, actions) {
-  const input = el('input', 'world-rename');
-  input.type = 'text';
-  input.maxLength = worlds.MAX_NAME;
-  input.value = w.name;
-  input.setAttribute('aria-label', 'World name');
-  info.firstChild.replaceWith(input);
-  actions.hidden = true;
-  input.focus();
-  input.select();
-  let done = false;
-  const finish = (keep) => {
-    if (done) return;
-    done = true;
-    if (keep) {
-      worlds.renameWorld(w.id, input.value);
-      if (w.id === worldId) updateWorldInfo();
-    }
-    renderWorldList();
-  };
-  input.addEventListener('keydown', (e) => {
-    e.stopPropagation();
-    if (e.key === 'Enter') finish(true);
-    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
-  });
-  input.addEventListener('blur', () => finish(true));
-}
-
-function confirmDelete(w, row, actions) {
-  const ask = el('div', 'world-confirm');
-  ask.append(el('span', null, `Delete "${w.name}" forever?`));
-  const yes = el('button', 'small danger', 'Delete');
-  const no = el('button', 'small secondary', 'Cancel');
-  ask.append(yes, no);
-  actions.replaceWith(ask);
-  no.addEventListener('click', renderWorldList);
-  yes.addEventListener('click', () => {
-    worlds.deleteWorld(w.id);
-    if (w.id !== worldId) { renderWorldList(); return; }
-    // The open world is gone: stop saving it, and go to the next one (or a fresh world).
-    saving = false;
-    const next = worlds.listWorlds()[0];
-    worlds.setCurrentWorld(next ? next.id : worlds.createWorld({ name: worlds.uniqueName() }).id);
-    location.href = location.pathname;
-  });
-}
+document.querySelectorAll('#menu .back').forEach((b) => b.addEventListener('click', () => showPanel('main-panel')));
 
 $('respawn').addEventListener('click', () => {
   $('death').hidden = true;
@@ -528,6 +392,7 @@ $('respawn').addEventListener('click', () => {
 let state = 'menu'; // menu | playing | inventory | dead
 let ready = false;
 const menu = $('menu');
+menu.hidden = false; // hidden behind the title screen until a world is opened
 
 function lock() {
   audio.init();
@@ -536,18 +401,11 @@ function lock() {
 }
 $('play').addEventListener('click', () => { if (ready) lock(); });
 
-// Save and quit. The desktop app closes its window (which quits the game); a browser
-// tab can't close itself, so there it saves and says so.
-const desktop = Boolean(window.blockhavenHost);
-function updateSaveQuit() {
-  // On the desktop it's always there (also before playing); in a browser once there's something to save.
-  $('save-quit').hidden = !(desktop || $('play').textContent === 'Resume');
-  $('save-quit').textContent = desktop ? 'Save and quit' : 'Save game';
-}
+// Save and quit to the title screen: save, then start the page afresh (boot.js shows the title).
 $('save-quit').addEventListener('click', () => {
   writeSave();
-  if (desktop) { window.close(); return; }
-  $('save-note').textContent = 'World saved. You can close this tab; it saves on its own too.';
+  saving = false;
+  location.href = location.pathname;
 });
 
 document.addEventListener('pointerlockchange', () => {
@@ -562,7 +420,6 @@ document.addEventListener('pointerlockchange', () => {
     $('play').textContent = 'Resume';
     writeSave();
     $('save-note').textContent = 'Your world saves automatically.';
-    updateSaveQuit();
   }
 });
 
@@ -912,8 +769,7 @@ function frame(now) {
       emitModEvent('ready', {});
       $('play').textContent = save?.player ? 'Resume' : 'Play';
       $('play').disabled = false;
-      updateSaveQuit();
-    }
+      }
   }
 
   const sk = skyState();

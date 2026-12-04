@@ -23,18 +23,14 @@
   <pre id="debug" hidden></pre>
   <pre id="info-box" hidden></pre>
 
-  <div id="menu" class="overlay">
+  <!-- In a world: the pause menu. -->
+  <div id="menu" class="overlay" hidden>
     <div class="panel" id="main-panel">
-      <h1>Blockhaven</h1>
-      <p class="tag">An endless world of stone, timber and weather.</p>
-      <p class="world-name" id="world-name"></p>
+      <h1 class="world-heading" id="world-name">Blockhaven</h1>
+      <p class="tag" id="world-info"></p>
       <button id="play" class="primary" disabled>Generating world…</button>
-      <div class="row2">
-        <button id="open-settings" class="secondary">Settings</button>
-        <button id="open-worlds" class="secondary">Worlds</button>
-      </div>
-      <button id="save-quit" class="secondary" hidden>Save and quit</button>
-      <p class="seed"><span id="world-info"></span></p>
+      <button id="open-settings" class="secondary">Settings</button>
+      <button id="save-quit" class="secondary">Save and quit to title</button>
       <p class="seed" id="mods-info" hidden></p>
       <div class="controls" id="controls-help"></div>
       <p class="note" id="save-note">Your world saves automatically.</p>
@@ -45,15 +41,32 @@
       <div id="settings-screen"></div>
       <button class="secondary back">Done</button>
     </div>
+  </div>
 
-    <div class="panel worlds" id="worlds-panel" hidden>
-      <h2>Worlds</h2>
+  <!-- The title screen, shown before any world is loaded (src/title.js). -->
+  <div id="title" class="title-screen" hidden>
+    <div class="title-bg"></div>
+    <div class="title-main" id="t-main">
+      <h1 class="title-logo">Blockhaven</h1>
+      <p class="title-tag">An endless world of stone, timber and weather.</p>
+      <div class="title-buttons">
+        <button id="t-single" class="primary">Singleplayer</button>
+        <button id="t-open-settings" class="secondary">Settings</button>
+        <button id="t-quit" class="secondary" hidden>Quit game</button>
+      </div>
+      <p class="title-status" id="t-status" hidden></p>
+    </div>
+    <p class="title-corner" id="t-version"></p>
+
+    <div class="panel worlds" id="t-worlds" hidden>
+      <h2>Singleplayer</h2>
       <div id="world-list" class="world-list"></div>
+      <p class="note" id="world-empty" hidden>No worlds yet. Create one to start playing.</p>
       <button id="open-newworld" class="primary">Create new world</button>
-      <button class="secondary back">Back</button>
+      <button class="secondary back" data-back="t-main">Back</button>
     </div>
 
-    <div class="panel" id="newworld-panel" hidden>
+    <div class="panel" id="t-newworld" hidden>
       <h2>Create a new world</h2>
       <label class="range">World name<input id="nw-name" type="text" maxlength="40" placeholder="New World"></label>
       <div class="mode-pick">
@@ -70,8 +83,13 @@
       </label>
       <label class="range">Seed (optional)<input id="nw-seed" type="text" placeholder="random"></label>
       <button id="create-world" class="primary">Create world</button>
-      <button class="secondary back" data-back="worlds">Back</button>
-      <p class="note">Your other worlds stay saved.</p>
+      <button class="secondary back" data-back="t-worlds">Back</button>
+    </div>
+
+    <div class="panel settings" id="t-settings" hidden>
+      <h2>Settings</h2>
+      <div id="t-settings-screen"></div>
+      <button class="secondary back" data-back="t-main">Done</button>
     </div>
   </div>
 
