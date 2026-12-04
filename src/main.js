@@ -16,7 +16,7 @@ import { emit as emitModEvent, loadedMods, connectGame } from './modding.js';
 import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 import * as worlds from './worlds.js';
-import { liveSettings, onFullscreenChange, applyUiScale as applyUiScaleTo, rememberFramerate } from './window-settings.js';
+import { liveSettings, onFullscreenChange, applyUiScale as applyUiScaleTo } from './window-settings.js';
 
 const DAY_LENGTH = 1200;
 const REACH = 5;
@@ -266,8 +266,6 @@ function applySetting(key) {
     case 'keys': renderControlsHelp(); break;
     case 'sneakMode': toggled.sneak = false; break;
     case 'sprintMode': toggled.sprint = false; break;
-    // The desktop app switches the framerate limit off at startup, so it keeps this choice.
-    case 'maxFps': rememberFramerate(settings); break;
     default: break;
   }
 }

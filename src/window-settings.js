@@ -30,8 +30,3 @@ export function applyUiScale(settings) {
   const scale = v === 'auto' ? Math.max(0.8, Math.min(2, Math.min(innerWidth / 1280, innerHeight / 760))) : v / 100;
   document.documentElement.style.setProperty('--ui', String(Math.round(scale * 100) / 100));
 }
-
-/** The desktop app switches the framerate limit off at startup, so it keeps this choice. */
-export function rememberFramerate(settings) {
-  host?.setUnlimitedFps?.(settings.maxFps === -1);
-}

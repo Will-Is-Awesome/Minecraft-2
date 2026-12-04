@@ -4,7 +4,7 @@
 import * as worlds from './worlds.js';
 import { loadSettings, saveSettings } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
-import { liveSettings, onFullscreenChange, applyUiScale, rememberFramerate } from './window-settings.js';
+import { liveSettings, onFullscreenChange, applyUiScale } from './window-settings.js';
 import { loadedMods } from './modding.js';
 
 const $ = (id) => document.getElementById(id);
@@ -86,7 +86,6 @@ export function showTitle() {
       },
       onChange: (key) => {
         if (key === 'uiScale') applyUiScale(settings);
-        if (key === 'maxFps') rememberFramerate(settings);
         saveSettings(settings);
       },
     });

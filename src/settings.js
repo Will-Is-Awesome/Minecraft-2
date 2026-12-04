@@ -30,7 +30,7 @@ export const SETTINGS = [
   { tab: 'Video', key: 'fov', label: 'Field of view', type: 'range', min: 50, max: 110, default: 72, fmt: (v) => `${v}°` },
   { tab: 'Video', key: 'brightness', label: 'Brightness', type: 'range', min: 0, max: 100, default: 50, fmt: (v) => (v === 0 ? 'Moody' : v === 100 ? 'Bright' : `${v}%`), hint: 'Lifts dark areas: caves, night and shadows.' },
   { tab: 'Video', key: 'renderScale', label: 'Resolution scale', type: 'range', min: 40, max: 100, step: 5, default: 100, fmt: pct, hint: 'Lower renders fewer pixels: faster on slow computers, blurrier.' },
-  { tab: 'Video', key: 'maxFps', label: 'Max framerate', type: 'select', default: 0, options: [[0, 'Match display (VSync)'], [30, '30 FPS'], [60, '60 FPS'], [90, '90 FPS'], [120, '120 FPS'], [144, '144 FPS'], [240, '240 FPS'], [-1, 'Unlimited']], hint: 'Unlimited takes effect the next time the desktop game starts. Browsers always stop at the display\'s refresh rate.' },
+  { tab: 'Video', key: 'maxFps', label: 'Max framerate', type: 'select', default: 0, options: [[0, 'Match display (VSync)'], [30, '30 FPS'], [60, '60 FPS'], [90, '90 FPS'], [120, '120 FPS'], [144, '144 FPS'], [240, '240 FPS']], hint: 'The game can\'t draw faster than your display refreshes. A lower limit saves power.' },
   { tab: 'Video', key: 'clouds', label: 'Clouds', type: 'toggle', default: true },
   { tab: 'Video', key: 'particles', label: 'Particles', type: 'select', default: 'all', options: [['all', 'All'], ['decreased', 'Decreased'], ['minimal', 'Minimal']], hint: 'Block breaking bits, rain and snow.' },
   { tab: 'Video', key: 'waving', label: 'Waving plants and water', type: 'toggle', default: true },

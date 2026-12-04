@@ -15,14 +15,14 @@ if (launch.gameDir) {
   app.setPath('userData', path.join(launch.gameDir, 'data'));
 }
 // Window settings the game can't keep in its own storage, because they're needed before
-// the window opens: fullscreen, and the unlimited framerate (a Chromium startup switch).
+// the window opens: fullscreen.
 const PREFS_FILE = path.join(app.getPath('userData'), 'window.json');
 function readPrefs() {
   try {
     const p = JSON.parse(fs.readFileSync(PREFS_FILE, 'utf8'));
-    return { fullscreen: p.fullscreen === true, unlimitedFps: p.unlimitedFps === true };
+    return { fullscreen: p.fullscreen === true };
   } catch {
-    return { fullscreen: false, unlimitedFps: false };
+    return { fullscreen: false };
   }
 }
 const prefs = readPrefs();
@@ -32,13 +32,6 @@ function savePrefs(change) {
     fs.mkdirSync(path.dirname(PREFS_FILE), { recursive: true });
     fs.writeFileSync(PREFS_FILE, JSON.stringify(prefs));
   } catch (e) { console.warn('Could not save window settings', e); }
-}
-// Unlimited framerate: stop Chromium tying frames to the display's refresh. It can only
-// be switched at startup, so a change takes effect the next time the game starts.
-const unlimitedFps = prefs.unlimitedFps;
-if (unlimitedFps) {
-  app.commandLine.appendSwitch('disable-frame-rate-limit');
-  app.commandLine.appendSwitch('disable-gpu-vsync');
 }
 if (launch.maxMemoryMb) app.commandLine.appendSwitch('js-flags', `--max-old-space-size=${launch.maxMemoryMb}`);
 const modsResult = launch.safeMode ? { mods: [], errors: [] } : readModsManifest(launch.modsManifest);
@@ -54,7 +47,6 @@ ipcMain.on('blockhaven:host-info', (event) => {
     // Mod files are served from app://game/__mods/<id>/ (see the protocol handler below).
     mods: modsResult.mods.map((m) => ({ id: m.id, name: m.name, version: m.version, entrypoints: m.entrypoints, base: `app://game/__mods/${m.id}/` })),
     modErrors: modsResult.errors,
-    unlimitedFps,
   };
 });
 // World saves, one file per world in <userData>/worlds (see src/worlds.js). Synchronous, so a
@@ -91,9 +83,6 @@ ipcMain.on('blockhaven:is-fullscreen', (event) => {
 ipcMain.on('blockhaven:set-fullscreen', (event, on) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win) win.setFullScreen(Boolean(on));
-});
-ipcMain.on('blockhaven:set-unlimited-fps', (event, on) => {
-  if (prefs.unlimitedFps !== Boolean(on)) savePrefs({ unlimitedFps: Boolean(on) });
 });
 
 // ES modules don't load from file:// URLs, so serve the game from a private
