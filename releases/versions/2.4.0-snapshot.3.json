@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "id": "2.4.0-snapshot.3",
+  "type": "snapshot",
+  "releaseTime": "2026-12-04T23:55:03.871Z",
+  "modApi": "1.1.0",
+  "changelog": "Blockhaven 2.4.0-snapshot.3: wall torches, matching hitboxes, framerate fix",
+  "packages": {
+    "win32-x64": {
+      "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.4.0-snapshot.3/Blockhaven-2.4.0-snapshot.3-win32-x64.zip",
+      "sha256": "6304475dc013ab828138fda1f69bd3e827014465c763aa55ae4f65140b1ed174",
+      "size": 159625228
+    },
+    "linux-x64": {
+      "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.4.0-snapshot.3/Blockhaven-2.4.0-snapshot.3-linux-x64.zip",
+      "sha256": "7a5e1a1a4a1e767dbd68f6ec3f947431e8964289d677272e69129d82c955d132",
+      "size": 125090160
+    },
+    "darwin-arm64": {
+      "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.4.0-snapshot.3/Blockhaven-2.4.0-snapshot.3-darwin-arm64.zip",
+      "sha256": "8e685eaf4025a044b50f56eb90db808f1022ca77be4081c5e88ed02787bb800f",
+      "size": 121832632
+    },
+    "darwin-x64": {
+      "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.4.0-snapshot.3/Blockhaven-2.4.0-snapshot.3-darwin-x64.zip",
+      "sha256": "8de33c0a9f719d349e394c1c70417b35d59aba7e4b6aa22d14faf33ffd748ac0",
+      "size": 126231210
+    }
+  },
+  "launch": {
+    "executable": {
+      "win32-x64": "Blockhaven-win32-x64/Blockhaven.exe",
+      "linux-x64": "Blockhaven-linux-x64/blockhaven",
+      "darwin-arm64": "Blockhaven-darwin-arm64/Blockhaven.app/Contents/MacOS/Blockhaven",
+      "darwin-x64": "Blockhaven-darwin-x64/Blockhaven.app/Contents/MacOS/Blockhaven"
+    }
+  },
+  "runtime": {
+    "name": "electron",
+    "version": "45.6.1",
+    "packages": {
+      "win32-x64": {
+        "url": "https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-win32-x64.zip",
+        "sha256": "e7677a96d51a3c6f4eb6b3d9fc68600f50720e31b9d9ce2f5afab1bbe091348d",
+        "size": 158652403
+      },
+      "linux-x64": {
+        "url": "https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-linux-x64.zip",
+        "sha256": "c0970f342bf3d1483195437015f1bb0d319478f6c3d210d538ed21e4222f6a3c",
+        "size": 124250018
+      },
+      "darwin-arm64": {
+        "url": "https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-darwin-arm64.zip",
+        "sha256": "dc75a922132e76691ab5fbbbd35c57faf0f584752ceb047cdb1cd207b3711eec",
+        "size": 120954392
+      },
+      "darwin-x64": {
+        "url": "https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-darwin-x64.zip",
+        "sha256": "038b5d278513e9044f99d6848cb6fbe1fdf86665fc6ac620e4f08e8956130352",
+        "size": 125355310
+      }
+    },
+    "executable": {
+      "win32-x64": "electron.exe",
+      "linux-x64": "electron",
+      "darwin-arm64": "Electron.app/Contents/MacOS/Electron",
+      "darwin-x64": "Electron.app/Contents/MacOS/Electron"
+    }
+  },
+  "app": {
+    "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.4.0-snapshot.3/Blockhaven-2.4.0-snapshot.3-app.zip",
+    "sha256": "beda58f2aa0b44901652a96375e9358d7bae735a6fe7e592ff5fe80b14520cbb",
+    "size": 886570,
+    "path": "app.asar"
+  }
+}
