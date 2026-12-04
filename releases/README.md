@@ -11,6 +11,13 @@ https://raw.githubusercontent.com/Will-Is-Awesome/Minecraft-2/main/releases/vers
 
 The builds themselves are attached to this repo's GitHub Releases (tag `v<version>`), because each is over GitHub's 100 MB file limit. The launcher checks every download against its SHA-256 before installing it.
 
+Each version is published two ways:
+
+- **Full builds**, one zip per platform (120–160 MB each, almost all of it Electron). Launchers older than 0.5.0 install these.
+- **App package plus shared runtime**: `Blockhaven-<version>-app.zip` holds only the game's own files (`app.asar`, under 1 MB). The version file's `runtime` section names the Electron release the builds were made with, linking to Electron's official downloads with the checksums Electron publishes. Launchers 0.5.0 and newer download that runtime once, share it between game versions, and only fetch the app package for each new version.
+
+`launcher-release.mjs` checks that every platform build contains the same `app.asar` before publishing.
+
 The format is documented in the launcher's [docs/version-format.md](https://github.com/Will-Is-Awesome/Minecraft-2-Launcher/blob/main/docs/version-format.md).
 
 ## Publishing a version
