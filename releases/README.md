@@ -21,7 +21,7 @@ The format is documented in the launcher's [docs/version-format.md](https://gith
 2. creates the release, which also creates the `v<version>` tag on the merged commit, with the zips;
 3. commits the updated version list to the default branch.
 
-Merges that don't change the version stop after the check. Pushing a matching tag (`git push origin v2.4.0`) publishes the same way. The workflow's final commit pushes straight to the default branch, so it fails if that branch blocks direct pushes from GitHub Actions. A version with a prerelease part (`2.4.0-pre.1`) is published as a snapshot; players see it when **Show snapshots** is on.
+The merged pull request's title becomes the version's changelog (shown as "What's new" in the launcher) and the release notes, so give version-bump pull requests a title that says what changed. Merges that don't change the version stop after the check. Pushing a matching tag (`git push origin v2.4.0`) publishes the same way. The workflow's final commit pushes straight to the default branch, so it fails if that branch blocks direct pushes from GitHub Actions. A version with a prerelease part (`2.4.0-pre.1`) is published as a snapshot; players see it when **Show snapshots** is on.
 
 **By hand.**
 
