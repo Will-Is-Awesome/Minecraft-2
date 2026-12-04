@@ -114,3 +114,6 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 2p
 /* Scrollbars inside panels */
 .panel ::-webkit-scrollbar, .panel::-webkit-scrollbar { width: 8px; }
 .panel ::-webkit-scrollbar-thumb, .panel::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .12); border-radius: 4px; }
+
+#mods-info { margin-top: -4px; }
+#mods-info.warn { color: #e6a35a; }

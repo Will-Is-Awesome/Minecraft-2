@@ -9,6 +9,9 @@ import { LightEngine } from './light.js';
 
 export { CS, WH, SEA, idx, GENERATED, POPULATED, LIT };
 
+// Ore veins added by mods: { block, count, minY, maxY, size } (see modding.js).
+export const EXTRA_ORES = [];
+
 export const BIOME = { OCEAN: 0, PLAINS: 1, FOREST: 2, BIRCH: 3, TAIGA: 4, TUNDRA: 5, DESERT: 6, BADLANDS: 7, MOUNTAINS: 8 };
 export const BIOME_NAMES = ['Ocean', 'Plains', 'Forest', 'Birch Forest', 'Taiga', 'Tundra', 'Desert', 'Badlands', 'Mountains'];
 
@@ -290,6 +293,7 @@ export class World {
     };
     vein(B.COAL_ORE, 16, 6, 110, 7);
     vein(B.ORE, 4, 4, 34, 4);
+    for (const o of EXTRA_ORES) vein(o.block, o.count, o.minY, o.maxY, o.size);
 
     // Player edits
     const m = this.mods.get(cx + ',' + cz);

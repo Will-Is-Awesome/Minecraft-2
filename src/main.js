@@ -12,6 +12,7 @@ import { Weather, precipitationMesh } from './weather.js';
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { FACES } from './mesher.js';
+import { emit as emitModEvent, loadedMods } from './modding.js';
 
 const SAVE_KEY = 'blockhaven-save-v2';
 const SETTINGS_KEY = 'blockhaven-settings';
@@ -190,6 +191,17 @@ function updateWorldInfo() {
   document.querySelectorAll('.mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === player.mode));
 }
 updateWorldInfo();
+
+// Mods loaded by the launcher (see modding.js).
+if (loadedMods.length) {
+  const ok = loadedMods.filter((m) => m.ok);
+  const failed = loadedMods.filter((m) => !m.ok);
+  const info = $('mods-info');
+  info.hidden = false;
+  info.textContent = `${ok.length} mod${ok.length === 1 ? '' : 's'} loaded${failed.length ? ` · ${failed.length} failed: ${failed.map((m) => m.name).join(', ')}` : ''}`;
+  info.title = loadedMods.map((m) => `${m.name} ${m.version}${m.ok ? '' : ` — ${m.error}`}`).join('\n');
+  if (failed.length) info.classList.add('warn');
+}
 
 // Settings panel
 const sliders = [
@@ -399,6 +411,7 @@ function breakBlock(hit) {
   const [x, y, z] = hit.hit;
   const def = BLOCKS[hit.id];
   if (!world.setBlock(x, y, z, B.AIR)) return;
+  emitModEvent('blockBroken', { x, y, z, id: hit.id });
   audio.play('break', { mat: def.sound, pos: [x + 0.5, y + 0.5, z + 0.5] });
   entities.spawnParticles(hit.id, x, y, z);
   if (player.survival) {
@@ -467,6 +480,7 @@ function updateUse(dt, hit) {
     if (def.shape === 'cross' && ![B.GRASS, B.DIRT, B.SNOW, B.SAND, B.RED_SAND].includes(below)) return;
   }
   if (!world.setBlock(...p, id)) return;
+  emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id });
   audio.play('place', { mat: def.sound, pos: p });
   if (player.survival) { inv.takeOne(selected); ui.renderHotbar(); }
 }
@@ -571,11 +585,13 @@ function frame(now) {
   fpsAcc += dt; fpsFrames++;
   if (fpsAcc > 0.5) { fps = Math.round(fpsFrames / fpsAcc); fpsAcc = 0; fpsFrames = 0; }
 
+  if (state === 'playing') emitModEvent('tick', { dt });
   const allLoaded = updateChunks(state === 'playing' ? 5 : 14);
   if (!ready) {
     const c = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
     if (allLoaded || (c && c.mesh && elapsed > 2)) {
       ready = true;
+      emitModEvent('ready', {});
       $('play').textContent = save?.player ? 'Resume' : 'Play';
       $('play').disabled = false;
     }

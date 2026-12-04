@@ -45,6 +45,8 @@ export function itemDef(id) {
   return ITEMS[id];
 }
 
+export const isKnownItem = (id) => (id < 256 ? id > 0 && BLOCKS[id].shape !== 'none' : !!ITEMS[id]);
+
 export const isFood = (id) => !!(id >= 256 && ITEMS[id]?.food);
 
 // ---------- Crafting ----------
@@ -82,7 +84,8 @@ export const RECIPES = [
 export class Inventory {
   constructor(saved) {
     this.slots = new Array(36).fill(null);
-    if (saved) saved.forEach((s, i) => { if (s && i < 36) this.slots[i] = { ...s }; });
+    // Skip things that no longer exist (e.g. from a mod that was removed).
+    if (saved) saved.forEach((s, i) => { if (s && i < 36 && isKnownItem(s.id)) this.slots[i] = { ...s }; });
   }
 
   serialize() { return this.slots.map((s) => (s ? { ...s } : null)); }

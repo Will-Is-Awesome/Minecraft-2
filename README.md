@@ -31,6 +31,25 @@ Unzip a build and run the program inside it. Keep the other files in the folder 
 
 The builds are unsigned. On Windows, SmartScreen may warn you: choose *More info → Run anyway*. On macOS, right-click the app and choose *Open* the first time.
 
+### Block Haven Launcher
+
+The [launcher](https://github.com/Will-Is-Awesome/Minecraft-2-Launcher) installs and runs desktop builds, keeps several versions side by side, and gives each installation its own worlds, settings and mods. To publish a build for it:
+
+```bash
+npm run build:all
+node desktop/launcher-release.mjs --type release --changelog "What changed"
+```
+
+This writes `dist/launcher/`: a version repository (`version_manifest.json`, version files and zips) that you can host on any static server. Then point the launcher's **Version source** setting at it. The **Desktop builds** workflow uploads it as the `Blockhaven-launcher-repository` artifact.
+
+When the launcher starts the game, it passes `--game-dir`, `--player-name`, `--width`/`--height`/`--fullscreen`, `--max-memory`, `--mods-manifest` and `--safe-mode` (see `desktop/launch-args.js`). Saves then go in `<game-dir>/data`, so each installation keeps its own world. Without those arguments, the game runs exactly as before.
+
+## Mods
+
+Since 2.2.0 the desktop game loads mods (mod API **1.0**). Mods can add blocks (with PNG or colour textures, light, tools and drops), items (food and tools), crafting recipes and ore veins. They can do this with a JSON file, with JavaScript, or both. Scripted mods also get events (`ready`, `tick`, `blockBroken`, `blockPlaced`). Mod blocks and items keep stable ids per installation, so saves survive mod changes.
+
+Players install mods in the launcher. Mod authors should start in the [Modding Support repo](https://github.com/Will-Is-Awesome/Minecraft-2-Modding-Support), which has the format, the API reference, templates and the `bhmod` tool. In the game, `src/boot.js` loads mods before `src/main.js` starts, and `src/modding.js` implements the API. A failing mod is skipped and listed in the main menu.
+
 ## Features
 
 **World**
@@ -85,6 +104,8 @@ The builds are unsigned. On Windows, SmartScreen may warn you: choose *More info
 
 | File | Purpose |
 | --- | --- |
+| `src/boot.js` | Entry point: loads mods, then starts the game |
+| `src/modding.js` | Mod loader and mod API |
 | `src/main.js` | Game loop, input, survival/creative rules, chunk streaming, save/load |
 | `src/world.js` | Terrain, biomes, caves, decoration, flowing water, falling blocks, edits |
 | `src/light.js` | Sky and block light flood-fill engine |
@@ -101,5 +122,8 @@ The builds are unsigned. On Windows, SmartScreen may warn you: choose *More info
 | `src/blocks.js` | Block and texture registry |
 | `src/consts.js` | Shared world constants |
 | `src/noise.js` | Seeded RNG, hashing and simplex noise |
-| `desktop/main.js` | Electron entry point for the desktop app |
+| `desktop/main.js` | Electron entry point for the desktop app; serves mod files |
+| `desktop/launch-args.js` | Parses the launcher's arguments and mod list |
+| `desktop/preload.js` | Exposes launcher info to the game (`window.blockhavenHost`) |
+| `desktop/launcher-release.mjs` | Builds a launcher version repository from the desktop zips |
 | `desktop/build.mjs` | Packages the desktop app for each platform |

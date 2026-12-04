@@ -95,15 +95,22 @@ export const LIGHT_OP = new Uint8Array(256);    // light attenuation (15 = block
 export const EMIT = new Uint8Array(256);
 export const SOLID = new Uint8Array(256);
 export const REPLACEABLE = new Uint8Array(256);
-for (let i = 0; i < 256; i++) {
-  const b = BLOCKS[i];
-  OPAQUE[i] = b.opaque && b.shape === 'cube' ? 1 : 0;
-  OCCLUDES[i] = (b.opaque || b.cutout) && b.shape === 'cube' ? 1 : 0;
-  LIGHT_OP[i] = b.lightOp;
-  EMIT[i] = b.emit;
-  SOLID[i] = b.solid ? 1 : 0;
-  REPLACEABLE[i] = b.replaceable ? 1 : 0;
+// Rebuilt after mods register blocks (see modding.js).
+export function refreshBlockTables() {
+  for (let i = 0; i < 256; i++) {
+    const b = BLOCKS[i];
+    OPAQUE[i] = b.opaque && b.shape === 'cube' ? 1 : 0;
+    OCCLUDES[i] = (b.opaque || b.cutout) && b.shape === 'cube' ? 1 : 0;
+    LIGHT_OP[i] = b.lightOp;
+    EMIT[i] = b.emit;
+    SOLID[i] = b.solid ? 1 : 0;
+    REPLACEABLE[i] = b.replaceable ? 1 : 0;
+  }
 }
+refreshBlockTables();
+
+// Template for new cube blocks (used by mods).
+export const defineBlock = def;
 
 // What a block drops when mined. Returns [[itemId, count], ...].
 export function blockDrops(id, rnd = Math.random) {
@@ -112,6 +119,7 @@ export function blockDrops(id, rnd = Math.random) {
   if (d === undefined) return [[id, 1]];
   if (d === 'leaves') return rnd() < 0.06 ? [[259, 1]] : rnd() < 0.08 ? [[256, 1]] : [];
   if (d === 'deadbush') return rnd() < 0.5 ? [[256, 1]] : [];
+  if (Array.isArray(d)) return d; // [[itemId, count], ...] (mods)
   return [[d, 1]];
 }
 

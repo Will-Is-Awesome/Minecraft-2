@@ -10,6 +10,9 @@ export const TILE = 32;
 export const ATLAS_SIZE = TILE * 16;
 const N = TILE;
 
+// Extra tiles registered by mods before the atlas is built: tileIndex -> Uint8ClampedArray(32*32*4).
+export const EXTRA_TILES = new Map();
+
 // ---------- math helpers ----------
 const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -722,6 +725,12 @@ export function buildAtlas() {
     const sw = Math.sin(Math.atan2(dy, dx) * 3 + r * 0.8) * 0.15;
     return ramp([[38, 20, 60], [70, 38, 106], [112, 72, 162], [168, 132, 216], [222, 204, 250]], 0.2 + (1 - r / 9.5) * 0.55 + sw + (-dx - dy) * 0.01);
   });
+
+  // Tiles supplied by mods: 32x32 RGBA pixel arrays keyed by tile index.
+  for (const [i, px] of EXTRA_TILES) {
+    const tx = (i % 16) * N, ty = Math.floor(i / 16) * N;
+    for (let y = 0; y < N; y++) d.set(px.subarray(y * N * 4, (y + 1) * N * 4), ((ty + y) * S + tx) * 4);
+  }
 
   ctx.putImageData(img, 0, 0);
   canvas.mips = buildMips(img);

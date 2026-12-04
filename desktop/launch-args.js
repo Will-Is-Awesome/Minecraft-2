@@ -1,0 +1,64 @@
+// Command-line arguments passed by the Block Haven launcher (see docs/launcher.md).
+// All are optional: started without them, the game behaves as a normal desktop app.
+const fs = require('fs');
+const path = require('path');
+
+const VALUE_FLAGS = ['game-version', 'game-dir', 'player-name', 'width', 'height', 'max-memory', 'mods-manifest'];
+const BOOL_FLAGS = ['fullscreen', 'safe-mode'];
+
+function parseLaunchArgs(argv) {
+  const out = {};
+  for (let i = 0; i < argv.length; i++) {
+    const m = /^--([a-z-]+)(?:=(.*))?$/.exec(argv[i]);
+    if (!m) continue;
+    const [, name, inline] = m;
+    if (BOOL_FLAGS.includes(name)) out[name] = true;
+    else if (VALUE_FLAGS.includes(name)) {
+      const v = inline !== undefined ? inline : argv[i + 1];
+      if (v === undefined) continue;
+      out[name] = v;
+      if (inline === undefined) i++;
+    }
+  }
+  const int = (v, min, max) => {
+    const n = Number.parseInt(v, 10);
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : undefined;
+  };
+  return {
+    gameVersion: out['game-version'] || null,
+    gameDir: out['game-dir'] ? path.resolve(out['game-dir']) : null,
+    playerName: out['player-name'] ? String(out['player-name']).slice(0, 32) : null,
+    width: int(out.width, 320, 16384),
+    height: int(out.height, 240, 16384),
+    maxMemoryMb: int(out['max-memory'], 512, 65536),
+    modsManifest: out['mods-manifest'] ? path.resolve(out['mods-manifest']) : null,
+    fullscreen: !!out.fullscreen,
+    safeMode: !!out['safe-mode'],
+  };
+}
+
+// Read the launcher's resolved mod list. Only folder mods are loaded (the
+// launcher unpacks .bhmod archives before launch).
+function readModsManifest(file) {
+  if (!file) return { mods: [], errors: [] };
+  const errors = [];
+  let data;
+  try {
+    data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (e) {
+    return { mods: [], errors: [`Could not read mods manifest: ${e.message}`] };
+  }
+  if (data.schemaVersion !== 1 || !Array.isArray(data.mods)) return { mods: [], errors: ['Unsupported mods manifest'] };
+  const mods = [];
+  const seen = new Set();
+  for (const m of data.mods) {
+    if (!m || !/^[a-z][a-z0-9_]{1,63}$/.test(m.id) || seen.has(m.id)) { errors.push(`Skipped invalid mod entry ${JSON.stringify(m && m.id)}`); continue; }
+    const dir = m.path && path.resolve(m.path);
+    if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) { errors.push(`Mod ${m.id}: folder not found (${m.path})`); continue; }
+    seen.add(m.id);
+    mods.push({ id: m.id, name: String(m.name || m.id), version: String(m.version || '0.0.0'), dir, entrypoints: m.entrypoints && typeof m.entrypoints === 'object' ? m.entrypoints : {} });
+  }
+  return { mods, errors };
+}
+
+module.exports = { parseLaunchArgs, readModsManifest };
