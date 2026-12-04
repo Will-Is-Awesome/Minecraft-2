@@ -57,6 +57,33 @@ ipcMain.on('blockhaven:host-info', (event) => {
     unlimitedFps,
   };
 });
+// World saves, one file per world in <userData>/worlds (see src/worlds.js). Synchronous, so a
+// save made as the window closes is on disk before the game quits.
+const WORLDS_DIR = path.join(app.getPath('userData'), 'worlds');
+const WORLD_ID = /^[a-z0-9-]{1,40}$/;
+const worldFile = (id) => (typeof id === 'string' && WORLD_ID.test(id) ? path.join(WORLDS_DIR, `${id}.json`) : null);
+ipcMain.on('blockhaven:world-read', (event, id) => {
+  const file = worldFile(id);
+  try { event.returnValue = file ? fs.readFileSync(file, 'utf8') : null; } catch { event.returnValue = null; }
+});
+ipcMain.on('blockhaven:world-write', (event, id, text) => {
+  const file = worldFile(id);
+  if (!file || typeof text !== 'string') { event.returnValue = 'Bad world save'; return; }
+  try {
+    fs.mkdirSync(WORLDS_DIR, { recursive: true });
+    // Write next to it, then swap, so a crash mid-write never leaves half a save.
+    fs.writeFileSync(`${file}.tmp`, text);
+    fs.renameSync(`${file}.tmp`, file);
+    event.returnValue = null;
+  } catch (e) {
+    event.returnValue = `Could not save the world: ${e.message}`;
+  }
+});
+ipcMain.on('blockhaven:world-delete', (event, id) => {
+  const file = worldFile(id);
+  try { if (file) fs.rmSync(file, { force: true }); } catch { /* already gone */ }
+  event.returnValue = null;
+});
 ipcMain.on('blockhaven:is-fullscreen', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   event.returnValue = Boolean(win && win.isFullScreen());

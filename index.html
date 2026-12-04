@@ -27,10 +27,11 @@
     <div class="panel" id="main-panel">
       <h1>Blockhaven</h1>
       <p class="tag">An endless world of stone, timber and weather.</p>
+      <p class="world-name" id="world-name"></p>
       <button id="play" class="primary" disabled>Generating world…</button>
       <div class="row2">
         <button id="open-settings" class="secondary">Settings</button>
-        <button id="open-newworld" class="secondary">New world</button>
+        <button id="open-worlds" class="secondary">Worlds</button>
       </div>
       <button id="save-quit" class="secondary" hidden>Save and quit</button>
       <p class="seed"><span id="world-info"></span></p>
@@ -45,9 +46,16 @@
       <button class="secondary back">Done</button>
     </div>
 
+    <div class="panel worlds" id="worlds-panel" hidden>
+      <h2>Worlds</h2>
+      <div id="world-list" class="world-list"></div>
+      <button id="open-newworld" class="primary">Create new world</button>
+      <button class="secondary back">Back</button>
+    </div>
+
     <div class="panel" id="newworld-panel" hidden>
       <h2>Create a new world</h2>
-      <p class="note warn">This replaces your current world.</p>
+      <label class="range">World name<input id="nw-name" type="text" maxlength="40" placeholder="New World"></label>
       <div class="mode-pick">
         <label><input type="radio" name="nw-mode" value="survival" checked><b>Survival</b><span>Gather, craft, eat and survive the night.</span></label>
         <label><input type="radio" name="nw-mode" value="creative"><b>Creative</b><span>Unlimited blocks, flying, no danger.</span></label>
@@ -62,7 +70,8 @@
       </label>
       <label class="range">Seed (optional)<input id="nw-seed" type="text" placeholder="random"></label>
       <button id="create-world" class="primary">Create world</button>
-      <button class="secondary back">Back</button>
+      <button class="secondary back" data-back="worlds">Back</button>
+      <p class="note">Your other worlds stay saved.</p>
     </div>
   </div>
 

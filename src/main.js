@@ -15,9 +15,8 @@ import { FACES } from './mesher.js';
 import { emit as emitModEvent, loadedMods, connectGame } from './modding.js';
 import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
+import * as worlds from './worlds.js';
 
-const SAVE_KEY = 'blockhaven-save-v2';
-const NEW_KEY = 'blockhaven-new';
 const DAY_LENGTH = 1200;
 const REACH = 5;
 
@@ -39,22 +38,36 @@ renderer.setAtlas(atlas);
 const settings = loadSettings();
 const saveSettings = () => storeSettings(settings);
 
-// ---------- Save / new world ----------
-let save = null;
-try { save = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch { save = null; }
-let pending = null;
-try { pending = JSON.parse(localStorage.getItem(NEW_KEY)); } catch { pending = null; }
-if (pending) { save = null; localStorage.removeItem(NEW_KEY); }
+// ---------- Saved worlds ----------
+// See worlds.js. The page plays one world; switching worlds reloads it with another.
+worlds.migrate();
 const params = new URLSearchParams(location.search);
 const seedFrom = (s) => {
   if (s === undefined || s === null || s === '') return (Math.random() * 2 ** 31) | 0;
+  if (typeof s === 'number') return s | 0;
   if (/^-?\d+$/.test(String(s))) return Number(s) | 0;
   let h = 7;
   for (const ch of String(s)) h = (Math.imul(h, 31) + ch.charCodeAt(0)) | 0;
   return h;
 };
-let seed = params.has('seed') ? seedFrom(params.get('seed')) : save?.seed ?? seedFrom(pending?.seed);
+let worldId;
+if (params.has('seed')) {
+  // ?seed=… (for testing) plays a world of its own for that seed.
+  const n = seedFrom(params.get('seed'));
+  worldId = `seed-${String(n).replace('-', 'm')}`;
+  if (!worlds.getWorld(worldId)) worlds.createWorld({ id: worldId, name: `Seed ${n}`, seed: n });
+} else {
+  worldId = worlds.currentWorldId();
+  if (!worldId || !worlds.getWorld(worldId)) worldId = worlds.listWorlds()[0]?.id;
+  if (!worldId) worldId = worlds.createWorld({ name: worlds.uniqueName() }).id;
+}
+worlds.setCurrentWorld(worldId);
+const worldEntry = worlds.getWorld(worldId);
+let save = worlds.readSave(worldId);
+let seed = typeof save?.seed === 'number' ? save.seed : seedFrom(worldEntry.seed);
 if (save && save.seed !== seed) save = null;
+worlds.updateWorld(worldId, { seed, lastPlayed: Date.now() });
+const pending = save ? null : worldEntry; // a new world: its mode and difficulty from Create world
 
 const world = new World(seed, save?.mods);
 const player = new Player(world);
@@ -105,17 +118,31 @@ if (save?.player) {
   world.ensure(Math.floor(p.x) >> 4, Math.floor(p.z) >> 4, LIT);
 } else placeAtSpawn();
 
+let saving = true; // off once this world is deleted
+let saveError = '';
 function writeSave() {
+  if (!saving) return;
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify({
+    worlds.writeSave(worldId, {
       seed, spawn, mode: player.mode, difficulty, inv: inv.serialize(), selected, time: timeOfDay, weather: weather.serialize(),
       player: {
         x: player.pos[0], y: player.pos[1], z: player.pos[2], yaw: player.yaw, pitch: player.pitch, fly: player.fly,
         health: player.health, hunger: player.hunger, saturation: player.saturation, air: player.air,
       },
       mods: world.serializeMods(),
-    }));
-  } catch (e) { console.warn('Save failed', e); }
+    });
+    worlds.updateWorld(worldId, { mode: player.mode, difficulty, lastPlayed: Date.now() });
+    saveError = '';
+  } catch (e) {
+    console.warn('Save failed', e);
+    saveError = worlds.savesToFiles
+      ? 'This world could not be saved. Is the disk full?'
+      : 'This world could not be saved: the browser\'s storage is full. Delete a world you no longer need.';
+  }
+  if (saveError || $('save-note').classList.contains('warn')) {
+    $('save-note').textContent = saveError || 'Your world saves automatically.';
+    $('save-note').classList.toggle('warn', Boolean(saveError));
+  }
 }
 setInterval(writeSave, 15000);
 window.addEventListener('beforeunload', writeSave);
@@ -196,7 +223,9 @@ function throwItem(id, count, dur) {
 }
 
 function updateWorldInfo() {
-  $('world-info').textContent = `${player.mode === 'creative' ? 'Creative' : 'Survival'} world · seed ${seed}`;
+  const name = worlds.getWorld(worldId)?.name || worldEntry.name;
+  $('world-name').textContent = name;
+  $('world-info').textContent = `${player.mode === 'creative' ? 'Creative' : 'Survival'} · ${DIFFICULTIES[difficulty].label} · seed ${seed}`;
   document.querySelectorAll('.mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === player.mode));
 }
 updateWorldInfo();
@@ -290,8 +319,25 @@ const liveSettings = {
   },
 };
 
-// The Game tab: this world's game mode and difficulty.
+// The Game tab: this world's name, game mode and difficulty.
 function renderWorldSettings(el) {
+  const nameRow = document.createElement('label');
+  nameRow.className = 'select';
+  const nl = document.createElement('span');
+  nl.textContent = 'World name';
+  const nameInput = document.createElement('input');
+  nameInput.type = 'text';
+  nameInput.className = 'world-name-input';
+  nameInput.maxLength = worlds.MAX_NAME;
+  nameInput.value = worlds.getWorld(worldId)?.name || '';
+  nameInput.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') nameInput.blur(); });
+  nameInput.addEventListener('change', () => {
+    const w = worlds.renameWorld(worldId, nameInput.value);
+    nameInput.value = w ? w.name : nameInput.value;
+    updateWorldInfo();
+  });
+  nameRow.append(nl, nameInput);
+  el.append(nameRow);
   const row = document.createElement('div');
   row.className = 'mode-row';
   const span = document.createElement('span');
@@ -330,6 +376,7 @@ function renderWorldSettings(el) {
   select.addEventListener('change', () => {
     difficulty = select.value;
     hint.textContent = DIFFICULTIES[difficulty].hint;
+    updateWorldInfo();
     writeSave();
   });
   diff.append(dl, select);
@@ -350,19 +397,125 @@ document.addEventListener('fullscreenchange', refreshIfOpen);
 host?.onFullscreenChange?.(refreshIfOpen);
 
 const showPanel = (id) => {
-  for (const p of ['main-panel', 'settings-panel', 'newworld-panel']) $(p).hidden = p !== id;
+  for (const p of ['main-panel', 'settings-panel', 'worlds-panel', 'newworld-panel']) $(p).hidden = p !== id;
 };
 $('open-settings').addEventListener('click', () => { settingsScreen.refresh(); showPanel('settings-panel'); });
-$('open-newworld').addEventListener('click', () => showPanel('newworld-panel'));
-document.querySelectorAll('.back').forEach((b) => b.addEventListener('click', () => showPanel('main-panel')));
+$('open-worlds').addEventListener('click', () => { renderWorldList(); showPanel('worlds-panel'); });
+$('open-newworld').addEventListener('click', () => {
+  $('nw-name').value = '';
+  $('nw-name').placeholder = worlds.uniqueName();
+  $('nw-seed').value = '';
+  showPanel('newworld-panel');
+  $('nw-name').focus();
+});
+document.querySelectorAll('.back').forEach((b) => b.addEventListener('click', () => {
+  if (b.dataset.back === 'worlds') renderWorldList();
+  showPanel(b.dataset.back === 'worlds' ? 'worlds-panel' : 'main-panel');
+}));
+
+// Leaves this world (saved) and loads another.
+function openWorld(id) {
+  writeSave();
+  worlds.setCurrentWorld(id);
+  location.href = location.pathname;
+}
 $('create-world').addEventListener('click', () => {
   const mode = document.querySelector('input[name=nw-mode]:checked').value;
   const s = $('nw-seed').value.trim();
-  window.removeEventListener('beforeunload', writeSave);
-  localStorage.removeItem(SAVE_KEY);
-  localStorage.setItem(NEW_KEY, JSON.stringify({ seed: s || null, mode, difficulty: $('nw-difficulty').value }));
-  location.href = location.pathname;
+  const entry = worlds.createWorld({
+    name: worlds.cleanName($('nw-name').value, worlds.uniqueName()),
+    mode, difficulty: $('nw-difficulty').value, seed: s || null,
+  });
+  openWorld(entry.id);
 });
+$('nw-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('create-world').click(); });
+
+const timeAgo = (t) => {
+  if (!t) return 'never played';
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 1) return 'played just now';
+  if (m < 60) return `played ${m} min ago`;
+  if (m < 60 * 24) return `played ${Math.round(m / 60)} h ago`;
+  return `played ${new Date(t).toLocaleDateString()}`;
+};
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+
+// The Worlds screen: play, rename or delete each saved world.
+function renderWorldList() {
+  const list = $('world-list');
+  list.replaceChildren();
+  for (const w of worlds.listWorlds()) {
+    const here = w.id === worldId;
+    const row = el('div', `world-row${here ? ' current' : ''}`);
+    const info = el('div', 'world-text');
+    const name = el('b', 'world-title', w.name);
+    const details = [w.mode === 'creative' ? 'Creative' : 'Survival', DIFFICULTIES[w.difficulty]?.label || 'Normal', here ? 'open now' : timeAgo(w.lastPlayed)];
+    info.append(name, el('span', 'world-meta', details.join(' · ')));
+    const actions = el('div', 'world-actions');
+    const play = el('button', 'small primary', here ? 'Back to it' : 'Play');
+    play.addEventListener('click', () => (here ? showPanel('main-panel') : openWorld(w.id)));
+    const rename = el('button', 'small secondary', 'Rename');
+    rename.addEventListener('click', () => startRename(w, info, actions));
+    const del = el('button', 'small danger', 'Delete');
+    del.addEventListener('click', () => confirmDelete(w, row, actions));
+    actions.append(play, rename, del);
+    row.append(info, actions);
+    list.append(row);
+  }
+}
+
+function startRename(w, info, actions) {
+  const input = el('input', 'world-rename');
+  input.type = 'text';
+  input.maxLength = worlds.MAX_NAME;
+  input.value = w.name;
+  input.setAttribute('aria-label', 'World name');
+  info.firstChild.replaceWith(input);
+  actions.hidden = true;
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (keep) => {
+    if (done) return;
+    done = true;
+    if (keep) {
+      worlds.renameWorld(w.id, input.value);
+      if (w.id === worldId) updateWorldInfo();
+    }
+    renderWorldList();
+  };
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') finish(true);
+    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(true));
+}
+
+function confirmDelete(w, row, actions) {
+  const ask = el('div', 'world-confirm');
+  ask.append(el('span', null, `Delete "${w.name}" forever?`));
+  const yes = el('button', 'small danger', 'Delete');
+  const no = el('button', 'small secondary', 'Cancel');
+  ask.append(yes, no);
+  actions.replaceWith(ask);
+  no.addEventListener('click', renderWorldList);
+  yes.addEventListener('click', () => {
+    worlds.deleteWorld(w.id);
+    if (w.id !== worldId) { renderWorldList(); return; }
+    // The open world is gone: stop saving it, and go to the next one (or a fresh world).
+    saving = false;
+    const next = worlds.listWorlds()[0];
+    worlds.setCurrentWorld(next ? next.id : worlds.createWorld({ name: worlds.uniqueName() }).id);
+    location.href = location.pathname;
+  });
+}
+
 $('respawn').addEventListener('click', () => {
   $('death').hidden = true;
   placeAtSpawn();
@@ -884,6 +1037,7 @@ requestAnimationFrame(frame);
 
 // The running game, for the mod API (see modding.js).
 connectGame({
+  worldId,
   world, player, inv, entities,
   selected: () => selected,
   getTime: () => timeOfDay,
