@@ -1,0 +1,356 @@
+// WebGL2 renderer: lit chunk meshes, entities, particles, weather, sky and UI overlays.
+
+const WORLD_VS = `#version 300 es
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec2 aUV;
+layout(location=2) in float aShade;
+layout(location=3) in float aSky;
+layout(location=4) in float aBlk;
+layout(location=5) in float aAnim;
+uniform mat4 uProj, uView;
+uniform float uTime;
+out vec2 vUV; out float vShade; out float vSky; out float vBlk; out float vDist; flat out int vAnim;
+void main() {
+  vec3 p = aPos;
+  int anim = int(aAnim + 0.5);
+  if (anim == 1) {
+    p.y += (sin(p.x * 1.3 + uTime * 1.7) + sin(p.z * 1.1 + uTime * 1.3)) * 0.035 - 0.04;
+  } else if (anim == 2) {
+    p.x += sin(uTime * 1.4 + p.y * 0.7 + p.z * 0.6) * 0.02;
+    p.z += cos(uTime * 1.2 + p.x * 0.6 + p.y * 0.5) * 0.02;
+  } else if (anim == 3) {
+    float w = uTime * 2.0 + aPos.x * 0.8 + aPos.z * 0.6;
+    p.x += sin(w) * 0.07;
+    p.z += cos(w * 0.8) * 0.05;
+  }
+  vec4 vp = uView * vec4(p, 1.0);
+  gl_Position = uProj * vp;
+  vUV = aUV; vShade = aShade; vSky = aSky; vBlk = aBlk; vDist = length(vp.xyz); vAnim = anim;
+}`;
+
+const WORLD_FS = `#version 300 es
+precision highp float;
+in vec2 vUV; in float vShade; in float vSky; in float vBlk; in float vDist; flat in int vAnim;
+uniform sampler2D uTex;
+uniform vec3 uFogColor; uniform vec2 uFog; uniform float uSkyMul; uniform float uAlpha;
+out vec4 outColor;
+float curve(float x) { return x / (3.0 - 2.0 * x); }
+void main() {
+  vec4 c = texture(uTex, vUV);
+  if (uAlpha >= 1.0 && c.a < 0.5) discard;
+  float sl = curve(vSky) * uSkyMul;
+  // Shade and night light lean cool, direct daylight slightly warm.
+  vec3 sky = sl * mix(vec3(0.78, 0.85, 1.0), vec3(1.0, 0.98, 0.94), clamp(sl * 1.25, 0.0, 1.0));
+  vec3 light = max(sky, curve(vBlk) * vec3(1.0, 0.82, 0.6));
+  light = max(light, vec3(0.03));
+  if (vAnim == 5) light = vec3(1.0);
+  vec3 col = c.rgb * vShade * light;
+  if (vAnim == 4) col = mix(col, vec3(1.0, 0.15, 0.1), 0.45);
+  float f = clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);
+  float a = uAlpha < 1.0 ? uAlpha : 1.0;
+  if (vAnim == 6) a = c.a * 0.85;
+  outColor = vec4(mix(col, uFogColor, f), a);
+}`;
+
+const FLAT_VS = `#version 300 es
+layout(location=0) in vec3 aPos;
+uniform mat4 uProj, uView; uniform vec3 uOffset;
+out float vDist;
+void main() {
+  vec4 vp = uView * vec4(aPos + uOffset, 1.0);
+  gl_Position = uProj * vp;
+  vDist = length(vp.xyz);
+}`;
+
+const FLAT_FS = `#version 300 es
+precision highp float;
+in float vDist;
+uniform vec4 uColor; uniform vec2 uFog;
+out vec4 outColor;
+void main() {
+  float f = uFog.y > 0.0 ? clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0) : 0.0;
+  outColor = vec4(uColor.rgb, uColor.a * (1.0 - f));
+}`;
+
+function compile(gl, vs, fs) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {};
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) {
+    const info = gl.getActiveUniform(p, i);
+    u[info.name] = gl.getUniformLocation(p, info.name);
+  }
+  return { p, u };
+}
+
+export function perspective(fovy, aspect, near, far) {
+  const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+  return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+}
+
+export function viewMatrix(yaw, pitch, eye) {
+  const sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch);
+  const r = [cy, 0, -sy];
+  const u = [sy * sp, cp, cy * sp];
+  const b = [sy * cp, -sp, cy * cp];
+  const dot = (a, e) => a[0] * e[0] + a[1] * e[1] + a[2] * e[2];
+  return new Float32Array([
+    r[0], u[0], b[0], 0,
+    r[1], u[1], b[1], 0,
+    r[2], u[2], b[2], 0,
+    -dot(r, eye), -dot(u, eye), -dot(b, eye), 1,
+  ]);
+}
+
+const STRIDE = 9 * 4;
+
+export class Renderer {
+  constructor(canvas) {
+    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
+    if (!gl) throw new Error('WebGL2 is not available.');
+    this.gl = gl;
+    this.canvas = canvas;
+    this.world = compile(gl, WORLD_VS, WORLD_FS);
+    this.flat = compile(gl, FLAT_VS, FLAT_FS);
+    gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+    const e = 0.003, lo = -e, hi = 1 + e;
+    const C = [[lo, lo, lo], [hi, lo, lo], [hi, lo, hi], [lo, lo, hi], [lo, hi, lo], [hi, hi, lo], [hi, hi, hi], [lo, hi, hi]];
+    const E = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7];
+    this.outline = this.makeFlat(new Float32Array(E.flatMap((i) => C[i])));
+    this.sky = this.makeFlat(new Float32Array(18));
+    this.clouds = this.makeFlat(new Float32Array(0));
+    this.rain = this.makeFlat(new Float32Array(0));
+    this.bolt = this.makeFlat(new Float32Array(0));
+    this.dyn = this.makePart(new Float32Array(0), gl.DYNAMIC_DRAW); // entities, particles
+    this.crack = this.makePart(new Float32Array(0), gl.DYNAMIC_DRAW);
+  }
+
+  makeFlat(data) {
+    const gl = this.gl;
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const vbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+    gl.bindVertexArray(null);
+    return { vao, vbo, count: data.length / 3 };
+  }
+
+  updateFlat(obj, data) {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, obj.vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    obj.count = data.length / 3;
+  }
+
+  updatePart(obj, data) {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, obj.vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    obj.count = data.length / 9;
+  }
+
+  setAtlas(canvas) {
+    const gl = this.gl;
+    this.tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    const mips = canvas.mips || [canvas];
+    mips.forEach((m, i) => gl.texImage2D(gl.TEXTURE_2D, i, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, m));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, mips.length - 1);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips.length > 1 ? gl.NEAREST_MIPMAP_LINEAR : gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+
+  makePart(data, usage) {
+    const gl = this.gl;
+    if (!data.length && usage !== gl.DYNAMIC_DRAW) return null;
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const vbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, data, usage || gl.STATIC_DRAW);
+    const attrs = [[0, 3, 0], [1, 2, 12], [2, 1, 20], [3, 1, 24], [4, 1, 28], [5, 1, 32]];
+    for (const [loc, size, off] of attrs) {
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, STRIDE, off);
+    }
+    gl.bindVertexArray(null);
+    return { vao, vbo, count: data.length / 9 };
+  }
+
+  freePart(part) {
+    if (!part) return;
+    this.gl.deleteBuffer(part.vbo);
+    this.gl.deleteVertexArray(part.vao);
+  }
+
+  setChunkMesh(chunk, meshData) {
+    this.freeChunk(chunk);
+    chunk.mesh = { solid: this.makePart(meshData.solid), water: this.makePart(meshData.water) };
+  }
+
+  freeChunk(chunk) {
+    if (!chunk.mesh) return;
+    this.freePart(chunk.mesh.solid);
+    this.freePart(chunk.mesh.water);
+    chunk.mesh = null;
+  }
+
+  resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.floor(this.canvas.clientWidth * dpr), h = Math.floor(this.canvas.clientHeight * dpr);
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
+    this.gl.viewport(0, 0, w, h);
+  }
+
+  render(s) {
+    const gl = this.gl;
+    gl.clearColor(s.sky[0], s.sky[1], s.sky[2], 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+    const F = this.flat;
+    gl.useProgram(F.p);
+    gl.uniformMatrix4fv(F.u.uProj, false, s.proj);
+    gl.uniformMatrix4fv(F.u.uView, false, s.view);
+    gl.uniform3fv(F.u.uOffset, s.eye);
+    gl.uniform2f(F.u.uFog, 0, 0);
+    gl.depthMask(false);
+    gl.enable(gl.BLEND);
+    for (const [dir, color, size] of [[s.sunDir, s.sunColor, 34], [s.sunDir.map((v) => -v), s.moonColor, 22]]) {
+      if (color[3] <= 0.01) continue;
+      this.updateFlat(this.sky, billboard(dir, 400, size));
+      gl.uniform4fv(F.u.uColor, color);
+      gl.bindVertexArray(this.sky.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, this.sky.count);
+    }
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+
+    const W = this.world;
+    gl.useProgram(W.p);
+    gl.uniformMatrix4fv(W.u.uProj, false, s.proj);
+    gl.uniformMatrix4fv(W.u.uView, false, s.view);
+    gl.uniform3fv(W.u.uFogColor, s.sky);
+    gl.uniform2fv(W.u.uFog, s.fog);
+    gl.uniform1f(W.u.uSkyMul, s.skyMul);
+    gl.uniform1f(W.u.uTime, s.time);
+    gl.uniform1f(W.u.uAlpha, 1);
+    gl.uniform1i(W.u.uTex, 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    const waters = [];
+    for (const c of s.chunks) {
+      if (!c.mesh) continue;
+      if (c.mesh.solid) {
+        gl.bindVertexArray(c.mesh.solid.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, c.mesh.solid.count);
+      }
+      if (c.mesh.water) {
+        const dx = c.cx * 16 + 8 - s.eye[0], dz = c.cz * 16 + 8 - s.eye[2];
+        waters.push([dx * dx + dz * dz, c.mesh.water]);
+      }
+    }
+
+    // Entities, items and particles
+    if (s.dynData && s.dynData.length) {
+      this.updatePart(this.dyn, s.dynData);
+      gl.bindVertexArray(this.dyn.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, this.dyn.count);
+    }
+
+    // Mining cracks
+    if (s.crackData) {
+      this.updatePart(this.crack, s.crackData);
+      gl.enable(gl.BLEND);
+      gl.depthMask(false);
+      gl.uniform1f(W.u.uAlpha, 0.999);
+      gl.bindVertexArray(this.crack.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, this.crack.count);
+      gl.uniform1f(W.u.uAlpha, 1);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+
+    gl.useProgram(F.p);
+    if (s.target) {
+      gl.uniform3f(F.u.uOffset, s.target[0], s.target[1], s.target[2]);
+      gl.uniform4f(F.u.uColor, 0.05, 0.05, 0.05, 1);
+      gl.uniform2f(F.u.uFog, 0, 0);
+      gl.bindVertexArray(this.outline.vao);
+      gl.drawArrays(gl.LINES, 0, this.outline.count);
+    }
+
+    gl.enable(gl.BLEND);
+    if (s.boltData) {
+      this.updateFlat(this.bolt, s.boltData);
+      gl.uniform3f(F.u.uOffset, 0, 0, 0);
+      gl.uniform4f(F.u.uColor, 0.92, 0.95, 1, 0.95);
+      gl.uniform2f(F.u.uFog, 0, 0);
+      gl.bindVertexArray(this.bolt.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, this.bolt.count);
+    }
+    if (s.cloudData) {
+      this.updateFlat(this.clouds, s.cloudData);
+      gl.uniform3f(F.u.uOffset, 0, 0, 0);
+      gl.uniform4fv(F.u.uColor, s.cloudColor);
+      gl.uniform2f(F.u.uFog, s.fog[1] * 0.9, s.fog[1] * 1.6);
+      gl.bindVertexArray(this.clouds.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, this.clouds.count);
+    }
+
+    gl.useProgram(W.p);
+    gl.uniform1f(W.u.uAlpha, 0.74);
+    gl.depthMask(false);
+    waters.sort((a, b) => b[0] - a[0]);
+    for (const [, part] of waters) {
+      gl.bindVertexArray(part.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, part.count);
+    }
+
+    if (s.rainData && s.rainData.length) {
+      gl.useProgram(F.p);
+      this.updateFlat(this.rain, s.rainData);
+      gl.uniform3f(F.u.uOffset, 0, 0, 0);
+      gl.uniform4fv(F.u.uColor, s.rainColor);
+      gl.uniform2f(F.u.uFog, 0, 0);
+      gl.bindVertexArray(this.rain.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, this.rain.count);
+    }
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+  }
+}
+
+function billboard(dir, dist, size) {
+  const n = Math.hypot(dir[0], dir[1], dir[2]);
+  const d = dir.map((v) => v / n);
+  let up = Math.abs(d[1]) > 0.99 ? [1, 0, 0] : [0, 1, 0];
+  const r = [up[1] * d[2] - up[2] * d[1], up[2] * d[0] - up[0] * d[2], up[0] * d[1] - up[1] * d[0]];
+  const rn = Math.hypot(...r);
+  for (let i = 0; i < 3; i++) r[i] /= rn;
+  up = [d[1] * r[2] - d[2] * r[1], d[2] * r[0] - d[0] * r[2], d[0] * r[1] - d[1] * r[0]];
+  const c = d.map((v) => v * dist);
+  const pt = (a, b) => [0, 1, 2].map((i) => c[i] + (r[i] * a + up[i] * b) * size);
+  const p = [pt(-1, -1), pt(1, -1), pt(1, 1), pt(-1, 1)];
+  return new Float32Array([...p[0], ...p[1], ...p[2], ...p[0], ...p[2], ...p[3]]);
+}

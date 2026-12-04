@@ -1,0 +1,869 @@
+// Procedurally painted 32x32 texture atlas (all original art).
+// Every surface is built from layered, tileable value noise mapped through
+// muted natural color ramps, with grain, cracks and soft occlusion instead of
+// flat color fields. UVs elsewhere are resolution independent (tile/16 units).
+import { mulberry32 } from './noise.js';
+import { T, BLOCKS } from './blocks.js';
+import { I, ITEMS, ITEM_TILE_BASE } from './items.js';
+
+export const TILE = 32;
+export const ATLAS_SIZE = TILE * 16;
+const N = TILE;
+
+// Extra tiles registered by mods before the atlas is built: tileIndex -> Uint8ClampedArray(32*32*4).
+export const EXTRA_TILES = new Map();
+
+// ---------- math helpers ----------
+const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+const mix3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+const mul3 = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
+const add3 = (c, o) => [c[0] + o[0], c[1] + o[1], c[2] + o[2]];
+const smooth = (t) => t * t * (3 - 2 * t);
+
+function hash3(x, y, s) {
+  let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(s, 1442695041)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+const wrapi = (a, m) => ((a % m) + m) % m;
+// Tileable value noise: cx, cy lattice cells across one tile.
+function vnoise(x, y, cx, cy, seed) {
+  const u = (x / N) * cx, v = (y / N) * cy;
+  const i = Math.floor(u), j = Math.floor(v);
+  const fu = smooth(u - i), fv = smooth(v - j);
+  const i0 = wrapi(i, cx), i1 = wrapi(i + 1, cx), j0 = wrapi(j, cy), j1 = wrapi(j + 1, cy);
+  const a = hash3(i0, j0, seed), b = hash3(i1, j0, seed), c = hash3(i0, j1, seed), d = hash3(i1, j1, seed);
+  return a + (b - a) * fu + (c - a) * fv + (a - b - c + d) * fu * fv;
+}
+function fbm(x, y, cells, oct, seed, cellsY = cells) {
+  let sum = 0, amp = 1, tot = 0, cx = cells, cy = cellsY;
+  for (let o = 0; o < oct; o++) {
+    sum += vnoise(x, y, Math.min(cx, N), Math.min(cy, N), seed + o * 131) * amp;
+    tot += amp; amp *= 0.5; cx *= 2; cy *= 2;
+  }
+  return sum / tot;
+}
+function ramp(stops, t) {
+  t = clamp(t) * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(t));
+  return mix3(stops[i], stops[i + 1], t - i);
+}
+
+// ---------- palettes ----------
+const P = {
+  dirt: [[62, 46, 35], [86, 64, 47], [108, 82, 60], [128, 100, 74], [146, 118, 88]],
+  grass: [[48, 70, 34], [64, 88, 41], [80, 106, 48], [98, 124, 58], [122, 144, 74]],
+  stone: [[82, 82, 84], [102, 101, 100], [120, 118, 115], [138, 136, 132], [156, 153, 148]],
+  sand: [[170, 152, 112], [188, 170, 128], [202, 186, 144], [214, 200, 160], [226, 214, 178]],
+  redSand: [[128, 66, 36], [148, 80, 44], [164, 94, 54], [178, 110, 66], [192, 128, 82]],
+  water: [[28, 58, 92], [34, 70, 108], [44, 84, 124], [58, 100, 140], [86, 126, 162]],
+  bark: [[44, 33, 24], [60, 46, 33], [78, 60, 42], [98, 77, 55], [118, 95, 69]],
+  endGrain: [[120, 86, 54], [146, 110, 72], [168, 132, 90], [186, 150, 106]],
+  planks: [[104, 74, 46], [128, 94, 59], [150, 114, 74], [170, 134, 90], [186, 152, 106]],
+  oakLeaf: [[36, 62, 28], [50, 82, 35], [66, 102, 42], [86, 124, 54], [108, 144, 68]],
+  birchLeaf: [[62, 88, 36], [82, 110, 45], [102, 130, 56], [124, 150, 70], [146, 168, 88]],
+  pineLeaf: [[30, 56, 42], [40, 72, 52], [52, 88, 62], [68, 104, 74], [88, 122, 90]],
+  snow: [[200, 208, 222], [216, 222, 234], [230, 235, 243], [242, 245, 250], [252, 253, 255]],
+  brick: [[90, 42, 33], [114, 54, 40], [134, 68, 50], [152, 84, 62], [168, 102, 78]],
+  mortar: [[124, 118, 108], [144, 138, 128], [162, 156, 146]],
+  sky: [[34, 86, 98], [56, 128, 140], [92, 172, 180], [150, 214, 216], [212, 244, 242]],
+  coal: [[16, 16, 18], [28, 28, 30], [44, 44, 47], [70, 70, 75]],
+  bedrock: [[22, 22, 25], [38, 37, 38], [58, 56, 55], [82, 80, 76], [104, 101, 96]],
+  cactus: [[40, 66, 38], [52, 84, 46], [66, 102, 56], [82, 118, 66], [100, 134, 80]],
+  lampGlow: [[176, 108, 44], [214, 150, 66], [238, 192, 104], [250, 222, 156], [255, 242, 204]],
+  bronze: [[48, 34, 22], [74, 54, 34], [98, 74, 46], [124, 96, 62]],
+  gravel: [[78, 74, 70], [98, 93, 88], [118, 112, 105], [138, 131, 122], [156, 149, 140]],
+  birch: [[176, 172, 160], [194, 190, 178], [210, 206, 195], [224, 221, 212], [236, 234, 228]],
+  birchEnd: [[176, 150, 108], [196, 172, 128], [212, 190, 148], [224, 206, 168]],
+  pineBark: [[40, 26, 20], [56, 37, 28], [74, 50, 36], [92, 64, 46], [110, 78, 56]],
+  ice: [[118, 154, 194], [136, 172, 210], [154, 188, 222], [178, 208, 234], [206, 226, 244]],
+  wood: [[96, 68, 40], [124, 90, 56], [152, 116, 76], [178, 142, 98]],
+  steel: [[70, 70, 74], [98, 98, 102], [126, 125, 124], [156, 154, 150], [186, 184, 180]],
+  handle: [[70, 48, 30], [98, 70, 44], [126, 94, 60], [152, 118, 80]],
+  hide: [[78, 52, 32], [98, 66, 40], [118, 82, 50], [138, 100, 64], [156, 118, 80]],
+  belly: [[160, 142, 112], [180, 162, 132], [198, 182, 152], [212, 198, 172]],
+  bone: [[156, 142, 116], [182, 168, 142], [204, 192, 168], [222, 212, 192]],
+  shadow: [[18, 17, 26], [28, 26, 38], [40, 36, 54], [54, 48, 70]],
+};
+
+export function buildAtlas() {
+  const S = ATLAS_SIZE;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = S;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(S, S);
+  const d = img.data;
+  const rnd = mulberry32(20261204);
+  let ox = 0, oy = 0, seed = 1;
+
+  const wrap = (v) => ((v % N) + N) % N;
+  const at = (x, y) => ((oy + wrap(Math.floor(y))) * S + ox + wrap(Math.floor(x))) * 4;
+  const set = (x, y, c, a = 255) => {
+    const i = at(x, y);
+    d[i] = clamp(c[0], 0, 255); d[i + 1] = clamp(c[1], 0, 255); d[i + 2] = clamp(c[2], 0, 255); d[i + 3] = a;
+  };
+  const get = (x, y) => { const i = at(x, y); return [d[i], d[i + 1], d[i + 2], d[i + 3]]; };
+  const inb = (x, y) => x >= 0 && y >= 0 && x < N && y < N;
+  const put = (x, y, c, a = 255) => { if (inb(x, y)) set(x, y, c, a); };
+  const scale = (x, y, k) => { const c = get(x, y); set(x, y, mul3(c, k), c[3]); };
+  const tint = (x, y, c, t) => { const o = get(x, y); set(x, y, mix3(o, c, t), o[3]); };
+  const ri = (n) => Math.floor(rnd() * n);
+  // Natural grain: mostly luminance, with a little independent channel drift.
+  const grain = (c, v) => {
+    const o = (rnd() - 0.5) * v, k = v * 0.35;
+    return [c[0] + o + (rnd() - 0.5) * k, c[1] + o + (rnd() - 0.5) * k, c[2] + o + (rnd() - 0.5) * k];
+  };
+  const each = (fn) => { for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) fn(x, y, x + 0.5, y + 0.5); };
+  const tile = (i, fn) => { ox = (i % 16) * N; oy = Math.floor(i / 16) * N; seed += 17; fn(seed); };
+  const clear = () => each((x, y) => set(x, y, [0, 0, 0], 0));
+  // Random walk used for cracks, veins and fissures.
+  const walk = (x, y, len, dx, dy, fn) => {
+    for (let k = 0; k < len; k++) {
+      fn(Math.round(x), Math.round(y), k);
+      x += dx + (rnd() - 0.5) * 1.2; y += dy + (rnd() - 0.5) * 1.2;
+    }
+  };
+  // Wrapped Voronoi: returns nearest index, d1 and d2.
+  const voronoi = (pts, x, y, sx = 1, sy = 1) => {
+    let d1 = 1e9, d2 = 1e9, best = 0;
+    for (let i = 0; i < pts.length; i++) {
+      let dx = Math.abs(x - pts[i].x), dy = Math.abs(y - pts[i].y);
+      dx = Math.min(dx, N - dx) * sx; dy = Math.min(dy, N - dy) * sy;
+      const dd = Math.hypot(dx, dy);
+      if (dd < d1) { d2 = d1; d1 = dd; best = i; } else if (dd < d2) d2 = dd;
+    }
+    return [best, d1, d2];
+  };
+
+  // ---------- shared surfaces ----------
+  const dirtAt = (s, px, py) => {
+    const f = fbm(px, py, 4, 3, s) * 0.6 + fbm(px, py, 16, 1, s + 7) * 0.15 + rnd() * 0.25;
+    return grain(ramp(P.dirt, f * 1.05 - 0.05), 6);
+  };
+  const dirt = (s) => {
+    each((x, y, px, py) => set(x, y, dirtAt(s, px, py)));
+    for (let k = 0; k < 9; k++) {                       // small stones
+      const x = ri(N), y = ri(N), c = [[118, 108, 96], [96, 88, 80], [138, 126, 108]][ri(3)];
+      const w = 1 + ri(2);
+      for (let i = 0; i < w; i++) { set(x + i, y, grain(c, 10)); scale(x + i, y + 1, 0.72); }
+      scale(x - 1, y, 0.85);
+    }
+    for (let k = 0; k < 40; k++) scale(ri(N), ri(N), 0.78);
+  };
+  const grassAt = (s, px, py) => {
+    const f = fbm(px, py, 4, 3, s) * 0.45 + fbm(px, py, 16, 1, s + 9) * 0.25 + rnd() * 0.3;
+    let c = ramp(P.grass, f * 1.1 - 0.05);
+    const h = fbm(px, py, 2, 2, s + 3);             // patches drift toward dry olive
+    c = mix3(c, [116, 118, 62], clamp((h - 0.45) * 0.7, 0, 0.28));
+    return grain(c, 5);
+  };
+  const grassBlades = (n, yMax = N) => {
+    for (let k = 0; k < n; k++) {
+      let x = ri(N), y = ri(yMax);
+      const len = 2 + ri(3), light = rnd() < 0.55;
+      for (let i = 0; i < len; i++) {
+        if (y < yMax) scale(x, y, light ? 1.1 + i * 0.04 : 0.84);
+        y -= 1; if (rnd() < 0.3) x += rnd() < 0.5 ? -1 : 1;
+      }
+    }
+  };
+  const stoneAt = (s, px, py) => {
+    let f = fbm(px, py, 3, 4, s) * 0.55 + fbm(px, py, 8, 2, s + 5) * 0.25 + rnd() * 0.2;
+    f += Math.sin((py + fbm(px, py, 4, 2, s + 9) * 12) * 0.55) * 0.035;
+    let c = ramp(P.stone, f * 1.15 - 0.08);
+    const t = fbm(px, py, 2, 2, s + 3) - 0.5;          // faint warm/cool mineral tint
+    c = add3(c, [t * 14, t * 4, -t * 10]);
+    return grain(c, 5);
+  };
+  const stoneCracks = (n) => {
+    for (let k = 0; k < n; k++) {
+      const dx = rnd() < 0.5 ? 1 : -1;
+      walk(ri(N), ri(N), 5 + ri(9), dx * 0.8, 0.45, (x, y) => { scale(x, y, 0.74); scale(x, y + 1, 1.07); });
+    }
+  };
+  const stone = (s) => { each((x, y, px, py) => set(x, y, stoneAt(s, px, py))); stoneCracks(4); };
+  const snowAt = (s, px, py) => grain(ramp(P.snow, fbm(px, py, 4, 3, s) * 0.6 + rnd() * 0.22 + 0.1), 3);
+  // Overhanging top layer on side textures (grass, snow).
+  const capSide = (s, topAt, base, shadowTint, minD, varD) => {
+    base(s);
+    for (let x = 0; x < N; x++) {
+      let depth = minD + Math.floor(vnoise(x + 0.5, 0, 8, 1, s + 40) * varD);
+      if (rnd() < 0.18) depth += 1 + ri(3);
+      for (let y = 0; y < depth; y++) {
+        let c = topAt(s, x + 0.5, y + 0.5);
+        if (y >= depth - 2) c = mul3(c, 0.88);
+        set(x, y, c);
+      }
+      tint(x, depth, shadowTint, 0.35); scale(x, depth, 0.72);
+      scale(x, depth + 1, 0.86);
+    }
+  };
+  const endRings = (s, ringPal, barkPal, ringFreq) => {
+    each((x, y, px, py) => {
+      const dx = px - 16, dy = py - 16;
+      const r = Math.hypot(dx, dy) + (fbm(px, py, 4, 2, s) - 0.5) * 3;
+      if (r > 13.4) {
+        set(x, y, grain(ramp(barkPal, fbm(px, py, 8, 2, s + 1) * 0.8 + rnd() * 0.2), 6));
+      } else {
+        const ring = (Math.sin(r * ringFreq) + 1) / 2;
+        let c = ramp(ringPal, 0.25 + ring * 0.45 + rnd() * 0.15 - (r / 13) * 0.12);
+        if (r > 12.4) c = mul3(c, 0.8);
+        set(x, y, grain(c, 4));
+      }
+    });
+    for (let k = 0; k < 2; k++) {                       // drying checks
+      const a = rnd() * Math.PI * 2, len = 6 + ri(5);
+      for (let i = 2; i < len; i++) scale(16 + Math.cos(a) * i, 16 + Math.sin(a) * i, 0.7);
+    }
+  };
+  const leaves = (s, pal, holes, needles) => {
+    each((x, y, px, py) => {
+      const f = fbm(px, py, 8, 2, s);
+      const c = grain(mul3(ramp(pal, f * 0.4), needles ? 0.7 : 0.62), 5);
+      set(x, y, c, f + rnd() * 0.35 > 1 - holes ? 0 : 255);
+    });
+    const count = needles ? 150 : 70;
+    for (let k = 0; k < count; k++) {
+      const cx = rnd() * N, cy = rnd() * N, tone = rnd() * 0.5;
+      if (needles) {
+        const dir = rnd() < 0.5 ? 1 : -1, len = 3 + ri(3);
+        for (let i = 0; i < len; i++) set(cx + i * dir, cy + i, grain(ramp(pal, tone + 0.25 + (len - i) * 0.05), 6));
+        continue;
+      }
+      const ang = rnd() * Math.PI, ca = Math.cos(ang), sa = Math.sin(ang);
+      const L = 2.2 + rnd() * 1.6, W = 1.2 + rnd() * 0.5;
+      for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++) {
+        const lu = x * ca + y * sa, lv = -x * sa + y * ca;
+        if ((lu / L) ** 2 + (lv / W) ** 2 > 1) continue;
+        const f = tone + 0.3 - (y / 4) * 0.18 - lv * 0.04 + rnd() * 0.1;
+        set(cx + x, cy + y, grain(ramp(pal, f), 5));
+      }
+    }
+  };
+  const clay = (pal, s) => each((x, y, px, py) => {
+    const f = 0.5 + (fbm(px, py, 2, 3, s, 16) - 0.5) * 0.55 + (fbm(px, py, 8, 2, s + 2) - 0.5) * 0.2 + (rnd() - 0.5) * 0.14;
+    set(x, y, grain(ramp(pal, f), 4));
+  });
+  const ore = (s, n, draw) => {
+    stone(s);
+    for (let k = 0; k < n; k++) {
+      const cx = 4 + ri(24), cy = 4 + ri(24);
+      for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++) if (x * x + y * y < 14) scale(cx + x, cy + y, 0.9);
+      draw(cx, cy);
+    }
+  };
+
+  // ---------- terrain ----------
+  tile(T.DIRT, dirt);
+  tile(T.GRASS_TOP, (s) => { each((x, y, px, py) => set(x, y, grassAt(s, px, py))); grassBlades(90); });
+  tile(T.GRASS_SIDE, (s) => capSide(s, grassAt, dirt, [30, 24, 18], 6, 5));
+  tile(T.STONE, stone);
+  tile(T.SAND, (s) => {
+    each((x, y, px, py) => {
+      const ripple = Math.sin(py * 0.9 + fbm(px, py, 2, 2, s) * 9) * 0.05;
+      set(x, y, grain(ramp(P.sand, fbm(px, py, 4, 2, s + 1) * 0.35 + rnd() * 0.55 + ripple), 5));
+    });
+    for (let k = 0; k < 30; k++) scale(ri(N), ri(N), rnd() < 0.6 ? 0.84 : 1.1);
+  });
+  tile(T.RED_SAND, (s) => {
+    each((x, y, px, py) => {
+      const ripple = Math.sin(py * 0.9 + fbm(px, py, 2, 2, s) * 9) * 0.05;
+      set(x, y, grain(ramp(P.redSand, fbm(px, py, 4, 2, s + 1) * 0.35 + rnd() * 0.55 + ripple), 5));
+    });
+    for (let k = 0; k < 30; k++) scale(ri(N), ri(N), rnd() < 0.6 ? 0.84 : 1.1);
+  });
+  tile(T.WATER, (s) => {
+    each((x, y, px, py) => {
+      const f = fbm(px, py, 2, 3, s, 8) * 0.75 + fbm(px, py, 8, 1, s + 4) * 0.15 + rnd() * 0.1;
+      set(x, y, grain(ramp(P.water, f), 3));
+    });
+    for (let k = 0; k < 9; k++) {
+      const x = ri(N), y = ri(N), len = 3 + ri(6);
+      for (let i = 0; i < len; i++) tint(x + i, y, [120, 158, 186], 0.35 * Math.sin((i + 0.5) / len * Math.PI));
+    }
+  });
+  tile(T.GRAVEL, (s) => {
+    const pts = Array.from({ length: 30 }, () => ({ x: rnd() * N, y: rnd() * N, t: 0.2 + rnd() * 0.7, h: rnd() - 0.5 }));
+    each((x, y, px, py) => {
+      const [b, d1, d2] = voronoi(pts, px + (vnoise(px, py, 8, 8, s) - 0.5) * 2, py);
+      const e = d2 - d1;
+      if (e < 0.9) { set(x, y, grain(ramp(P.gravel, 0.05), 6)); return; }
+      const p = pts[b];
+      let c = ramp(P.gravel, p.t + (rnd() - 0.5) * 0.15);
+      c = add3(c, [p.h * 22, p.h * 8, -p.h * 10]);
+      c = mul3(c, 0.78 + 0.22 * Math.sqrt(clamp(e / 3)));
+      set(x, y, grain(c, 5));
+    });
+  });
+  tile(T.CLAY_ORANGE, (s) => clay([[134, 70, 40], [150, 82, 48], [166, 94, 56], [180, 108, 66]], s));
+  tile(T.CLAY_CREAM, (s) => clay([[170, 144, 118], [186, 160, 134], [200, 174, 148], [212, 188, 162]], s));
+  tile(T.CLAY_BROWN, (s) => clay([[78, 52, 38], [92, 62, 46], [106, 72, 54], [120, 84, 64]], s));
+  tile(T.BEDROCK, (s) => {
+    const pts = Array.from({ length: 14 }, () => ({ x: rnd() * N, y: rnd() * N, t: rnd() }));
+    each((x, y, px, py) => {
+      const [b, d1, d2] = voronoi(pts, px, py);
+      const f = pts[b].t * 0.5 + fbm(px, py, 8, 2, s) * 0.3 + rnd() * 0.25 - (d2 - d1 < 1.2 ? 0.35 : 0);
+      set(x, y, grain(ramp(P.bedrock, f), 6));
+    });
+  });
+  tile(T.SNOW, (s) => {
+    each((x, y, px, py) => set(x, y, snowAt(s, px, py)));
+    for (let k = 0; k < 14; k++) set(ri(N), ri(N), [255, 255, 255]);
+  });
+  tile(T.SNOW_SIDE, (s) => capSide(s, snowAt, dirt, [70, 90, 130], 5, 5));
+  tile(T.ICE, (s) => {
+    each((x, y, px, py) => set(x, y, grain(ramp(P.ice, fbm(px, py, 3, 3, s) * 0.65 + rnd() * 0.1 + 0.15), 3)));
+    for (let k = 0; k < 4; k++) {
+      const dx = (rnd() - 0.5) * 2, dy = (rnd() - 0.5) * 2;
+      walk(ri(N), ri(N), 8 + ri(12), dx, dy, (x, y) => { tint(x, y, [222, 236, 248], 0.7); scale(x + 1, y, 0.92); });
+    }
+    for (let k = 0; k < 10; k++) tint(ri(N), ri(N), [214, 230, 246], 0.5);
+  });
+
+  // ---------- wood ----------
+  tile(T.LOG_SIDE, (s) => each((x, y, px, py) => {
+    const r = 1 - Math.abs(fbm(px, py, 6, 3, s, 1) * 2 - 1);
+    const f = Math.pow(r, 0.8) * 0.72 + fbm(px, py, 4, 2, s + 1) * 0.12 + rnd() * 0.16;
+    set(x, y, grain(ramp(P.bark, f), 5));
+  }));
+  tile(T.LOG_TOP, (s) => endRings(s, P.endGrain, P.bark, 1.5));
+  tile(T.BIRCH_SIDE, (s) => {
+    each((x, y, px, py) => {
+      let c = ramp(P.birch, fbm(px, py, 4, 3, s, 8) * 0.55 + rnd() * 0.22 + 0.2);
+      c = mix3(c, [206, 184, 156], clamp((fbm(px, py, 3, 2, s + 5) - 0.6) * 1.5, 0, 0.35)); // warm peel
+      set(x, y, grain(c, 4));
+    });
+    for (let k = 0; k < 2; k++) {                       // dark knots
+      const cx = ri(N), cy = ri(N), w = 4 + ri(4);
+      for (let y = -2; y <= 2; y++) for (let x = -w; x <= w; x++) {
+        const bow = Math.abs(x) / w * 1.4;           // shallow chevron "eye"
+        if ((x / w) ** 2 + ((y + bow) / 1.3) ** 2 < 1) tint(cx + x, cy + y, [60, 56, 50], 0.55 + rnd() * 0.25);
+      }
+    }
+    for (let k = 0; k < 16; k++) {                      // lenticels
+      const x = ri(N), y = ri(N), len = 2 + ri(7), th = rnd() < 0.3 ? 2 : 1;
+      for (let i = 0; i < len; i++) for (let t = 0; t < th; t++) {
+        const edge = i === 0 || i === len - 1;
+        tint(x + i, y + t, edge ? [104, 98, 90] : [46, 43, 40], edge ? 0.6 : 0.9);
+      }
+    }
+  });
+  tile(T.BIRCH_TOP, (s) => endRings(s, P.birchEnd, P.birch, 1.7));
+  tile(T.PINE_SIDE, (s) => {
+    const pts = Array.from({ length: 12 }, () => ({ x: rnd() * N, y: rnd() * N, t: 0.35 + rnd() * 0.5 }));
+    each((x, y, px, py) => {
+      const [b, d1, d2] = voronoi(pts, px + (vnoise(px, py, 4, 8, s) - 0.5) * 3, py, 1.4, 0.45);
+      const e = d2 - d1;
+      let f = pts[b].t + (fbm(px, py, 8, 2, s + 1, 16) - 0.5) * 0.3 + rnd() * 0.12;
+      if (e < 1.1) f = 0.05 + rnd() * 0.1;
+      else f *= 0.8 + 0.2 * clamp(e / 3);
+      set(x, y, grain(ramp(P.pineBark, f), 5));
+    });
+  });
+  tile(T.PINE_TOP, (s) => endRings(s, [[104, 72, 46], [126, 90, 60], [146, 108, 74], [162, 124, 88]], P.pineBark, 1.9));
+  tile(T.PLANKS, (s) => {
+    const tone = [0, 1, 2, 3].map(() => 0.35 + rnd() * 0.3);
+    const joint = [0, 1, 2, 3].map((b) => (b * 13 + 5 + ri(4)) % N);
+    each((x, y, px, py) => {
+      const b = y >> 3, r = y & 7;
+      const g = fbm(px + b * 7, py, 2, 3, s + b, 16);
+      let f = tone[b] + (g - 0.5) * 0.55 + rnd() * 0.08;
+      if (r === 7) f = 0.02 + rnd() * 0.06;
+      else if (r === 0) f += 0.08;
+      else if (r === 6) f -= 0.08;
+      if (x === joint[b] && r !== 7) f = 0.08;
+      else if (x === joint[b] + 1 && r !== 7) f += 0.06;
+      set(x, y, grain(ramp(P.planks, f), 4));
+    });
+    for (let b = 0; b < 4; b++) for (const dx of [-3, 4]) {
+      put(wrap(joint[b] + dx), b * 8 + 3, [58, 46, 38]);
+    }
+  });
+
+  // ---------- foliage ----------
+  tile(T.LEAVES, (s) => leaves(s, P.oakLeaf, 0.22, false));
+  tile(T.BIRCH_LEAVES, (s) => leaves(s, P.birchLeaf, 0.26, false));
+  tile(T.PINE_LEAVES, (s) => leaves(s, P.pineLeaf, 0.14, true));
+  tile(T.TALL_GRASS, () => {
+    clear();
+    for (let b = 0; b < 16; b++) {
+      let x = 3 + rnd() * 26;
+      const h = 10 + ri(19), lean = (rnd() - 0.5) * 0.9, olive = rnd() < 0.3;
+      for (let k = 0; k < h; k++) {
+        const t = k / h;
+        let c = ramp(P.grass, 0.1 + t * 0.75 + rnd() * 0.1);
+        if (olive) c = mix3(c, [126, 124, 64], 0.35);
+        put(Math.round(x), N - 1 - k, grain(c, 5));
+        if (t < 0.2) put(Math.round(x) + 1, N - 1 - k, grain(mul3(c, 0.85), 5));
+        x += lean * t;
+      }
+    }
+  });
+  const flower = (petals, center, nPetals) => {
+    clear();
+    let x = 16;
+    for (let y = N - 1; y > 15; y--) {                 // gently curved stem
+      put(Math.round(x), y, grain(ramp(P.grass, 0.3 + (N - y) / 60), 5));
+      x += Math.sin(y * 0.3) * 0.15;
+    }
+    const leaf = (cx, cy, dir) => {
+      for (let i = 0; i < 6; i++) {
+        const w = Math.sin((i + 0.5) / 6 * Math.PI) * 1.6;
+        for (let j = -w; j <= w; j += 1) put(Math.round(cx + i * dir), Math.round(cy - i * 0.6 + j), grain(ramp(P.grass, 0.45 + j * -0.12), 5));
+      }
+    };
+    leaf(16, 26, -1); leaf(17, 23, 1);
+    for (let k = 0; k < nPetals; k++) {
+      const a = (k / nPetals) * Math.PI * 2 + 0.3, ca = Math.cos(a), sa = Math.sin(a);
+      for (let y = -5; y <= 5; y++) for (let x = -5; x <= 5; x++) {
+        const lu = x * ca + y * sa, lv = -x * sa + y * ca;
+        if (lu < 0 || ((lu - 2.3) / 2.6) ** 2 + (lv / 1.7) ** 2 > 1) continue;
+        put(16 + x, 14 + y, grain(ramp(petals, 0.15 + lu / 5.5 - y * 0.04 + rnd() * 0.1), 6));
+      }
+    }
+    for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
+      put(16 + x, 14 + y, grain(ramp(center, 0.6 - (x + y) * 0.15 + rnd() * 0.15), 6));
+    }
+  };
+  tile(T.FLOWER_RED, () => flower([[104, 22, 28], [144, 36, 38], [176, 58, 52], [198, 90, 78]], [[150, 104, 36], [196, 156, 64], [226, 196, 102]], 6));
+  tile(T.FLOWER_YELLOW, () => flower([[150, 108, 28], [190, 146, 40], [214, 178, 64], [232, 204, 104]], [[78, 48, 22], [110, 72, 32], [140, 96, 46]], 8));
+  tile(T.DEAD_BUSH, () => {
+    clear();
+    const twig = (x, y, ang, len, depth) => {
+      for (let i = 0; i < len; i++) {
+        put(Math.round(x), Math.round(y), grain(ramp([[74, 56, 38], [100, 76, 52], [128, 100, 70], [148, 120, 88]], 0.2 + i / len * 0.6), 8));
+        x += Math.cos(ang); y += Math.sin(ang); ang += (rnd() - 0.5) * 0.4;
+        if (depth < 3 && rnd() < 0.18) twig(x, y, ang + (rnd() < 0.5 ? -0.7 : 0.7), len * 0.6, depth + 1);
+      }
+    };
+    for (let k = 0; k < 5; k++) twig(16 + (rnd() - 0.5) * 4, N - 1, -Math.PI / 2 + (k - 2) * 0.35, 10 + ri(8), 0);
+  });
+  tile(T.CACTUS_SIDE, (s) => {
+    each((x, y, px, py) => {
+      const dx = ((x % 8) - 3.5) / 4, rib = 1 - dx * dx;
+      const f = 0.2 + rib * 0.45 + (fbm(px, py, 4, 2, s, 8) - 0.5) * 0.25 + rnd() * 0.1;
+      set(x, y, grain(ramp(P.cactus, f), 4));
+    });
+    for (let r = 0; r < 4; r++) for (let y = (r * 3) % 6 + 2; y < N; y += 6) {
+      put(r * 8 + 3, y, [206, 198, 162]); put(r * 8 + 4, y - 1, [178, 170, 136]);
+    }
+  });
+  tile(T.CACTUS_TOP, (s) => {
+    each((x, y, px, py) => {
+      const dx = px - 16, dy = py - 16, r = Math.hypot(dx, dy), a = Math.atan2(dy, dx);
+      let f = 0.45 + Math.cos(a * 8) * 0.15 * clamp(r / 10) + (r < 4 ? 0.2 : 0) + rnd() * 0.1 + (fbm(px, py, 8, 1, s) - 0.5) * 0.15;
+      if (r > 14.5) f -= 0.25;
+      set(x, y, grain(ramp(P.cactus, f), 4));
+    });
+    for (let k = 0; k < 8; k++) for (const r of [7, 12]) {
+      const a = (k / 8) * Math.PI * 2;
+      put(Math.round(16 + Math.cos(a) * r), Math.round(16 + Math.sin(a) * r), [206, 198, 162]);
+    }
+  });
+
+  // ---------- built blocks ----------
+  tile(T.COBBLE, (s) => {
+    const pts = Array.from({ length: 11 }, () => ({ x: rnd() * N, y: rnd() * N, t: 0.25 + rnd() * 0.6, h: rnd() - 0.5 }));
+    each((x, y, px, py) => {
+      const qx = px + (fbm(px, py, 4, 2, s) - 0.5) * 5, qy = py + (fbm(px, py, 4, 2, s + 1) - 0.5) * 5;
+      const [b, d1, d2] = voronoi(pts, qx, qy);
+      const e = d2 - d1;
+      if (e < 0.95) { set(x, y, grain(ramp([[48, 47, 46], [62, 60, 58], [76, 74, 70]], rnd()), 4)); return; }
+      const p = pts[b];
+      let dy = py - p.y; if (dy > N / 2) dy -= N; if (dy < -N / 2) dy += N;
+      let c = ramp(P.stone, p.t + (fbm(px, py, 8, 2, s + 2) - 0.5) * 0.35 + (rnd() - 0.5) * 0.12);
+      c = add3(c, [p.h * 12, p.h * 4, -p.h * 10]);
+      c = mul3(c, (0.72 + 0.28 * Math.sqrt(clamp(e / 4.5))) * (1 - clamp(dy / 9, -1, 1) * 0.06));
+      set(x, y, grain(c, 5));
+    });
+  });
+  tile(T.BRICK, (s) => {
+    const tone = [];
+    each((x, y, px, py) => {
+      const row = y >> 3, off = row % 2 ? 8 : 0;
+      const bx = (x + off) % 16, by = y & 7;
+      if (by === 7 || bx === 15) { set(x, y, grain(ramp(P.mortar, fbm(px, py, 8, 2, s) * 0.6 + rnd() * 0.4), 6)); return; }
+      const key = row * 4 + Math.floor((x + off) / 16) % 2;
+      if (tone[key] === undefined) tone[key] = 0.25 + rnd() * 0.5;
+      let f = tone[key] + (fbm(px, py, 8, 2, s + 1) - 0.5) * 0.3 + rnd() * 0.12;
+      if (by === 6 || bx === 14) f -= 0.1;
+      else if (by === 0 || bx === 0) f += 0.06;
+      set(x, y, grain(ramp(P.brick, f), 5));
+    });
+    for (let k = 0; k < 10; k++) {                      // chipped corners
+      const row = ri(4), off = row % 2 ? 8 : 0, col = ri(2);
+      const cx = col * 16 - off + (rnd() < 0.5 ? 0 : 14), cy = row * 8 + (rnd() < 0.5 ? 0 : 6);
+      set(cx, cy, grain(ramp(P.mortar, 0.4), 6));
+    }
+  });
+  tile(T.GLASS, () => {
+    clear();
+    each((x, y) => {
+      const e = Math.min(x, y, N - 1 - x, N - 1 - y);
+      if (e === 0) set(x, y, grain([150, 168, 172], 8));
+      else if (e === 1) set(x, y, grain([196, 212, 216], 6));
+    });
+    for (const [x0, y0, len] of [[6, 11, 6], [8, 12, 3], [19, 26, 7], [22, 26, 3]]) {
+      for (let i = 0; i < len; i++) put(x0 + i, y0 - i, [214, 226, 230]);
+    }
+  });
+  tile(T.LAMP, (s) => {
+    each((x, y, px, py) => {
+      const e = Math.min(x, y, N - 1 - x, N - 1 - y);
+      if (e < 2 || x === 15 || x === 16 || y === 15 || y === 16) {
+        set(x, y, grain(ramp(P.bronze, (e === 0 ? 0.15 : 0.5) + fbm(px, py, 8, 2, s) * 0.3 + rnd() * 0.15), 6));
+        return;
+      }
+      const cx = x < 16 ? 8.5 : 24, cy = y < 16 ? 8.5 : 24;
+      const g = 1 - Math.hypot(px - cx, py - cy) / 9;
+      set(x, y, grain(ramp(P.lampGlow, 0.15 + g * 0.65 + (fbm(px, py, 4, 2, s + 1) - 0.5) * 0.25), 4));
+    });
+  });
+  tile(T.ORE, (s) => ore(s, 4, (cx, cy) => {
+    for (let k = 0; k < 3; k++) {
+      const sx = cx + ri(5) - 2, sy = cy + ri(5) - 2, sz = 1.5 + rnd() * 1.6;
+      for (let y = -3; y <= 3; y++) for (let x = -3; x <= 3; x++) {
+        if (Math.abs(x) + Math.abs(y) * 0.65 > sz) continue;
+        set(sx + x, sy + y, grain(ramp(P.sky, 0.45 + (-x - y) * 0.12 + rnd() * 0.15), 5));
+      }
+    }
+  }));
+  tile(T.COAL_ORE, (s) => ore(s, 6, (cx, cy) => {
+    for (let k = 0; k < 4; k++) {
+      const nx = cx + ri(7) - 3, ny = cy + ri(7) - 3, r = 0.8 + rnd() * 1.1;
+      for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) {
+        if (x * x + y * y > r * r + rnd() * 1.2) continue;
+        set(nx + x, ny + y, grain(ramp(P.coal, 0.35 + (-x - y) * 0.1 + rnd() * 0.2), 4));
+      }
+      if (rnd() < 0.6) set(nx - 1, ny - 1, [98, 98, 104]);
+    }
+  }));
+  tile(T.TORCH, () => {
+    clear();
+    for (let y = 16; y < N; y++) for (let x = 14; x < 18; x++) {
+      put(x, y, grain(ramp(P.wood, 0.7 - (x - 14) * 0.18 + rnd() * 0.08), 6));
+    }
+    for (let y = 9; y < 17; y++) for (let x = 13; x < 19; x++) {
+      const dx = x + 0.5 - 16, dy = y - 9;
+      const w = 1 + dy * 0.45;
+      if (Math.abs(dx) > w) continue;
+      const heat = clamp(1 - Math.abs(dx) / (w + 0.5) * 0.6 - (8 - dy) / 14);
+      put(x, y, ramp([[196, 92, 34], [236, 146, 54], [252, 204, 112], [255, 240, 196]], heat));
+    }
+    for (let x = 14; x < 18; x++) put(x, 16, [70, 46, 30]);
+  });
+
+  // Mining cracks: 10 progressively broken overlays.
+  const crackRnd = mulberry32(99);
+  const cracks = [];
+  for (let st = 0; st < 10; st++) {
+    tile(T.CRACK0 + st, () => {
+      clear();
+      while (cracks.length < (st + 1) * 3) {
+        let x = 8 + Math.floor(crackRnd() * 16), y = 8 + Math.floor(crackRnd() * 16);
+        const ang = crackRnd() * Math.PI * 2, path = [];
+        const len = 6 + Math.floor(crackRnd() * 10);
+        for (let k = 0; k < len; k++) {
+          path.push([Math.round(x), Math.round(y)]);
+          x += Math.cos(ang) + (crackRnd() - 0.5) * 1.4; y += Math.sin(ang) + (crackRnd() - 0.5) * 1.4;
+        }
+        cracks.push(path);
+      }
+      for (const p of cracks) for (const [x, y] of p) put(x, y, [14, 12, 10], 220);
+    });
+  }
+
+  // ---------- creatures ----------
+  const fur = (pal, s) => {
+    each((x, y, px, py) => set(x, y, grain(ramp(pal, fbm(px, py, 4, 2, s, 8) * 0.5 + rnd() * 0.25 + 0.15), 5)));
+    for (let k = 0; k < 120; k++) {
+      const x = ri(N), y = ri(N), k2 = rnd() < 0.5 ? 0.86 : 1.1;
+      for (let i = 0; i < 3; i++) scale(x, y + i, k2);
+    }
+  };
+  tile(T.BUCK_HIDE, (s) => {
+    fur(P.hide, s);
+    for (let k = 0; k < 9; k++) {
+      const cx = ri(N), cy = ri(N);
+      for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) if (x * x + y * y < 2) tint(cx + x, cy + y, [190, 172, 140], 0.75);
+    }
+  });
+  tile(T.BUCK_BELLY, (s) => fur(P.belly, s));
+  tile(T.BUCK_FACE, (s) => {
+    fur(P.hide, s);
+    for (let y = 17; y < N; y++) for (let x = 7; x < 25; x++) {
+      if (((x + 0.5 - 16) / 9) ** 2 + ((y + 0.5 - 28) / 11) ** 2 < 1) tint(x, y, ramp(P.belly, 0.5 + rnd() * 0.3), 0.85);
+    }
+    for (const ex of [6, 22]) {
+      for (let y = 10; y < 14; y++) for (let x = ex; x < ex + 4; x++) set(x, y, [20, 16, 14]);
+      set(ex + 1, 10, [210, 206, 200]);
+    }
+    for (let y = 23; y < 27; y++) for (let x = 13; x < 19; x++) set(x, y, grain([36, 28, 24], 6));
+    for (let x = 12; x < 20; x++) scale(x, 29, 0.7);
+  });
+  tile(T.ANTLER, (s) => each((x, y, px, py) => set(x, y, grain(ramp(P.bone, fbm(px, py, 8, 2, s, 2) * 0.6 + rnd() * 0.25 + 0.1), 5))));
+  tile(T.HOLLOW_SKIN, (s) => {
+    each((x, y, px, py) => set(x, y, grain(ramp(P.shadow, fbm(px, py, 3, 4, s) * 0.8 + rnd() * 0.15), 4)));
+    for (let k = 0; k < 7; k++) walk(ri(N), ri(N), 8 + ri(8), (rnd() - 0.5) * 0.6, 1, (x, y) => tint(x, y, [86, 58, 118], 0.55));
+  });
+  tile(T.HOLLOW_FACE, (s) => {
+    each((x, y, px, py) => set(x, y, grain(ramp(P.shadow, fbm(px, py, 3, 3, s) * 0.6 + rnd() * 0.1), 4)));
+    for (const ex of [6, 20]) {
+      for (let y = 9; y < 18; y++) for (let x = ex - 2; x < ex + 8; x++) {
+        const dd = Math.hypot((x + 0.5 - (ex + 3)) / 1.6, y + 0.5 - 13);
+        if (dd < 4.5) tint(x, y, [70, 150, 156], 0.3 * (1 - dd / 4.5));
+      }
+      for (let y = 12; y < 15; y++) for (let x = ex; x < ex + 6; x++) set(x, y, y === 13 && x > ex && x < ex + 5 ? [224, 255, 252] : [118, 226, 222]);
+    }
+    for (let x = 10; x < 22; x++) set(x, 24 + (x % 3 === 0 ? 1 : 0), [12, 10, 18]);
+  });
+
+  // ---------- item sprites ----------
+  // Shapes are drawn as fields over local coordinates, then given a soft,
+  // color-matched outline so they read clearly in slots and in hand.
+  const outline = () => {
+    const solid = new Uint8Array(N * N);
+    each((x, y) => { solid[y * N + x] = get(x, y)[3] > 0 ? 1 : 0; });
+    each((x, y) => {
+      if (solid[y * N + x]) return;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (inb(nx, ny) && solid[ny * N + nx]) { set(x, y, mul3(get(nx, ny), 0.38)); return; }
+      }
+    });
+  };
+  const sprite = (id, fn) => tile(ITEM_TILE_BASE + (id - 256), (s) => {
+    clear();
+    each((x, y, px, py) => {
+      const u = ((px - 4) - (py - 28)) * Math.SQRT1_2, v = ((px - 4) + (py - 28)) * Math.SQRT1_2;
+      const c = fn(px, py, u, v, s);
+      if (c) set(x, y, grain(c, 4));
+    });
+    outline();
+  });
+  const handleAt = (u, v, len) => (u >= 0 && u <= len && Math.abs(v) < 1.6
+    ? ramp(P.handle, 0.55 - v * 0.2 + (Math.sin(u * 2.3) * 0.05)) : null);
+  const MAT = { wood: P.wood, stone: P.steel, sky: P.sky };
+  const tools = (k, mat) => {
+    const pal = MAT[mat];
+    sprite(I.PICK_WOOD + k, (px, py, u, v) => {
+      const uc = u - 25 + 0.045 * v * v, half = Math.max(0.8, 2.1 - Math.abs(v) * 0.1);
+      if (Math.abs(v) < 12 && Math.abs(uc) < half) return ramp(pal, 0.5 + (uc / half) * 0.2 - Math.abs(v) * 0.012 + rnd() * 0.06);
+      return handleAt(u, v, 24);
+    });
+    sprite(I.AXE_WOOD + k, (px, py, u, v) => {
+      const t = (-v - 1.5) / 8.5;
+      if (t >= 0 && t <= 1 && u > 21 - t * 2.5 && u < 26.5 + t * 1.5) return ramp(pal, 0.35 + t * 0.4 + (t > 0.85 ? 0.15 : 0) + rnd() * 0.06);
+      if (v > 1.4 && v < 3.6 && u > 22 && u < 25.5) return ramp(pal, 0.3);
+      return handleAt(u, v, 26);
+    });
+    sprite(I.SHOVEL_WOOD + k, (px, py, u, v) => {
+      if (((u - 25.5) / 6.2) ** 2 + (v / 4.6) ** 2 < 1) {
+        return ramp(pal, 0.5 - v * 0.05 + (u - 25) * 0.02 + (Math.abs(v) < 0.6 ? 0.1 : 0) + rnd() * 0.06);
+      }
+      if (u > 18.5 && u < 20.5 && Math.abs(v) < 1.3) return ramp(pal, 0.25);
+      return handleAt(u, v, 20);
+    });
+    sprite(I.SWORD_WOOD + k, (px, py, u, v) => {
+      const half = 2.0 * Math.min(1, (33 - u) / 5);
+      if (u > 11 && u < 33 && Math.abs(v) < half) return ramp(pal, (Math.abs(v) < 0.5 ? 0.7 : v < 0 ? 0.6 : 0.38) + rnd() * 0.05);
+      if (u >= 9 && u <= 11 && Math.abs(v) < 5.5) return ramp(P.steel, 0.25 + (v < 0 ? 0.15 : 0));
+      if (u >= 2.5 && u < 9 && Math.abs(v) < 1.3) return ramp(P.handle, Math.floor(u) % 2 ? 0.3 : 0.55);
+      if (Math.hypot(u - 1.5, v) < 1.8) return ramp(P.steel, 0.35);
+      return null;
+    });
+  };
+  tools(0, 'wood'); tools(1, 'stone'); tools(2, 'sky');
+  sprite(I.STICK, (px, py, u, v) => handleAt(u, v, 29));
+  sprite(I.COAL, (px, py, u, v, s) => {
+    const dx = px - 16, dy = py - 17, a = Math.atan2(dy, dx);
+    const r0 = 9 + 1.5 * Math.sin(a * 3 + 1) + Math.sin(a * 5 + 2);
+    if (Math.hypot(dx, dy) > r0) return null;
+    const facet = Math.floor(vnoise(px, py, 4, 4, s) * 4) / 4;
+    return ramp(P.coal, 0.15 + facet * 0.35 + (1 - (px + py) / 32) * 0.3 + rnd() * 0.08);
+  });
+  sprite(I.SHARD, (px, py) => {
+    const a = 0.35, lx = (px - 16) * Math.cos(a) - (py - 16) * Math.sin(a), ly = (px - 16) * Math.sin(a) + (py - 16) * Math.cos(a);
+    if (Math.abs(ly) > 13) return null;
+    const w = 6 * Math.pow(1 - Math.abs(ly) / 13, 0.6);
+    if (Math.abs(lx) > w) return null;
+    return ramp(P.sky, (lx < 0 ? 0.65 : 0.35) + (Math.abs(lx) < 0.7 ? 0.25 : 0) - ly * 0.01);
+  });
+  const sphere = (px, py, cx, cy, r) => {
+    const dx = (px - cx) / r, dy = (py - cy) / r, q = dx * dx + dy * dy;
+    if (q > 1) return null;
+    const nz = Math.sqrt(1 - q);
+    return clamp(-dx * 0.5 - dy * 0.6 + nz * 0.62);
+  };
+  sprite(I.APPLE, (px, py) => {
+    if (Math.abs(px - 16.5) < 1 && py > 3 && py < 9) return [86, 60, 36];
+    if (((px - 21) / 3.6) ** 2 + ((py - 5.5) / 1.8) ** 2 < 1) return ramp(P.oakLeaf, 0.6 - (py - 5.5) * 0.15);
+    const l = sphere(px, py * 1.05, 16, 19.5, 10.5);
+    if (l === null) return null;
+    return ramp([[84, 16, 20], [132, 28, 30], [170, 48, 42], [198, 86, 66], [220, 142, 116]], 0.12 + l * 0.8);
+  });
+  const meat = (pal, streak) => (px, py, u, v, s) => {
+    const a = -0.5, lx = (px - 19) * Math.cos(a) - (py - 13) * Math.sin(a), ly = (px - 19) * Math.sin(a) + (py - 13) * Math.cos(a);
+    if ((lx / 9.5) ** 2 + (ly / 7.5) ** 2 < 1) {
+      const f = 0.3 + (1 - (px + py) / 40) * 0.4 + rnd() * 0.08;
+      const st = vnoise(px, py, 8, 8, s) > 0.7;
+      return st ? streak : ramp(pal, f);
+    }
+    const t = ((px - 10) * -0.7 + (py - 20) * 0.7) / 1;
+    const perp = Math.abs((px - 10) * 0.7 + (py - 20) * 0.7);
+    if (t > 0 && t < 8 && perp < 1.4) return ramp(P.bone, 0.75 - t * 0.03);
+    if (Math.hypot(px - 3.2, py - 25.5) < 2 || Math.hypot(px - 5.5, py - 27.8) < 2) return ramp(P.bone, 0.6);
+    return null;
+  };
+  sprite(I.MEAT_RAW, meat([[110, 36, 40], [150, 56, 58], [182, 82, 80], [206, 124, 116]], [214, 186, 176]));
+  sprite(I.MEAT_COOKED, meat([[66, 36, 20], [98, 56, 30], [128, 80, 44], [154, 106, 62]], [48, 28, 16]));
+  sprite(I.ESSENCE, (px, py) => {
+    const dx = px - 16, dy = py - 16, r = Math.hypot(dx, dy);
+    if (r > 9.5) return null;
+    const sw = Math.sin(Math.atan2(dy, dx) * 3 + r * 0.8) * 0.15;
+    return ramp([[38, 20, 60], [70, 38, 106], [112, 72, 162], [168, 132, 216], [222, 204, 250]], 0.2 + (1 - r / 9.5) * 0.55 + sw + (-dx - dy) * 0.01);
+  });
+
+  // Tiles supplied by mods: 32x32 RGBA pixel arrays keyed by tile index.
+  for (const [i, px] of EXTRA_TILES) {
+    const tx = (i % 16) * N, ty = Math.floor(i / 16) * N;
+    for (let y = 0; y < N; y++) d.set(px.subarray(y * N * 4, (y + 1) * N * 4), ((ty + y) * S + tx) * 4);
+  }
+
+  ctx.putImageData(img, 0, 0);
+  canvas.mips = buildMips(img);
+  return canvas;
+}
+
+// Per-tile mip chain: tiles are powers of two, so 2x2 boxes never straddle a
+// tile edge and distant terrain stays clean instead of shimmering.
+function buildMips(level0) {
+  const out = [level0];
+  let src = level0, size = level0.width, tile = N;
+  while (tile > 2) {
+    const ns = size >> 1;
+    const dst = new ImageData(ns, ns);
+    const a = src.data, b = dst.data;
+    for (let y = 0; y < ns; y++) for (let x = 0; x < ns; x++) {
+      let r = 0, g = 0, bl = 0, al = 0;
+      for (let k = 0; k < 4; k++) {
+        const i = ((y * 2 + (k >> 1)) * size + x * 2 + (k & 1)) * 4, w = a[i + 3];
+        r += a[i] * w; g += a[i + 1] * w; bl += a[i + 2] * w; al += w;
+      }
+      const o = (y * ns + x) * 4;
+      if (al > 0) { b[o] = r / al; b[o + 1] = g / al; b[o + 2] = bl / al; }
+      b[o + 3] = Math.min(255, (al / 4) * 1.6); // keep foliage coverage from thinning out
+    }
+    out.push(dst);
+    src = dst; size = ns; tile >>= 1;
+  }
+  return out;
+}
+
+// ---------- Icons ----------
+function tileCanvas(atlas, tile, shade) {
+  const c = document.createElement('canvas');
+  c.width = c.height = N;
+  const g = c.getContext('2d');
+  const src = atlas.getContext('2d').getImageData((tile % 16) * N, Math.floor(tile / 16) * N, N, N);
+  for (let i = 0; i < src.data.length; i += 4) {
+    src.data[i] *= shade; src.data[i + 1] *= shade; src.data[i + 2] *= shade;
+  }
+  g.putImageData(src, 0, 0);
+  return c;
+}
+
+const iconCache = new Map();
+// Data-URL icon for any item id: isometric cube for blocks, flat sprite otherwise.
+export function itemIcon(atlas, id, size = 64) {
+  if (iconCache.has(id)) return iconCache.get(id);
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  if (id < 256 && (BLOCKS[id].shape === 'cube' || BLOCKS[id].shape === 'fluid')) {
+    const def = BLOCKS[id];
+    const s = size, k = s / 2 / N;
+    const face = (tile, shade, a, b, cc, dd, e, f) => {
+      g.setTransform(a, b, cc, dd, e, f);
+      g.drawImage(tileCanvas(atlas, tile, shade), 0, 0);
+    };
+    face(def.side, 0.74, k, k / 2, 0, k, 0, s / 4);
+    face(def.side, 0.56, k, -k / 2, 0, k, s / 2, s / 2);
+    face(def.top, 1.0, k, -k / 2, k, k / 2, 0, s / 4);
+  } else {
+    const tile = id < 256 ? BLOCKS[id].side : ITEMS[id].tile;
+    g.drawImage(tileCanvas(atlas, tile, 1), 0, 0, size, size);
+  }
+  const url = c.toDataURL();
+  iconCache.set(id, url);
+  return url;
+}
+
+// Small vector HUD icons (health, hunger, air).
+const HUD_STYLE = {
+  heart: { fill: ['#d8675c', '#a63a33'] },
+  food: { fill: ['#d9a066', '#9c6234'] },
+  air: { fill: ['rgba(190,222,245,.9)', 'rgba(110,160,205,.9)'] },
+};
+function hudPath(g, kind) {
+  g.beginPath();
+  if (kind === 'heart') {
+    g.moveTo(16, 28);
+    g.bezierCurveTo(4, 20, 3, 13, 3, 10.5);
+    g.bezierCurveTo(3, 6, 6.5, 3.5, 10, 3.5);
+    g.bezierCurveTo(13, 3.5, 15, 5.5, 16, 7.5);
+    g.bezierCurveTo(17, 5.5, 19, 3.5, 22, 3.5);
+    g.bezierCurveTo(25.5, 3.5, 29, 6, 29, 10.5);
+    g.bezierCurveTo(29, 13, 28, 20, 16, 28);
+  } else if (kind === 'food') {
+    // a rustic loaf: domed top, flat base
+    g.moveTo(4, 24);
+    g.bezierCurveTo(3, 15, 8, 8, 16, 8);
+    g.bezierCurveTo(24, 8, 29, 15, 28, 24);
+    g.quadraticCurveTo(28, 26, 26, 26);
+    g.lineTo(6, 26);
+    g.quadraticCurveTo(4, 26, 4, 24);
+  } else {
+    g.arc(16, 16, 11, 0, Math.PI * 2);
+  }
+  g.closePath();
+}
+export function hudIcon(kind, fill) {
+  // fill: 'full' | 'half' | 'empty'
+  const key = 'hud-' + kind + fill;
+  if (iconCache.has(key)) return iconCache.get(key);
+  const c = document.createElement('canvas');
+  c.width = c.height = 32;
+  const g = c.getContext('2d');
+  const st = HUD_STYLE[kind];
+  hudPath(g, kind);
+  g.fillStyle = 'rgba(10,10,12,.45)';
+  g.fill();
+  if (fill !== 'empty') {
+    g.save();
+    if (fill === 'half') { g.beginPath(); g.rect(0, 0, 16, 32); g.clip(); hudPath(g, kind); }
+    const grad = g.createLinearGradient(0, 4, 0, 28);
+    grad.addColorStop(0, st.fill[0]); grad.addColorStop(1, st.fill[1]);
+    g.fillStyle = grad;
+    g.fill();
+    if (kind === 'food') {
+      g.strokeStyle = 'rgba(90,50,20,.55)'; g.lineWidth = 1.6;
+      for (const x of [11, 16, 21]) { g.beginPath(); g.moveTo(x - 2, 13); g.lineTo(x + 2, 18); g.stroke(); }
+    }
+    if (kind === 'air') {
+      g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 2;
+      g.beginPath(); g.arc(16, 16, 7, Math.PI * 1.1, Math.PI * 1.45); g.stroke();
+    }
+    g.restore();
+  }
+  hudPath(g, kind);
+  g.lineWidth = 1.5;
+  g.strokeStyle = fill === 'empty' ? 'rgba(255,255,255,.22)' : 'rgba(0,0,0,.45)';
+  g.stroke();
+  const url = c.toDataURL();
+  iconCache.set(key, url);
+  return url;
+}

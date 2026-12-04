@@ -1,0 +1,173 @@
+// First-person player: movement, swimming, flying and survival stats.
+import { BLOCKS, B, isWater } from './blocks.js';
+import { Body } from './physics.js';
+
+export const EYE = 1.62;
+
+export class Player extends Body {
+  constructor(world) {
+    super(world, 0.3, 1.8);
+    this.pos = [0.5, 80, 0.5];
+    this.yaw = 0;
+    this.pitch = 0;
+    this.fly = false;
+    this.headInWater = false;
+    this.mode = 'survival';
+    this.health = 20;
+    this.hunger = 20;
+    this.saturation = 5;
+    this.exhaustion = 0;
+    this.air = 10;
+    this.invuln = 0;
+    this.hurtTime = 0;
+    this.regenTimer = 0;
+    this.starveTimer = 0;
+    this.drownTimer = 0;
+    this.dead = false;
+    this.bob = 0;
+    this.onHurt = null; // (amount) callback
+    this.onDeath = null;
+    this.onLand = null;
+  }
+
+  get survival() { return this.mode === 'survival'; }
+
+  eye() {
+    const bob = this.onGround && !this.fly ? Math.sin(this.bob * 2) * 0.05 * Math.min(1, Math.hypot(this.vel[0], this.vel[2]) / 4) : 0;
+    return [this.pos[0], this.pos[1] + EYE + bob, this.pos[2]];
+  }
+
+  look() {
+    const cp = Math.cos(this.pitch);
+    return [-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp];
+  }
+
+  damage(amount, knock) {
+    if (!this.survival || this.dead || this.invuln > 0 || amount <= 0) return;
+    this.health = Math.max(0, this.health - amount);
+    this.invuln = 0.5;
+    this.hurtTime = 0.4;
+    this.exhaustion += 0.1;
+    if (knock) {
+      this.vel[0] += knock[0] * 6;
+      this.vel[2] += knock[2] * 6;
+      this.vel[1] = Math.max(this.vel[1], 4.5);
+    }
+    if (this.onHurt) this.onHurt(amount);
+    if (this.health <= 0) {
+      this.dead = true;
+      if (this.onDeath) this.onDeath();
+    }
+  }
+
+  eat(food, sat) {
+    this.hunger = Math.min(20, this.hunger + food);
+    this.saturation = Math.min(this.hunger, this.saturation + sat);
+  }
+
+  respawnStats() {
+    this.health = 20; this.hunger = 20; this.saturation = 5; this.exhaustion = 0; this.air = 10;
+    this.dead = false; this.vel = [0, 0, 0]; this.fallDist = 0; this.invuln = 1;
+  }
+
+  update(dt, input) {
+    if (this.dead) return;
+    const w = this.world;
+    const [px, py, pz] = this.pos;
+    this.updateWater();
+    this.headInWater = isWater(w.getBlock(Math.floor(px), Math.floor(py + EYE), Math.floor(pz)));
+    if (!this.survival) this.health = 20;
+
+    const fwd = (input.forward ? 1 : 0) - (input.back ? 1 : 0);
+    const str = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+    let wx = -sy * fwd + cy * str, wz = -cy * fwd - sy * str;
+    const len = Math.hypot(wx, wz);
+    if (len > 0) { wx /= len; wz /= len; }
+    const canSprint = input.sprint && fwd > 0 && (!this.survival || this.hunger > 6);
+    this.sprinting = canSprint && len > 0;
+
+    const v = this.vel;
+    if (this.fly) {
+      const speed = input.sprint ? 22 : 11;
+      const k = Math.min(1, dt * 10);
+      v[0] += (wx * speed - v[0]) * k;
+      v[2] += (wz * speed - v[2]) * k;
+      v[1] += (((input.jump ? 1 : 0) - (input.down ? 1 : 0)) * speed - v[1]) * k;
+    } else {
+      let speed = canSprint ? 5.6 : 4.3;
+      if (input.down && !this.inWater) speed = 1.6; // sneak
+      if (this.inWater) speed *= 0.55;
+      const slippery = this.onGround && BLOCKS[this.groundBlock()].slippery;
+      const accel = this.onGround ? (slippery ? 1.6 : 14) : this.inWater ? 6 : 3.5;
+      const k = Math.min(1, dt * accel);
+      v[0] += (wx * speed - v[0]) * k;
+      v[2] += (wz * speed - v[2]) * k;
+      if (this.inWater) {
+        v[1] -= 9 * dt;
+        v[1] *= Math.max(0, 1 - 2.5 * dt);
+        if (input.jump) v[1] = this.hitWall ? 6 : Math.min(v[1] + 26 * dt, 3.4);
+      } else {
+        v[1] -= 28 * dt;
+        if (input.jump && this.onGround) {
+          v[1] = 8.4;
+          this.exhaustion += this.sprinting ? 0.2 : 0.05;
+          if (this.sprinting) { v[0] += wx * 1.5; v[2] += wz * 1.5; }
+        }
+      }
+      v[1] = Math.max(v[1], -55);
+    }
+
+    // Sneaking keeps you from walking off edges.
+    const before = [this.pos[0], this.pos[2]];
+    this.move(dt);
+    if (input.down && !this.fly && this.onGround && !this.inWater) {
+      const [ax, , az] = this.pos;
+      const below = (x, z) => w.getBlock(Math.floor(x), Math.floor(this.pos[1] - 0.5), Math.floor(z));
+      const supported = (x, z) => [[-0.29, -0.29], [0.29, -0.29], [-0.29, 0.29], [0.29, 0.29]].some(([ox, oz]) => BLOCKS[below(x + ox, z + oz)].solid);
+      if (!supported(ax, az)) { this.pos[0] = before[0]; this.pos[2] = before[1]; }
+    }
+    if (this.fly && this.onGround && input.down) this.fly = false;
+    if (this.fly) this.fallDist = 0;
+
+    const moved = Math.hypot(this.pos[0] - before[0], this.pos[2] - before[1]);
+    this.bob += moved * 1.6;
+    if (this.landedFall > 0 && this.onLand) this.onLand(this.landedFall);
+
+    this.invuln = Math.max(0, this.invuln - dt);
+    this.hurtTime = Math.max(0, this.hurtTime - dt);
+    if (!this.survival) { this.air = 10; return; }
+
+    // Fall damage
+    if (this.landedFall > 3.4) this.damage(Math.floor(this.landedFall - 3));
+    // Cactus
+    if (this.touching(B.CACTUS)) this.damage(1);
+    // Drowning
+    if (this.headInWater) {
+      this.air -= dt;
+      if (this.air <= 0) {
+        this.air = 0;
+        this.drownTimer += dt;
+        if (this.drownTimer >= 1) { this.drownTimer = 0; this.damage(2); }
+      }
+    } else {
+      this.air = Math.min(10, this.air + dt * 5);
+      this.drownTimer = 0;
+    }
+    // Hunger
+    this.exhaustion += dt * 0.008 + moved * (this.sprinting ? 0.1 : 0.01);
+    while (this.exhaustion >= 4) {
+      this.exhaustion -= 4;
+      if (this.saturation > 0) this.saturation = Math.max(0, this.saturation - 1);
+      else this.hunger = Math.max(0, this.hunger - 1);
+    }
+    if (this.hunger >= 18 && this.health < 20) {
+      this.regenTimer += dt;
+      if (this.regenTimer >= 3) { this.regenTimer = 0; this.health = Math.min(20, this.health + 1); this.exhaustion += 3; }
+    } else this.regenTimer = 0;
+    if (this.hunger <= 0) {
+      this.starveTimer += dt;
+      if (this.starveTimer >= 4) { this.starveTimer = 0; if (this.health > 1) this.damage(1); }
+    }
+  }
+}

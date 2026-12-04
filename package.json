@@ -1,0 +1,19 @@
+{
+  "name": "blockhaven",
+  "productName": "Blockhaven",
+  "version": "2.2.0",
+  "description": "An endless voxel sandbox",
+  "main": "desktop/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "build:win": "node desktop/build.mjs win32 x64",
+    "build:mac": "node desktop/build.mjs darwin arm64 && node desktop/build.mjs darwin x64",
+    "build:linux": "node desktop/build.mjs linux x64",
+    "build:all": "node desktop/build.mjs all"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.6.1"
+  }
+}

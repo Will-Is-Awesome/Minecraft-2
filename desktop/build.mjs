@@ -1,0 +1,39 @@
+// Packages the game into standalone desktop apps under dist/, one zip per platform.
+//   node desktop/build.mjs win32 x64
+//   node desktop/build.mjs darwin arm64   (Apple Silicon; use x64 for Intel Macs)
+//   node desktop/build.mjs linux x64
+//   node desktop/build.mjs all
+import { packager } from '@electron/packager';
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const dist = path.join(root, 'dist');
+
+const targets = process.argv[2] === 'all' || !process.argv[2]
+  ? [['win32', 'x64'], ['darwin', 'arm64'], ['darwin', 'x64'], ['linux', 'x64']]
+  : [[process.argv[2], process.argv[3] || 'x64']];
+
+for (const [platform, arch] of targets) {
+  const [outDir] = await packager({
+    dir: root,
+    out: dist,
+    name: 'Blockhaven',
+    executableName: platform === 'linux' ? 'blockhaven' : 'Blockhaven',
+    platform,
+    arch,
+    overwrite: true,
+    asar: true,
+    prune: true,
+    appBundleId: 'com.blockhaven.game',
+    appCategoryType: 'public.app-category.games',
+    win32metadata: { ProductName: 'Blockhaven', FileDescription: 'Blockhaven', CompanyName: 'Blockhaven' },
+    ignore: [/^\/node_modules($|\/)/, /^\/dist($|\/)/, /^\/\.git($|\/)/, /^\/\.gitignore$/, /^\/\.github($|\/)/, /^\/desktop\/build\.mjs$/],
+  });
+  if (!outDir) throw new Error(`Packaging failed for ${platform}-${arch}`);
+  const zip = `${path.basename(outDir)}.zip`;
+  // -y keeps symlinks intact, which macOS .app bundles rely on.
+  execFileSync('zip', ['-qry', zip, path.basename(outDir)], { cwd: dist });
+  console.log(`Built dist/${zip}`);
+}
