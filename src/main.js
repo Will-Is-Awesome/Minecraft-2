@@ -856,6 +856,7 @@ function frame(now) {
     eye, sky, fog, skyMul: sk.skyMul, time: elapsed,
     chunks: world.chunks.values(),
     target,
+    targetBox: hit && hit.block ? hit.block.box || null : null,
     crackData: player.survival ? crackMesh(mining.hit, mining.progress) : null,
     dynData: entities.buildMesh(player.yaw),
     sunDir: sk.sunDir, sunColor: sk.sunColor, moonColor: sk.moonColor,

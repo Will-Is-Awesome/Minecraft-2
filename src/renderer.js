@@ -99,6 +99,17 @@ function compile(gl, vs, fs) {
   return { p, u };
 }
 
+// The 12 edges of a block's outline, as line vertices; box = [[min], [max]] within the block.
+function outlineLines(box) {
+  const e = 0.003;
+  const [mn, mx] = box || [[0, 0, 0], [1, 1, 1]];
+  const lo = mn.map((v) => v - e), hi = mx.map((v) => v + e);
+  const C = [[lo[0], lo[1], lo[2]], [hi[0], lo[1], lo[2]], [hi[0], lo[1], hi[2]], [lo[0], lo[1], hi[2]],
+    [lo[0], hi[1], lo[2]], [hi[0], hi[1], lo[2]], [hi[0], hi[1], hi[2]], [lo[0], hi[1], hi[2]]];
+  const E = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7];
+  return new Float32Array(E.flatMap((i) => C[i]));
+}
+
 export function perspective(fovy, aspect, near, far) {
   const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
   return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
@@ -132,10 +143,8 @@ export class Renderer {
     gl.disable(gl.CULL_FACE);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
-    const e = 0.003, lo = -e, hi = 1 + e;
-    const C = [[lo, lo, lo], [hi, lo, lo], [hi, lo, hi], [lo, lo, hi], [lo, hi, lo], [hi, hi, lo], [hi, hi, hi], [lo, hi, hi]];
-    const E = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7];
-    this.outline = this.makeFlat(new Float32Array(E.flatMap((i) => C[i])));
+    this.outline = this.makeFlat(outlineLines(null));
+    this.outlineBox = null; // the box it's drawn for (null = the whole block)
     this.sky = this.makeFlat(new Float32Array(18));
     this.clouds = this.makeFlat(new Float32Array(0));
     this.rain = this.makeFlat(new Float32Array(0));
@@ -314,6 +323,9 @@ export class Renderer {
 
     gl.useProgram(F.p);
     if (s.target) {
+      // Smaller blocks (torches, plants) are outlined at their own size.
+      const box = s.targetBox || null;
+      if (box !== this.outlineBox) { this.updateFlat(this.outline, outlineLines(box)); this.outlineBox = box; }
       gl.uniform3f(F.u.uOffset, s.target[0], s.target[1], s.target[2]);
       gl.uniform4f(F.u.uColor, 0.05, 0.05, 0.05, 1);
       gl.uniform2f(F.u.uFog, 0, 0);

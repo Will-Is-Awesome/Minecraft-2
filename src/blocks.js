@@ -95,6 +95,25 @@ for (const [id, attach] of [[B.WALL_TORCH_E, [1, 0]], [B.WALL_TORCH_W, [-1, 0]],
 }
 /** The wall torch held up by the block in direction [dx, dz] (one of the four sides). */
 export const wallTorchFacing = (dx, dz) => (dx > 0 ? B.WALL_TORCH_E : dx < 0 ? B.WALL_TORCH_W : dz > 0 ? B.WALL_TORCH_S : B.WALL_TORCH_N);
+// The box you aim at and see outlined, for blocks smaller than a full cube:
+// [[minX, minY, minZ], [maxX, maxY, maxZ]] within the block, or null for the whole cube.
+const px = (n) => n / 16;
+const TORCH_BOX = [[px(6), 0, px(6)], [px(10), px(10.5), px(10)]];
+const PLANT_BOX = [[0.15, 0, 0.15], [0.85, 0.85, 0.85]];
+const wallTorchBox = ([dx, dz]) => {
+  // Against the wall, 6 px deep, 5 px wide, from 3 to 13 px up (it leans out from the wall).
+  const lo = 0, hi = px(6), a = px(5.5), b = px(10.5);
+  const span = (d) => (d > 0 ? [1 - hi, 1 - lo] : d < 0 ? [lo, hi] : [a, b]);
+  const [x0, x1] = span(dx), [z0, z1] = span(dz);
+  return [[x0, px(3), z0], [x1, px(13), z1]];
+};
+export function blockBox(id) {
+  const def = BLOCKS[id];
+  if (def.shape === 'torch') return TORCH_BOX;
+  if (def.shape === 'wallTorch') return (def.box ||= wallTorchBox(def.attach));
+  if (def.shape === 'cross') return PLANT_BOX;
+  return null;
+}
 export const isTorch = (id) => id === B.TORCH || BLOCKS[id].shape === 'wallTorch';
 for (let l = 1; l <= 7; l++) BLOCKS[flowId(l)] = { ...BLOCKS[B.WATER] };
 
