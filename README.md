@@ -97,7 +97,7 @@ The builds are unsigned. On Windows, SmartScreen may warn you: choose *More info
 | `src/weather.js` | Weather cycle, lightning, rain and snow |
 | `src/audio.js` | Synthesized sound effects and music |
 | `src/ui.js` | HUD and inventory/crafting screen |
-| `src/textures.js` | Procedural texture atlas, item sprites and icons |
+| `src/textures.js` | Procedural 32px texture atlas with mipmaps, item sprites and HUD icons |
 | `src/blocks.js` | Block and texture registry |
 | `src/consts.js` | Shared world constants |
 | `src/noise.js` | Seeded RNG, hashing and simplex noise |

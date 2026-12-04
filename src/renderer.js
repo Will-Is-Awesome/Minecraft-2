@@ -38,7 +38,10 @@ float curve(float x) { return x / (3.0 - 2.0 * x); }
 void main() {
   vec4 c = texture(uTex, vUV);
   if (uAlpha >= 1.0 && c.a < 0.5) discard;
-  vec3 light = max(vec3(curve(vSky) * uSkyMul), curve(vBlk) * vec3(1.0, 0.84, 0.62));
+  float sl = curve(vSky) * uSkyMul;
+  // Shade and night light lean cool, direct daylight slightly warm.
+  vec3 sky = sl * mix(vec3(0.78, 0.85, 1.0), vec3(1.0, 0.98, 0.94), clamp(sl * 1.25, 0.0, 1.0));
+  vec3 light = max(sky, curve(vBlk) * vec3(1.0, 0.82, 0.6));
   light = max(light, vec3(0.03));
   if (vAnim == 5) light = vec3(1.0);
   vec3 col = c.rgb * vShade * light;
@@ -165,8 +168,10 @@ export class Renderer {
     const gl = this.gl;
     this.tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    const mips = canvas.mips || [canvas];
+    mips.forEach((m, i) => gl.texImage2D(gl.TEXTURE_2D, i, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, m));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, mips.length - 1);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips.length > 1 ? gl.NEAREST_MIPMAP_LINEAR : gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
