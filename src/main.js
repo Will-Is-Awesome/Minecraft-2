@@ -259,7 +259,8 @@ function renderControlsHelp() {
     ['1–9', 'select · wheel too'],
     ['Middle click', 'pick block'],
     [k('fly'), 'fly (creative)'],
-    [`${k('debug')} debug · ${k('hideHud')}`, 'hide HUD'],
+    [k('hideHud'), 'hide HUD'],
+    [k('debug'), 'debug screen'],
   ];
   $('controls-help').replaceChildren(...rows.map(([key, what]) => {
     const d = document.createElement('div');
@@ -371,6 +372,20 @@ function lock() {
 }
 $('play').addEventListener('click', () => { if (ready) lock(); });
 
+// Save and quit. The desktop app closes its window (which quits the game); a browser
+// tab can't close itself, so there it saves and says so.
+const desktop = Boolean(window.blockhavenHost);
+function updateSaveQuit() {
+  // On the desktop it's always there (also before playing); in a browser once there's something to save.
+  $('save-quit').hidden = !(desktop || $('play').textContent === 'Resume');
+  $('save-quit').textContent = desktop ? 'Save and quit' : 'Save game';
+}
+$('save-quit').addEventListener('click', () => {
+  writeSave();
+  if (desktop) { window.close(); return; }
+  $('save-note').textContent = 'World saved. You can close this tab; it saves on its own too.';
+});
+
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement === canvas) {
     state = 'playing';
@@ -382,6 +397,8 @@ document.addEventListener('pointerlockchange', () => {
     menu.hidden = false;
     $('play').textContent = 'Resume';
     writeSave();
+    $('save-note').textContent = 'Your world saves automatically.';
+    updateSaveQuit();
   }
 });
 
@@ -731,6 +748,7 @@ function frame(now) {
       emitModEvent('ready', {});
       $('play').textContent = save?.player ? 'Resume' : 'Play';
       $('play').disabled = false;
+      updateSaveQuit();
     }
   }
 

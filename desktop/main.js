@@ -99,6 +99,7 @@ app.whenReady().then(() => {
   });
 });
 
+// Closing the game window (or Save and quit) ends the game, on macOS too.
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  app.quit();
 });

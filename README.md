@@ -109,7 +109,7 @@ Default keys; all except the mouse, 1–9 and Esc can be changed in Settings →
 | F or Space ×2 | Toggle flying (creative) |
 | F1 | Hide the HUD |
 | F3 | Debug info |
-| Esc | Pause |
+| Esc | Pause menu (Resume, Settings, Save and quit) |
 
 ## Code layout
 
