@@ -28,7 +28,16 @@ The format is documented in the launcher's [docs/version-format.md](https://gith
 2. creates the release, which also creates the `v<version>` tag on the merged commit, with the zips;
 3. commits the updated version list to the default branch.
 
-The merged pull request's title becomes the version's changelog (shown as "What's new" in the launcher) and the release notes, so give version-bump pull requests a title that says what changed. Merges that don't change the version stop after the check. Pushing a matching tag (`git push origin v2.4.0`) publishes the same way. The workflow's final commit pushes straight to the default branch, so it fails if that branch blocks direct pushes from GitHub Actions. A version with a prerelease part (`2.4.0-pre.1`) is published as a snapshot; players see it when **Show snapshots** is on.
+The merged pull request's title becomes the version's changelog (shown as "What's new" in the launcher) and the release notes, so give version-bump pull requests a title that says what changed. Merges that don't change the version stop after the check. Pushing a matching tag (`git push origin v2.4.0`) publishes the same way. The workflow's final commit pushes straight to the default branch, so it fails if that branch blocks direct pushes from GitHub Actions. The version number decides the type, and anything but a release is published as a GitHub pre-release:
+
+| Version | Type | In the launcher |
+| --- | --- | --- |
+| `2.4.0` | release | Offered as an update; "Latest release" installations move to it |
+| `2.4.0-snapshot.1`, `2.4.0-pre.1`, `2.4.0-rc.1` | snapshot | Versions → Snapshots; "Latest snapshot" installations move to it |
+| `2.4.0-beta.1` | beta | Versions → Beta & Alpha |
+| `2.4.0-alpha.1` | alpha | Versions → Beta & Alpha |
+
+Only releases are offered as updates; players install the others themselves. Snapshots show in installation version lists when **Show snapshots** is on in the launcher's settings, betas and alphas when **Show beta and alpha versions** is on.
 
 **By hand.**
 

@@ -47,8 +47,17 @@ for (let i = 2; i < process.argv.length; i++) {
 
 const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
 const modApi = /MOD_API_VERSION = '([^']+)'/.exec(fs.readFileSync(path.join(root, 'src', 'modding.js'), 'utf8'))?.[1] || null;
-// A version like 2.4.0-pre.1 is a snapshot unless --type says otherwise.
-const type = args.type || (version.includes('-') ? 'snapshot' : 'release');
+// The type comes from the version unless --type says otherwise: 2.4.0 is a release,
+// 2.4.0-alpha.1 an alpha, 2.4.0-beta.1 a beta, and any other prerelease part
+// (2.4.0-snapshot.1, 2.4.0-pre.1, 2.4.0-rc.1) a snapshot.
+function typeFromVersion(v) {
+  const pre = String(v).split('+')[0].split('-').slice(1).join('-').toLowerCase();
+  if (!pre) return 'release';
+  if (/(^|[.-])alpha([.-]|\d|$)/.test(pre)) return 'alpha';
+  if (/(^|[.-])beta([.-]|\d|$)/.test(pre)) return 'beta';
+  return 'snapshot';
+}
+const type = args.type || typeFromVersion(version);
 if (!['release', 'snapshot', 'beta', 'alpha'].includes(type)) throw new Error(`Invalid --type ${type}`);
 
 // Where the program sits inside each platform's zip (see desktop/build.mjs).
