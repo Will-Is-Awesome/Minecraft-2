@@ -47,7 +47,7 @@ jobs:
           git fetch --depth 1 origin "$DEFAULT_BRANCH"
           rm -rf releases
           git checkout FETCH_HEAD -- releases 2>/dev/null || true
-          node desktop/launcher-release.mjs --publish --tag "$GITHUB_REF_NAME"
+          node desktop/launcher-release.mjs --publish --tag "$GITHUB_REF_NAME" --github "$GITHUB_REPOSITORY"
           type="$(node -p "require('./releases/versions/$version.json').type")"
           pre=""
           if [ "$type" != release ]; then pre="--prerelease"; fi
