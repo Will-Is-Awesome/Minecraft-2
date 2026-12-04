@@ -2,7 +2,7 @@
 import { World, CS, WH, SEA, LIT, BIOME, BIOME_NAMES } from './world.js';
 import { buildMesh } from './mesher.js';
 import { Renderer, perspective, viewMatrix } from './renderer.js';
-import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, blockDrops, DEFAULT_HOTBAR } from './blocks.js';
+import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isTorch } from './blocks.js';
 import { ITEMS, Inventory, itemDef, isFood, I } from './items.js';
 import { buildAtlas, TILE } from './textures.js';
 import { Player } from './player.js';
@@ -16,7 +16,7 @@ import { emit as emitModEvent, loadedMods, connectGame } from './modding.js';
 import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 import * as worlds from './worlds.js';
-import { liveSettings, onFullscreenChange, applyUiScale as applyUiScaleTo, rememberFramerate } from './window-settings.js';
+import { liveSettings, onFullscreenChange, applyUiScale as applyUiScaleTo } from './window-settings.js';
 
 const DAY_LENGTH = 1200;
 const REACH = 5;
@@ -266,8 +266,6 @@ function applySetting(key) {
     case 'keys': renderControlsHelp(); break;
     case 'sneakMode': toggled.sneak = false; break;
     case 'sprintMode': toggled.sprint = false; break;
-    // The desktop app switches the framerate limit off at startup, so it keeps this choice.
-    case 'maxFps': rememberFramerate(settings); break;
     default: break;
   }
 }
@@ -641,7 +639,14 @@ function updateUse(dt, hit) {
   if (REPLACEABLE[b.id] && !isWater(b.id)) p = b.hit;
   const cur = world.getBlock(...p);
   if (!REPLACEABLE[cur]) return;
-  const def = BLOCKS[id];
+  let def = BLOCKS[id];
+  let placeId = id;
+  // A torch goes on the side of a block too (not on the underside).
+  if (id === B.TORCH && p !== b.hit && b.normal[1] === 0) {
+    if (!SOLID[b.id]) return;
+    placeId = wallTorchFacing(-b.normal[0], -b.normal[2]);
+    def = BLOCKS[placeId];
+  } else if (id === B.TORCH && p !== b.hit && b.normal[1] < 0) return;
   if (def.solid) {
     if (player.overlapsBlock(...p)) return;
     if (entities.mobs.some((m) => m.overlapsBlock(...p))) return;
@@ -651,8 +656,8 @@ function updateUse(dt, hit) {
     if (!SOLID[below]) return;
     if (def.shape === 'cross' && ![B.GRASS, B.DIRT, B.SNOW, B.SAND, B.RED_SAND].includes(below)) return;
   }
-  if (!world.setBlock(...p, id)) return;
-  emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id });
+  if (!world.setBlock(...p, placeId)) return;
+  emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: placeId });
   audio.play('place', { mat: def.sound, pos: p });
   if (player.survival) { inv.takeOne(selected); ui.renderHotbar(); }
 }
@@ -662,6 +667,7 @@ function pickBlock() {
   if (!h || !h.block) return;
   let id = h.block.id;
   if (id === B.GRASS || id === B.SNOW) id = player.survival ? B.DIRT : id;
+  if (isTorch(id)) id = B.TORCH;
   const at = inv.slots.findIndex((s, i) => i < 9 && s && s.id === id);
   if (at >= 0) selectSlot(at);
   else if (!player.survival) { inv.slots[selected] = { id, count: 64 }; selectSlot(selected); }
@@ -850,6 +856,7 @@ function frame(now) {
     eye, sky, fog, skyMul: sk.skyMul, time: elapsed,
     chunks: world.chunks.values(),
     target,
+    targetBox: hit && hit.block ? hit.block.box || null : null,
     crackData: player.survival ? crackMesh(mining.hit, mining.progress) : null,
     dynData: entities.buildMesh(player.yaw),
     sunDir: sk.sunDir, sunColor: sk.sunColor, moonColor: sk.moonColor,

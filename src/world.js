@@ -133,6 +133,9 @@ export class World {
     this.waterQueue.add(k(x, y + 1, z)); this.waterQueue.add(k(x, y - 1, z));
     this.fallQueue.add(k(x, y, z));
     this.fallQueue.add(k(x, y + 1, z));
+    // Wall torches beside it may have lost their wall.
+    this.fallQueue.add(k(x + 1, y, z)); this.fallQueue.add(k(x - 1, y, z));
+    this.fallQueue.add(k(x, y, z + 1)); this.fallQueue.add(k(x, y, z - 1));
   }
 
   // ---------- Terrain ----------
@@ -483,7 +486,7 @@ export class World {
       if (!this.getChunk(x >> 4, z >> 4)) return;
       this.setBlock(x, y, z, B.AIR);
       this.setBlock(x, y - 1, z, id);
-    } else if (def.support && !SOLID[below]) {
+    } else if ((def.support && !SOLID[below]) || (def.attach && !SOLID[this.getBlock(x + def.attach[0], y, z + def.attach[1])])) {
       this.setBlock(x, y, z, B.AIR);
       if (this.onBlockBroken) this.onBlockBroken(x, y, z, id);
     }

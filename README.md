@@ -82,7 +82,7 @@ Players install mods in the launcher. Mod authors should start in the [Modding S
 - Difficulty per world: Peaceful (no Hollows, health and hunger refill), Easy, Normal and Hard
 - Synthesized sound effects, rain ambience, thunder and a generative ambient soundtrack
 - Settings, from the title screen or the pause menu:
-  - **Video**: render distance (up to 32 chunks), field of view, brightness, resolution scale, max framerate (up to Unlimited in the desktop app), clouds, particles, waving plants and water, smooth distant textures, view bobbing, FOV effects, fullscreen
+  - **Video**: render distance (up to 32 chunks), field of view, brightness, resolution scale, max framerate, clouds, particles, waving plants and water, smooth distant textures, view bobbing, FOV effects, fullscreen
   - **Controls**: mouse sensitivity, invert mouse, hold or toggle sneak and sprint, rebindable keys
   - **Audio**: master, music, effects and weather volume
   - **Interface**: UI scale (auto or 75–200%), FPS and coordinates display, crosshair, damage flash

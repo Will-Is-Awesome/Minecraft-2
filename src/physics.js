@@ -1,5 +1,5 @@
 // Shared AABB physics for the player and creatures, plus raycasting helpers.
-import { BLOCKS, B, SOLID, isWater } from './blocks.js';
+import { BLOCKS, B, SOLID, isWater, blockBox } from './blocks.js';
 
 const SKIN = 0.0005;
 
@@ -102,12 +102,33 @@ export function raycast(world, origin, dir, maxDist) {
   let t = 0;
   while (t <= maxDist) {
     const id = world.getBlock(x, y, z);
-    if (id !== B.AIR && !isWater(id) && BLOCKS[id].hardness !== undefined) return { hit: [x, y, z], normal, id, t };
+    if (id !== B.AIR && !isWater(id) && BLOCKS[id].hardness !== undefined) {
+      const box = blockBox(id);
+      if (!box) return { hit: [x, y, z], normal, id, t };
+      // A smaller block (torch, plant): the ray has to hit its own box, else it goes past.
+      const min = [x + box[0][0], y + box[0][1], z + box[0][2]], max = [x + box[1][0], y + box[1][1], z + box[1][2]];
+      const bt = rayBox(origin, dir, min, max);
+      if (bt !== null && bt <= maxDist) return { hit: [x, y, z], normal: boxNormal(origin, dir, bt, min, max), id, t: bt, box };
+    }
     if (tmx < tmy && tmx < tmz) { x += sx; t = tmx; tmx += tdx; normal = [-sx, 0, 0]; }
     else if (tmy < tmz) { y += sy; t = tmy; tmy += tdy; normal = [0, -sy, 0]; }
     else { z += sz; t = tmz; tmz += tdz; normal = [0, 0, -sz]; }
   }
   return null;
+}
+
+// Which face of the box a ray entering at distance t comes through.
+function boxNormal(o, d, t, min, max) {
+  const p = [0, 1, 2].map((a) => o[a] + d[a] * t);
+  let best = 0, bestDist = Infinity, sign = 0;
+  for (let a = 0; a < 3; a++) {
+    const dmin = Math.abs(p[a] - min[a]), dmax = Math.abs(p[a] - max[a]);
+    if (dmin < bestDist) { bestDist = dmin; best = a; sign = -1; }
+    if (dmax < bestDist) { bestDist = dmax; best = a; sign = 1; }
+  }
+  const n = [0, 0, 0];
+  n[best] = sign;
+  return n;
 }
 
 // Ray vs axis-aligned box; returns entry distance or null.

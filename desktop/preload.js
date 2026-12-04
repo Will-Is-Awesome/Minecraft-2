@@ -1,5 +1,5 @@
 // Exposes what the launcher passed (player name, mods, ...) to the game as window.blockhavenHost,
-// plus the window settings the desktop app keeps for the game (fullscreen, unlimited framerate)
+// plus the window settings the desktop app keeps for the game (fullscreen)
 // and its world save files.
 const { contextBridge, ipcRenderer } = require('electron');
 
@@ -15,5 +15,4 @@ contextBridge.exposeInMainWorld('blockhavenHost', {
     write: (id, text) => ipcRenderer.sendSync('blockhaven:world-write', id, text),
     remove: (id) => ipcRenderer.sendSync('blockhaven:world-delete', id),
   },
-  setUnlimitedFps: (on) => ipcRenderer.send('blockhaven:set-unlimited-fps', Boolean(on)),
 });
