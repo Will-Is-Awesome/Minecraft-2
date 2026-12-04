@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "2.3.0",
+  "type": "release",
+  "releaseTime": "2026-12-04T06:28:07.664Z",
+  "modApi": "1.1.0",
+  "changelog": "",
+  "packages": {
+    "win32-x64": {
+      "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.3.0/Blockhaven-2.3.0-win32-x64.zip",
+      "sha256": "a55bd9056fcf1bd94978db118e07d5594365c55b94b25ae301bfd23c8b40d4cb",
+      "size": 158800355
+    },
+    "linux-x64": {
+      "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.3.0/Blockhaven-2.3.0-linux-x64.zip",
+      "sha256": "2bd9b38be8a74f461621c8632b0d13cf19e4187c052b51478fb1a24d66c8d8a9",
+      "size": 124280178
+    },
+    "darwin-arm64": {
+      "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.3.0/Blockhaven-2.3.0-darwin-arm64.zip",
+      "sha256": "e3dda251bf5bfdaff7a5c67f033849b255ad5b0d7dec250ff127ec7b46899256",
+      "size": 120975882
+    },
+    "darwin-x64": {
+      "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.3.0/Blockhaven-2.3.0-darwin-x64.zip",
+      "sha256": "73c802a4ddc4cf308be8b9c3ce32b81d671ac2e88fb39dcb19fae66a3a287594",
+      "size": 125374460
+    }
+  },
+  "launch": {
+    "executable": {
+      "win32-x64": "Blockhaven-win32-x64/Blockhaven.exe",
+      "linux-x64": "Blockhaven-linux-x64/blockhaven",
+      "darwin-arm64": "Blockhaven-darwin-arm64/Blockhaven.app/Contents/MacOS/Blockhaven",
+      "darwin-x64": "Blockhaven-darwin-x64/Blockhaven.app/Contents/MacOS/Blockhaven"
+    }
+  }
+}
