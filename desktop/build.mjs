@@ -27,6 +27,8 @@ for (const [platform, arch] of targets) {
     asar: true,
     prune: true,
     appBundleId: 'com.blockhaven.game',
+    // The program file's icon: packager adds .icns for macOS and .ico for Windows.
+    icon: path.join(root, 'desktop', 'icons', 'icon'),
     appCategoryType: 'public.app-category.games',
     win32metadata: { ProductName: 'Blockhaven', FileDescription: 'Blockhaven', CompanyName: 'Blockhaven' },
     ignore: [/^\/node_modules($|\/)/, /^\/dist($|\/)/, /^\/\.git($|\/)/, /^\/\.gitignore$/, /^\/\.github($|\/)/, /^\/releases($|\/)/, /^\/desktop\/build\.mjs$/],
