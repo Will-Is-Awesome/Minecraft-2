@@ -1,7 +1,7 @@
 {
   "name": "blockhaven",
   "productName": "Blockhaven",
-  "version": "2.3.2",
+  "version": "2.4.0",
   "description": "An endless voxel sandbox",
   "main": "desktop/main.js",
   "private": true,

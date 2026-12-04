@@ -9,11 +9,15 @@ layout(location=4) in float aBlk;
 layout(location=5) in float aAnim;
 uniform mat4 uProj, uView;
 uniform float uTime;
+uniform float uWave; // 0 turns off waving plants and water
 out vec2 vUV; out float vShade; out float vSky; out float vBlk; out float vDist; flat out int vAnim;
 void main() {
   vec3 p = aPos;
   int anim = int(aAnim + 0.5);
-  if (anim == 1) {
+  if (uWave < 0.5) {
+    // Waving off: still sink water surfaces to their resting height.
+    if (anim == 1) p.y -= 0.04;
+  } else if (anim == 1) {
     p.y += (sin(p.x * 1.3 + uTime * 1.7) + sin(p.z * 1.1 + uTime * 1.3)) * 0.035 - 0.04;
   } else if (anim == 2) {
     p.x += sin(uTime * 1.4 + p.y * 0.7 + p.z * 0.6) * 0.02;
@@ -33,6 +37,7 @@ precision highp float;
 in vec2 vUV; in float vShade; in float vSky; in float vBlk; in float vDist; flat in int vAnim;
 uniform sampler2D uTex;
 uniform vec3 uFogColor; uniform vec2 uFog; uniform float uSkyMul; uniform float uAlpha;
+uniform float uBright; // 0 moody .. 0.5 default .. 1 bright
 out vec4 outColor;
 float curve(float x) { return x / (3.0 - 2.0 * x); }
 void main() {
@@ -42,7 +47,9 @@ void main() {
   // Shade and night light lean cool, direct daylight slightly warm.
   vec3 sky = sl * mix(vec3(0.78, 0.85, 1.0), vec3(1.0, 0.98, 0.94), clamp(sl * 1.25, 0.0, 1.0));
   vec3 light = max(sky, curve(vBlk) * vec3(1.0, 0.82, 0.6));
-  light = max(light, vec3(0.03));
+  // Brightness: a gamma curve that lifts (or deepens) dark areas, and a raised floor.
+  light = pow(max(light, vec3(0.0)), vec3(1.3 - 0.6 * uBright)); // 1.0 at the default
+  light = max(light, vec3(0.005 + 0.05 * uBright)); // 0.03 at the default, as before
   if (vAnim == 5) light = vec3(1.0);
   vec3 col = c.rgb * vShade * light;
   if (vAnim == 4) col = mix(col, vec3(1.0, 0.15, 0.1), 0.45);
@@ -135,6 +142,9 @@ export class Renderer {
     this.bolt = this.makeFlat(new Float32Array(0));
     this.dyn = this.makePart(new Float32Array(0), gl.DYNAMIC_DRAW); // entities, particles
     this.crack = this.makePart(new Float32Array(0), gl.DYNAMIC_DRAW);
+    this.scale = 1;        // resolution scale, 0.4..1
+    this.brightness = 0.5;
+    this.waving = true;
   }
 
   makeFlat(data) {
@@ -171,10 +181,20 @@ export class Renderer {
     const mips = canvas.mips || [canvas];
     mips.forEach((m, i) => gl.texImage2D(gl.TEXTURE_2D, i, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, m));
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, mips.length - 1);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips.length > 1 ? gl.NEAREST_MIPMAP_LINEAR : gl.NEAREST);
+    this.mipLevels = mips.length;
+    this.setMipmaps(this.mipmaps !== false);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+
+  // Mipmaps on: distant textures are smoothed; off: always sharp (and shimmery).
+  setMipmaps(on) {
+    this.mipmaps = on;
+    if (!this.tex) return;
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, on && this.mipLevels > 1 ? gl.NEAREST_MIPMAP_LINEAR : gl.NEAREST);
   }
 
   makePart(data, usage) {
@@ -213,7 +233,7 @@ export class Renderer {
   }
 
   resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2) * this.scale;
     const w = Math.floor(this.canvas.clientWidth * dpr), h = Math.floor(this.canvas.clientHeight * dpr);
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
@@ -253,6 +273,8 @@ export class Renderer {
     gl.uniform2fv(W.u.uFog, s.fog);
     gl.uniform1f(W.u.uSkyMul, s.skyMul);
     gl.uniform1f(W.u.uTime, s.time);
+    gl.uniform1f(W.u.uWave, this.waving ? 1 : 0);
+    gl.uniform1f(W.u.uBright, this.brightness);
     gl.uniform1f(W.u.uAlpha, 1);
     gl.uniform1i(W.u.uTex, 0);
     gl.activeTexture(gl.TEXTURE0);

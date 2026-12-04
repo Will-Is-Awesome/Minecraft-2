@@ -80,6 +80,8 @@ export class EntityManager {
   }
 
   spawnParticles(blockId, x, y, z, n = 14) {
+    n = Math.round(n * (this.particleScale ?? 1));
+    if (n <= 0) return;
     const def = BLOCKS[blockId];
     const tile = def.side ?? T.DIRT;
     for (let i = 0; i < n; i++) {
@@ -148,7 +150,7 @@ export class EntityManager {
       const m = this.mobs[i];
       const dx = p.pos[0] - m.pos[0], dz = p.pos[2] - m.pos[2], dy = p.pos[1] - m.pos[1];
       const dist = Math.hypot(dx, dz);
-      if (dist > 96 || m.pos[1] < -20 || !this.world.getChunk(Math.floor(m.pos[0]) >> 4, Math.floor(m.pos[2]) >> 4)) {
+      if (dist > 96 || m.pos[1] < -20 || (ctx.peaceful && m.def.hostile) || !this.world.getChunk(Math.floor(m.pos[0]) >> 4, Math.floor(m.pos[2]) >> 4)) {
         this.mobs.splice(i, 1);
         continue;
       }
@@ -164,7 +166,7 @@ export class EntityManager {
         mx = dx / (dist || 1); mz = dz / (dist || 1);
         if (dist < 1.3 && Math.abs(dy) < 1.6 && m.attackCd <= 0) {
           m.attackCd = 1;
-          p.damage(3, [mx, 0, mz]);
+          p.damage(ctx.mobDamage ?? 3, [mx, 0, mz]);
           this.audio.play('hollowAttack', { pos: m.pos });
         }
         if (dist < 0.9) { mx = 0; mz = 0; }
@@ -266,7 +268,7 @@ export class EntityManager {
         }
       }
     }
-    if (p.survival && hostile < 10) {
+    if (p.survival && hostile < 10 && !ctx.peaceful) {
       for (let tries = 0; tries < 3; tries++) {
         const [x, z] = pick(18, 44);
         if (!ready(x, z)) continue;
