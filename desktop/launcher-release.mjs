@@ -19,9 +19,16 @@
 //                                        [--merge <existing version_manifest.json path or URL>]
 //
 //    Output: dist/launcher/{version_manifest.json, versions/<version>.json, packages/*.zip}
+//
+// Either way the version file also lists the game's own files as a small `app` package
+// (Blockhaven-<version>-app.zip, just app.asar) plus the Electron `runtime` it runs on,
+// with Electron's official download links and checksums. Launchers 0.5.0 and newer
+// install that runtime once and share it between versions, so each new version is a
+// few MB; older launchers keep using the full per-platform zips.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -51,6 +58,24 @@ const EXECUTABLES = {
   'darwin-arm64': 'Blockhaven-darwin-arm64/Blockhaven.app/Contents/MacOS/Blockhaven',
   'darwin-x64': 'Blockhaven-darwin-x64/Blockhaven.app/Contents/MacOS/Blockhaven',
 };
+
+// Where each platform build keeps the game's own files (identical on every platform).
+const APP_ASAR = {
+  'win32-x64': 'Blockhaven-win32-x64/resources/app.asar',
+  'linux-x64': 'Blockhaven-linux-x64/resources/app.asar',
+  'darwin-arm64': 'Blockhaven-darwin-arm64/Blockhaven.app/Contents/Resources/app.asar',
+  'darwin-x64': 'Blockhaven-darwin-x64/Blockhaven.app/Contents/Resources/app.asar',
+};
+
+// The program inside Electron's official zip for each platform.
+const RUNTIME_EXECUTABLES = {
+  'win32-x64': 'electron.exe',
+  'linux-x64': 'electron',
+  'darwin-arm64': 'Electron.app/Contents/MacOS/Electron',
+  'darwin-x64': 'Electron.app/Contents/MacOS/Electron',
+};
+
+const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
 // Compare x.y.z[-pre] versions; good enough for picking the newest.
 function compareSemver(a, b) {
@@ -93,6 +118,45 @@ for (const [platform, exe] of Object.entries(EXECUTABLES)) {
 }
 if (!Object.keys(packages).length) throw new Error('No dist/Blockhaven-*.zip found. Run npm run build:all first.');
 
+// The app package: app.asar from the builds, which must all hold the same game files.
+const asars = Object.keys(packages).map((p) => path.join(dist, APP_ASAR[p])).filter((f) => fs.existsSync(f));
+if (!asars.length) throw new Error('No unpacked build found next to the zips (dist/Blockhaven-<platform>/). Run npm run build:all first.');
+const asarHashes = new Set(asars.map((f) => sha256(fs.readFileSync(f))));
+if (asarHashes.size > 1) throw new Error('The platform builds contain different game files (app.asar). Build them together with npm run build:all.');
+const appName = `Blockhaven-${version}-app.zip`;
+{
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-app-'));
+  fs.copyFileSync(asars[0], path.join(tmp, 'app.asar'));
+  execFileSync('zip', ['-qX', path.join(out, 'packages', appName), 'app.asar'], { cwd: tmp });
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+const appBuf = fs.readFileSync(path.join(out, 'packages', appName));
+const app = { url: `${base}${appName}`, sha256: sha256(appBuf), size: appBuf.length, path: 'app.asar' };
+
+// The runtime: the Electron release the builds were made with, from Electron's own downloads.
+async function electronRuntime() {
+  const electronVersion = JSON.parse(fs.readFileSync(path.join(root, 'node_modules', 'electron', 'package.json'), 'utf8')).version;
+  const dl = `https://github.com/electron/electron/releases/download/v${electronVersion}/`;
+  const res = await fetch(`${dl}SHASUMS256.txt`);
+  if (!res.ok) throw new Error(`Couldn't fetch Electron ${electronVersion}'s checksums (HTTP ${res.status})`);
+  const sums = new Map((await res.text()).split('\n').map((l) => /^([a-f0-9]{64}) \*?(\S+)$/.exec(l.trim())).filter(Boolean).map((m) => [m[2], m[1]]));
+  const runtimePackages = {};
+  const runtimeExecutable = {};
+  for (const platform of Object.keys(packages)) {
+    const file = `electron-v${electronVersion}-${platform}.zip`;
+    if (!sums.has(file)) throw new Error(`Electron ${electronVersion} has no ${file}`);
+    runtimePackages[platform] = { url: `${dl}${file}`, sha256: sums.get(file) };
+    // The size only drives the progress bar, so a failed lookup is fine.
+    try {
+      const head = await fetch(`${dl}${file}`, { method: 'HEAD' });
+      const size = Number(head.headers.get('content-length'));
+      if (head.ok && size) runtimePackages[platform].size = size;
+    } catch { /* no size */ }
+    runtimeExecutable[platform] = RUNTIME_EXECUTABLES[platform];
+  }
+  return { name: 'electron', version: electronVersion, packages: runtimePackages, executable: runtimeExecutable };
+}
+
 const versionDir = args.publish ? releasesDir : out;
 const versionFile = path.join(versionDir, 'versions', `${version}.json`);
 const manifestFile = path.join(versionDir, 'version_manifest.json');
@@ -109,7 +173,7 @@ if (args.publish && fs.existsSync(versionFile)) {
   versionJson = old; // keep its release time, type and changelog
   console.log(`Version ${version} is already published with these builds; nothing changed.`);
 } else {
-  versionJson = { schemaVersion: 1, id: version, type, releaseTime: new Date().toISOString(), modApi, changelog: args.changelog || '', packages, launch: { executable } };
+  versionJson = { schemaVersion: 1, id: version, type, releaseTime: new Date().toISOString(), modApi, changelog: args.changelog || '', packages, launch: { executable }, runtime: await electronRuntime(), app };
   fs.mkdirSync(path.dirname(versionFile), { recursive: true });
   fs.writeFileSync(versionFile, JSON.stringify(versionJson, null, 2) + '\n');
 }
