@@ -26,18 +26,18 @@ const pct = (v) => `${v}%`;
 // type: range | toggle | select | keys | custom. `live: false` settings aren't saved.
 export const SETTINGS = [
   // ---------- Video ----------
-  { tab: 'Video', key: 'renderDist', label: 'Render distance', type: 'range', min: 3, max: 16, default: 8, fmt: (v) => `${v} chunks` },
+  { tab: 'Video', key: 'renderDist', label: 'Render distance', type: 'range', min: 3, max: 32, default: 8, fmt: (v) => `${v} chunks`, hint: 'Above 16 needs a fast computer and plenty of memory.' },
   { tab: 'Video', key: 'fov', label: 'Field of view', type: 'range', min: 50, max: 110, default: 72, fmt: (v) => `${v}°` },
   { tab: 'Video', key: 'brightness', label: 'Brightness', type: 'range', min: 0, max: 100, default: 50, fmt: (v) => (v === 0 ? 'Moody' : v === 100 ? 'Bright' : `${v}%`), hint: 'Lifts dark areas: caves, night and shadows.' },
   { tab: 'Video', key: 'renderScale', label: 'Resolution scale', type: 'range', min: 40, max: 100, step: 5, default: 100, fmt: pct, hint: 'Lower renders fewer pixels: faster on slow computers, blurrier.' },
-  { tab: 'Video', key: 'maxFps', label: 'Max framerate', type: 'select', default: 0, options: [[0, 'Match display (VSync)'], [30, '30 FPS'], [60, '60 FPS'], [90, '90 FPS'], [120, '120 FPS']] },
+  { tab: 'Video', key: 'maxFps', label: 'Max framerate', type: 'select', default: 0, options: [[0, 'Match display (VSync)'], [30, '30 FPS'], [60, '60 FPS'], [90, '90 FPS'], [120, '120 FPS'], [144, '144 FPS'], [240, '240 FPS'], [-1, 'Unlimited']], hint: 'Unlimited takes effect the next time the desktop game starts. Browsers always stop at the display\'s refresh rate.' },
   { tab: 'Video', key: 'clouds', label: 'Clouds', type: 'toggle', default: true },
   { tab: 'Video', key: 'particles', label: 'Particles', type: 'select', default: 'all', options: [['all', 'All'], ['decreased', 'Decreased'], ['minimal', 'Minimal']], hint: 'Block breaking bits, rain and snow.' },
   { tab: 'Video', key: 'waving', label: 'Waving plants and water', type: 'toggle', default: true },
   { tab: 'Video', key: 'mipmaps', label: 'Smooth distant textures', type: 'toggle', default: true, hint: 'Mipmaps: less shimmering on far-away blocks.' },
   { tab: 'Video', key: 'viewBobbing', label: 'View bobbing', type: 'toggle', default: true, hint: 'The camera sways as you walk.' },
   { tab: 'Video', key: 'fovEffects', label: 'FOV effects', type: 'toggle', default: true, hint: 'Widen the view while sprinting or flying fast.' },
-  { tab: 'Video', key: 'fullscreen', label: 'Fullscreen', type: 'toggle', default: false, live: false },
+  { tab: 'Video', key: 'fullscreen', label: 'Fullscreen', type: 'toggle', default: false, live: false, hint: 'F11 also switches it. The desktop game remembers it.' },
 
   // ---------- Controls ----------
   { tab: 'Controls', key: 'sens', label: 'Mouse sensitivity', type: 'range', min: 10, max: 300, default: 100, fmt: pct },

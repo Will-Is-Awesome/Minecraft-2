@@ -13,7 +13,7 @@ import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { FACES } from './mesher.js';
 import { emit as emitModEvent, loadedMods, connectGame } from './modding.js';
-import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel } from './settings.js';
+import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 
 const SAVE_KEY = 'blockhaven-save-v2';
@@ -122,7 +122,8 @@ window.addEventListener('beforeunload', writeSave);
 
 // ---------- Chunk streaming ----------
 const OFFSETS = [];
-for (let dz = -16; dz <= 16; dz++) for (let dx = -16; dx <= 16; dx++) OFFSETS.push([dx, dz, Math.hypot(dx, dz)]);
+const MAX_DIST = SETTINGS.find((s) => s.key === 'renderDist').max;
+for (let dz = -MAX_DIST; dz <= MAX_DIST; dz++) for (let dx = -MAX_DIST; dx <= MAX_DIST; dx++) OFFSETS.push([dx, dz, Math.hypot(dx, dz)]);
 OFFSETS.sort((a, b) => a[2] - b[2]);
 
 let lastUnload = 0;
@@ -240,6 +241,8 @@ function applySetting(key) {
     case 'keys': renderControlsHelp(); break;
     case 'sneakMode': toggled.sneak = false; break;
     case 'sprintMode': toggled.sprint = false; break;
+    // The desktop app switches the framerate limit off at startup, so it keeps this choice.
+    case 'maxFps': window.blockhavenHost?.setUnlimitedFps?.(settings.maxFps === -1); break;
     default: break;
   }
 }
@@ -271,11 +274,17 @@ function renderControlsHelp() {
   }));
 }
 
-// Fullscreen isn't stored: it follows the window.
+// Fullscreen follows the window. The desktop app sets and remembers it itself (desktop/main.js);
+// a browser tab uses the page's fullscreen, which browsers only allow after a click.
+const host = window.blockhavenHost;
 const liveSettings = {
-  get: (key) => (key === 'fullscreen' ? Boolean(document.fullscreenElement) : undefined),
+  get: (key) => {
+    if (key !== 'fullscreen') return undefined;
+    return host?.isFullscreen ? host.isFullscreen() : Boolean(document.fullscreenElement);
+  },
   set: (key, on) => {
     if (key !== 'fullscreen') return;
+    if (host?.setFullscreen) { host.setFullscreen(on); return; }
     const p = on ? document.documentElement.requestFullscreen?.() : document.exitFullscreen?.();
     if (p && p.catch) p.catch(() => {});
   },
@@ -336,7 +345,9 @@ const settingsScreen = buildSettingsScreen($('settings-screen'), {
   renderCustom: (key, el) => { if (key === 'world') renderWorldSettings(el); },
   onChange: (key) => { applySetting(key); saveSettings(); },
 });
-document.addEventListener('fullscreenchange', () => { if (!$('settings-panel').hidden) settingsScreen.refresh(); });
+const refreshIfOpen = () => { if (!$('settings-panel').hidden) settingsScreen.refresh(); };
+document.addEventListener('fullscreenchange', refreshIfOpen);
+host?.onFullscreenChange?.(refreshIfOpen);
 
 const showPanel = (id) => {
   for (const p of ['main-panel', 'settings-panel', 'newworld-panel']) $(p).hidden = p !== id;
