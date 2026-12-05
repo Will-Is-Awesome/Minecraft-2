@@ -48,6 +48,12 @@ Game 2.3.0 adds mod API **1.1**:
 - `useItem` and `chunkGenerated` events
 - per-world mod storage, toasts and sounds
 
+Game 2.4.0 adds mod API **1.2**, with much more room for mods:
+- **Blocks:** about 49,000 more ids. Worlds store each block in 16 bits, so block ids are 0–255 and 16384–65535. Mods get 64–255 first, then 16384 and up.
+- **Items:** ids 1024–16383 first, then 65536 and up, with no practical limit.
+- **Textures:** a 4,096-tile atlas, with about 4,000 tiles for mods (was 144).
+- `api.isBlock(id)` says whether a numeric id is a block. Use it instead of checking `id < 256`.
+
 The 16-mod [Haven Unbound](https://github.com/Will-Is-Awesome/Blockhaven-Modpacks) pack, from [Blockhaven-Mods](https://github.com/Will-Is-Awesome/Blockhaven-Mods), is built on it.
 
 Players install mods in the launcher. Mod authors should start in the [Modding Support repo](https://github.com/Will-Is-Awesome/Minecraft-2-Modding-Support), which has the format, the API reference, templates and the `bhmod` tool. In the game, `src/boot.js` loads mods before `src/main.js` starts, and `src/modding.js` implements the API. A failing mod is skipped and listed in the main menu.

@@ -5,19 +5,20 @@
 //   - entrypoints.content: a JSON file with { blocks, items, recipes, ores }
 //   - entrypoints.main:    an ES module exporting `default` or `init`, called with the API
 // Full documentation: the Minecraft-2-Modding-Support repository (docs/api.md).
-import { B, BLOCKS, FLOW_BASE, defineBlock, refreshBlockTables } from './blocks.js';
+import { B, BLOCKS, FLOW_BASE, defineBlock, refreshBlockTables, isBlockId, HIGH_BLOCK_IDS } from './blocks.js';
 import { I, ITEMS, RECIPES, CREATIVE_ITEMS } from './items.js';
 import { EXTRA_ORES, GEN_HOOKS, BIOME_NAMES } from './world.js';
 import { blockDrops } from './blocks.js';
-import { EXTRA_TILES, TILE } from './textures.js';
+import { EXTRA_TILES, TILE, MAX_TILE } from './textures.js';
 import { modStoreKey } from './worlds.js';
 
-export const MOD_API_VERSION = '1.1.0';
+export const MOD_API_VERSION = '1.2.0';
 
-// Ids handed to mods. Block ids must fit the world's Uint8 storage.
-const BLOCK_IDS = { first: 64, last: 255 };
-const ITEM_IDS = { first: 1024, last: 65535 };
-const TILES = { first: 112, last: 255 };
+// Ids handed to mods, in order. Blocks: 64..255, then 16384..65535 (the world stores 16-bit
+// block ids). Items: 1024..16383, then 65536 and up. Textures: the rest of the atlas.
+const BLOCK_IDS = [{ first: 64, last: 255 }, HIGH_BLOCK_IDS];
+const ITEM_IDS = [{ first: 1024, last: 16383 }, { first: 65536, last: 2 ** 31 - 1 }];
+const TILES = { first: 112, last: MAX_TILE };
 const ID_KEY = 'blockhaven-mod-ids';
 const KEY_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const TOOLS = ['pickaxe', 'axe', 'shovel', 'sword'];
@@ -79,12 +80,16 @@ function ids() {
 }
 function saveIds() { try { localStorage.setItem(ID_KEY, JSON.stringify(ids())); } catch { /* storage full */ } }
 
-function allocate(table, key, range, inUse) {
+function allocate(table, key, ranges, inUse) {
   const t = ids()[table];
-  if (t[key] !== undefined) return t[key];
+  const inRanges = (i) => ranges.some((r) => i >= r.first && i <= r.last);
+  // An id kept from an earlier version stays, as long as it's still in this table's ranges.
+  if (t[key] !== undefined && inRanges(t[key])) return t[key];
   const taken = new Set(Object.values(t));
-  for (let i = range.first; i <= range.last; i++) {
-    if (!taken.has(i) && !inUse(i)) { t[key] = i; saveIds(); return i; }
+  for (const range of ranges) {
+    for (let i = range.first; i <= range.last; i++) {
+      if (!taken.has(i) && !inUse(i)) { t[key] = i; saveIds(); return i; }
+    }
   }
   throw new Error(`No free ${table} ids left`);
 }
@@ -146,7 +151,7 @@ function createApi(mod, base, pending) {
     let tile = tileOf.get(tkey);
     if (tile === undefined) {
       tile = TILES.first + tileOf.size;
-      if (tile > TILES.last) throw new Error('Too many mod textures (limit 144 per session)');
+      if (tile > TILES.last) throw new Error(`Too many mod textures (limit ${TILES.last - TILES.first + 1} per session)`);
       tileOf.set(tkey, tile);
       const rgb = hexColor(spec);
       if (rgb) EXTRA_TILES.set(tile, colorTile(rgb, hashStr(spec)));
@@ -168,6 +173,8 @@ function createApi(mod, base, pending) {
     resolveUrl: url,
     /** Numeric id for a vanilla name or "modid:key". */
     id: resolve,
+    /** Is this numeric id a block (1.2)? Block ids are 0..255 and 16384..65535; the rest are items. */
+    isBlock: isBlockId,
     vanilla: { blocks: { ...B }, items: { ...I } },
 
     blocks: {
@@ -225,7 +232,7 @@ function createApi(mod, base, pending) {
       /** Facts about any block (1.1): { id, key, name, shape, hardness, tool, tier, light, solid, transparent, color }. */
       info(ref) {
         const id = resolve(ref), b = BLOCKS[id];
-        if (id >= 256 || !b || (b === BLOCKS[B.AIR] && id !== B.AIR)) return null;
+        if (!isBlockId(id) || !b || (b === BLOCKS[B.AIR] && id !== B.AIR)) return null;
         return {
           id, key: nameOf(id), name: b.name, shape: b.shape, hardness: b.hardness, tool: b.tool, tier: b.tier,
           light: b.emit, solid: !!b.solid, transparent: !b.opaque, color: game && b.top !== undefined ? game.tileColor(b.top) : null,
@@ -259,7 +266,7 @@ function createApi(mod, base, pending) {
       /** Facts about any item or block-as-item (1.1): { id, key, name, stack, food, tool, isBlock }. */
       info(ref) {
         const id = resolve(ref);
-        if (id < 256) {
+        if (isBlockId(id)) {
           const b = BLOCKS[id];
           return b && b !== BLOCKS[B.AIR] ? { id, key: nameOf(id), name: b.name, stack: 64, food: 0, tool: null, isBlock: true } : null;
         }
@@ -437,7 +444,7 @@ export { biomeKey };
 function rollback(modId) {
   for (const [key, id] of names) {
     if (!key.startsWith(`${modId}:`)) continue;
-    if (id < 256) BLOCKS[id] = BLOCKS[B.AIR];
+    if (isBlockId(id)) BLOCKS[id] = BLOCKS[B.AIR];
     else delete ITEMS[id];
     names.delete(key);
     for (let i = CREATIVE_ITEMS.length - 1; i >= 0; i--) if (CREATIVE_ITEMS[i] === id) CREATIVE_ITEMS.splice(i, 1);

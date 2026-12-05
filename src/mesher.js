@@ -2,11 +2,12 @@
 // occlusion, cross-shaped plants, torches and variable-height water.
 // Vertex layout (9 floats): x y z  u v  shade  sky block  anim
 import { CS, WH, idx } from './consts.js';
+import { tileU, tileV } from './textures.js';
 import { BLOCKS, B, OPAQUE, OCCLUDES, LIGHT_OP, isWater, waterLevel } from './blocks.js';
 
 const PW = CS + 2;
 const PH = WH + 2;
-const P = new Uint8Array(PW * PW * PH);
+const P = new Uint16Array(PW * PW * PH); // block ids
 const L = new Uint8Array(PW * PW * PH);
 const pi = (x, y, z) => ((y + 1) * PW + (z + 1)) * PW + (x + 1);
 const DY = PW * PW, DZ = PW;
@@ -44,8 +45,7 @@ const EPS = 0.01;
 const QUAD = [0, 1, 2, 0, 2, 3];
 const QUAD_FLIP = [1, 2, 3, 1, 3, 0];
 
-const uvx = (tile, px) => ((tile % 16) * 16 + px) / 256;
-const uvy = (tile, px) => (Math.floor(tile / 16) * 16 + px) / 256;
+const uvx = tileU, uvy = tileV;
 
 // A torch: a 2×10 pixel stick with the flame on top. A wall torch (attach = [dx, dz], towards
 // the block holding it) leans away from that block, its foot against it.

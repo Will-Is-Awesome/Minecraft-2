@@ -1,5 +1,5 @@
 // Items (tools, food, materials), crafting recipes and the inventory model.
-import { B, BLOCKS, FLOW_BASE } from './blocks.js';
+import { B, BLOCKS, FLOW_BASE, isBlockId } from './blocks.js';
 
 export const I = {
   STICK: 256, COAL: 257, SHARD: 258, APPLE: 259, MEAT_RAW: 260, MEAT_COOKED: 261, ESSENCE: 262,
@@ -38,16 +38,16 @@ item(I.ESSENCE, 'Gloom Essence');
 });
 
 export function itemDef(id) {
-  if (id < 256) {
+  if (isBlockId(id)) {
     const b = BLOCKS[id];
     return { id, name: b.name, block: id, stack: 64 };
   }
   return ITEMS[id];
 }
 
-export const isKnownItem = (id) => (id < 256 ? id > 0 && BLOCKS[id].shape !== 'none' : !!ITEMS[id]);
+export const isKnownItem = (id) => (isBlockId(id) ? id > 0 && BLOCKS[id].shape !== 'none' : !!ITEMS[id]);
 
-export const isFood = (id) => !!(id >= 256 && ITEMS[id]?.food);
+export const isFood = (id) => !!(!isBlockId(id) && ITEMS[id]?.food);
 
 // ---------- Crafting ----------
 const ANY_LOG = { any: [B.LOG, B.BIRCH_LOG, B.PINE_LOG], label: 'any log' };
