@@ -196,6 +196,8 @@ export class World {
     const key = ckey(cx, cz);
     if (this.chunks.has(key) || this.generating.has(key)) return;
     if (!this.pool || this.pool.inline) { this.generate(cx, cz); return; }
+    // Failed twice already (the second time while out of range): don't ask the pool again.
+    if (this.genFailures.get(key) >= 2) { this.genFailures.delete(key); this.generate(cx, cz); return; }
     this.generating.add(key);
     this.pool.run('gen', { cx, cz }).then((r) => {
       this.generating.delete(key);
