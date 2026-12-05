@@ -4,6 +4,7 @@ import { BIOME, BIOMES, BIOME_NAMES, BIOME_KEYS, SURFACE_BIOME_KEYS, UNDER } fro
 import { BIOME as GEN_BIOME, BIOME_NAMES as GEN_BIOME_NAMES } from '../../src/gen.js';
 import { B, BLOCKS, isBlockId, VANILLA_HIGH, HIGH_BLOCK_IDS, MOD_HIGH_BLOCK_IDS, STONE_FAMILY, T } from '../../src/blocks.js';
 import { CREATIVE_ITEMS } from '../../src/items.js';
+import { FEATURES as ALL_FEATURES, STRUCTURES } from '../../src/features.js';
 
 const NEW_BLOCKS = ['SLATE', 'DEEPSTONE', 'GRANITE', 'LIMESTONE', 'BASALT', 'MARBLE', 'SANDSTONE', 'RED_SANDSTONE',
   'COARSE_DIRT', 'MUD', 'CLAY', 'BLACK_SAND', 'PACKED_ICE', 'SALT_BLOCK', 'MOSS', 'ASH', 'MAGMA', 'REDWOOD_LOG',
@@ -12,9 +13,8 @@ const NEW_BLOCKS = ['SLATE', 'DEEPSTONE', 'GRANITE', 'LIMESTONE', 'BASALT', 'MAR
   'CAVE_CRYSTAL', 'CORAL_ROSE', 'CORAL_AZURE', 'CORAL_GOLD', 'FERN', 'REEDS', 'SHRUB', 'DRY_GRASS', 'FLOWER_BLUE',
   'FLOWER_WHITE', 'FLOWER_VIOLET', 'FLOWER_ORANGE', 'MUSHROOM_TAN', 'MUSHROOM_SPOTTED', 'GLOWSHROOM', 'CAVE_MOSS_TUFT'];
 const OLD_KEYS = ['ocean', 'plains', 'forest', 'birch_forest', 'taiga', 'tundra', 'desert', 'badlands', 'mountains'];
-const FEATURES = new Set(['oak', 'birch', 'pine', 'redwood', 'acacia', 'palm', 'mangrove', 'maple', 'glowcap', 'petrified',
-  'grass', 'fern', 'shrub', 'dry_grass', 'reeds', 'cactus', 'deadbush', 'flower_r', 'flower_y', 'flower_b', 'flower_w',
-  'flower_v', 'flower_o', 'mushroom_t', 'mushroom_s', 'coral']);
+// Features a biome table may name: everything in features.js but the structures, which are placed by their own rules.
+const FEATURES = new Set(Object.keys(ALL_FEATURES).filter((f) => !STRUCTURES.has(f)));
 
 test('biome ids: 31, contiguous, first nine unchanged', () => {
   assert.equal(Object.keys(BIOME).length, 31);
