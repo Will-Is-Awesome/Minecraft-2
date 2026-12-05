@@ -138,3 +138,11 @@ test('stone family and tints', () => {
   assert.equal(BLOCKS[B.MAPLE_LEAVES].tint, 'none');
   assert.equal(BLOCKS[B.GLOWCAP_CAP].tint, 'none');
 });
+
+test('biome keys are an explicit, pinned list of 31', () => {
+  assert.deepEqual([...BIOME_KEYS], [
+    'ocean', 'plains', 'forest', 'birch_forest', 'taiga', 'tundra', 'desert', 'badlands', 'mountains',
+    'deep_ocean', 'warm_reef', 'frozen_ocean', 'river', 'beach', 'meadow', 'redwood_rainforest', 'swamp', 'savanna',
+    'shrubland', 'salt_flats', 'rainforest', 'mangrove_coast', 'glacier', 'alpine_peaks', 'highland_steppe',
+    'skyglass_spires', 'glowcap_hollow', 'ashlands', 'amber_woods', 'petrified_forest', 'skyreach']);
+});

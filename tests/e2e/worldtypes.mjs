@@ -176,4 +176,79 @@ const entries = (page) => page.evaluate((k) => JSON.parse(localStorage.getItem(k
   await g.close();
 }
 
+// 5. Spawn in every world type: on the ground (never on a sky island), or at the water surface.
+{
+  const CASES = [
+    ['Standard', { type: 'standard' }, true],
+    ['Towering', { type: 'towering' }, true],
+    ['Archipelago', { type: 'archipelago' }, true],
+    ['Flat', { type: 'flat' }, true],
+    ['Single Biome: Deep Ocean', { type: 'single_biome', biomes: ['deep_ocean'] }, false],
+    ['Single Biome: Desert', { type: 'single_biome', biomes: ['desert'] }, true],
+    ['Custom sea 64 x2', { type: 'custom', sea: 64, heightScale: 2 }, true],
+    ['Custom sea 320 x2', { type: 'custom', sea: 320, heightScale: 2 }, true],
+    ['Custom water only', { type: 'custom', biomes: ['ocean', 'deep_ocean'] }, false],
+  ];
+  let n = 4000;
+  for (const [label, gen, land] of CASES) {
+    n++;
+    const entry = [{ id: `seed-${n}`, name: label, mode: 'survival', difficulty: 'normal', seed: n, lastPlayed: 1, format: 2, gen }];
+    const g = await startGame({ query: `?seed=${n}`, init: seedInit([[WORLDS_KEY, JSON.stringify(entry)]]) });
+    const { page } = g;
+    const probe = () => page.evaluate(async () => {
+      const { SOLID, isWater } = await import('/src/blocks.js');
+      const { world, player } = window.game;
+      const x = Math.floor(player.pos[0]), z = Math.floor(player.pos[2]), y = Math.floor(player.pos[1]);
+      return {
+        y: player.pos[1], sea: world.sea, island: world.terrain.sample(x, z).island,
+        feet: world.getBlock(x, y, z), head: world.getBlock(x, y + 1, z), below: world.getBlock(x, Math.floor(player.pos[1] - 0.5), z),
+        feetSolid: !!SOLID[world.getBlock(x, y, z)], headSolid: !!SOLID[world.getBlock(x, y + 1, z)], belowSolid: !!SOLID[world.getBlock(x, Math.floor(player.pos[1] - 0.5), z)],
+        feetWater: isWater(world.getBlock(x, y, z)), belowWater: isWater(world.getBlock(x, Math.floor(player.pos[1] - 0.5), z)),
+      };
+    });
+    const r = await probe();
+    const info = JSON.stringify(r);
+    check(`${label}: ready, feet and head not in solid`, !r.feetSolid && !r.headSolid, info);
+    check(`${label}: not on a sky island`, r.island === null, info);
+    if (land) {
+      check(`${label}: solid ground below, at or above sea level`, r.belowSolid && r.y >= r.sea, info);
+    } else {
+      check(`${label}: at the water surface (swimming)`, r.feetWater && r.y >= r.sea - 3 && r.y <= r.sea + 1.5, info);
+    }
+    await page.waitForTimeout(3000);
+    const r2 = await probe();
+    check(`${label}: still not inside a block after 3 s`, !r2.feetSolid && !r2.headSolid, JSON.stringify(r2));
+    check(`${label}: no page errors`, g.errors.length === 0, g.errors.slice(0, 3).join(' | '));
+    await g.close();
+  }
+}
+
+// 6. A sky island is never the spawn: find a world with islands near the spawn column and move
+// the spawn onto one; placeAtSpawn must put the player on the ground below it.
+{
+  const n = 4100;
+  const entry = [{ id: `seed-${n}`, name: 'Isles', mode: 'survival', difficulty: 'normal', seed: n, lastPlayed: 1, format: 2, gen: { type: 'standard' } }];
+  const g = await startGame({ query: `?seed=${n}`, init: seedInit([[WORLDS_KEY, JSON.stringify(entry)]]) });
+  const { page } = g;
+  const r = await page.evaluate(async () => {
+    const { world, player, placeAtSpawn } = window.game;
+    let hit = null;
+    for (let x = -4000; x <= 4000 && !hit; x += 24) for (let z = -4000; z <= 4000 && !hit; z += 24) {
+      const s = world.terrain.sample(x, z);
+      if (s.island && s.height > world.sea) hit = [x, z, s];
+    }
+    if (!hit) return { found: false };
+    return { found: true, x: hit[0], z: hit[1], base: hit[2].island.base, top: hit[2].island.top, ground: hit[2].height };
+  });
+  check('a sky island column exists to test with', r.found, JSON.stringify(r));
+  if (r.found) {
+    const y = await page.evaluate(async ({ x, z }) => {
+      const { world, player, spawnAt } = window.game;
+      return spawnAt ? spawnAt(x + 0.5, z + 0.5) : null;
+    }, r);
+    check('spawnAt on an island column puts the player below the island', y !== null && y < r.base, `y ${y} base ${r.base} top ${r.top}`);
+  }
+  await g.close();
+}
+
 summary();

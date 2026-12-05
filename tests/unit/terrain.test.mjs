@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Terrain } from '../../src/terrain.js';
+import { Terrain, snowLine } from '../../src/terrain.js';
 import { BIOME, BIOMES, BIOME_KEYS, UNDER } from '../../src/biomes.js';
 import { normalizeGen } from '../../src/gensettings.js';
 import { mulberry32 } from '../../src/noise.js';
@@ -309,4 +309,18 @@ test('terrain: generation maths uses only exactly specified Math functions', () 
     assert.equal(m, null, `${f} calls ${m && m[0]}`);
     assert.ok(!/[^*]\*\*[^*]/.test(src.replace(/\/\*[\s\S]*?\*\//g, '')), `${f} uses the ** operator`);
   }
+});
+
+test('snowLine rises with temperature and with the sea level, and the generator uses it', () => {
+  assert.equal(snowLine(192, 0), 302);
+  assert.ok(snowLine(192, 0.5) > snowLine(192, -0.5));
+  assert.equal(snowLine(64, 0.25), 64 + 110 + 20);
+  assert.match(readFileSync(new URL('../../src/gen.js', import.meta.url), 'utf8'), /snowLine\(sea, temp\)/);
+});
+
+test('terrain: findSpawn in a desert world is low dry land, not the highest peak', () => {
+  const t = make({ type: 'single_biome', biomes: ['desert'] });
+  const [x, z] = t.findSpawn();
+  const s = t.sample(x, z);
+  assert.ok(s.height >= 192 + 2 && s.height <= 192 + 40, `spawn height ${s.height}`);
 });

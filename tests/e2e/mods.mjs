@@ -1,6 +1,7 @@
 // Loads the Blockhaven mods the way the launcher does and checks them.
 // BLOCKHAVEN_MODS=/path/to/mods node tests/e2e/mods.mjs
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGame, check, summary } from './lib.mjs';
@@ -116,4 +117,33 @@ try {
   check(`all ${blockIds.length} mod blocks can be placed and read back`, notPlaced.length === 0, notPlaced.slice(0, 5).join(', '));
   check('no page errors', g.errors.length === 0, g.errors.slice(0, 4).join(' | '));
 } finally { await g.close(); }
+// A test mod asks api.world.biome() (and chunkGenerated's c.biome()) in Single Biome worlds.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-probe-'));
+  fs.mkdirSync(path.join(dir, 'probe'));
+  fs.writeFileSync(path.join(dir, 'probe', 'main.js'),
+    `export default function (api) {
+  window.__probe = { fromChunk: new Set(), at: (x, z) => api.world.biome(x, z) };
+  api.events.on('chunkGenerated', (c) => window.__probe.fromChunk.add(c.biome(c.x0 + 8, c.z0 + 8)));
+}\n`);
+  const probeHost = (base) => ({ mods: [{ id: 'probe', name: 'Probe', version: '1.0.0', base: `${base}_mods/probe/`, entrypoints: { main: 'main.js' } }], playerName: 'Tester', gameVersion: VERSION });
+  let n = 5000;
+  for (const [biome, key] of [['desert', 'desert'], ['meadow', 'meadow']]) {
+    n++;
+    const entry = [{ id: `seed-${n}`, name: key, mode: 'survival', difficulty: 'normal', seed: n, lastPlayed: 1, format: 2, gen: { type: 'single_biome', biomes: [biome] } }];
+    const init = `(() => { if (!sessionStorage.seeded) { sessionStorage.seeded = '1'; localStorage.setItem('blockhaven-worlds-v2', ${JSON.stringify(JSON.stringify(entry))}); } })();`;
+    const pg = await startGame({ query: `?seed=${n}`, host: probeHost, modsDir: dir, init });
+    try {
+      const r = await pg.page.evaluate(() => {
+        const { player } = window.game;
+        return { at: window.__probe.at(player.pos[0], player.pos[2]), chunks: [...window.__probe.fromChunk] };
+      });
+      check(`Single Biome ${key}: api.world.biome at the spawn is '${key}'`, r.at === key, r.at);
+      check(`Single Biome ${key}: chunkGenerated sees only '${key}'`, r.chunks.length > 0 && r.chunks.every((k) => k === key), r.chunks.join(','));
+      check(`Single Biome ${key}: no page errors`, pg.errors.length === 0, pg.errors.slice(0, 3).join(' | '));
+    } finally { await pg.close(); }
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 summary();

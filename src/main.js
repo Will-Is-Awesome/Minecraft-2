@@ -1,5 +1,5 @@
 // Blockhaven — game loop, input, survival/creative rules, saving and UI glue.
-import { World, CS, WH, SEA, LIT, BIOME, BIOME_NAMES, EXTRA_ORES, keepDistance } from './world.js';
+import { World, CS, WH, LIT, BIOME_NAMES, EXTRA_ORES, keepDistance } from './world.js';
 import { WorkerPool } from './workers.js';
 import { packSection, buildSectionMesh, blockDefsForMesher } from './mesher.js';
 import { SH, NS } from './consts.js';
@@ -18,8 +18,9 @@ import { emit as emitModEvent, loadedMods, connectGame } from './modding.js';
 import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 import * as worlds from './worlds.js';
-import { normalizeGen } from './gensettings.js';
-import { SURFACE_BIOME_KEYS } from './biomes.js';
+import { normalizeGen, genLabel } from './gensettings.js';
+import { SURFACE_BIOME_KEYS, BIOME_KEYS, BIOMES, UNDER_NAMES } from './biomes.js';
+import { snowLine } from './terrain.js';
 import { liveSettings, onFullscreenChange, applyUiScale as applyUiScaleTo } from './window-settings.js';
 
 const DAY_LENGTH = 1200;
@@ -92,7 +93,7 @@ if (!save) {
 let selected = save?.selected ?? 0;
 let timeOfDay = save?.time ?? 0.03;
 const audio = new Audio();
-const weather = new Weather(save?.weather);
+const weather = new Weather(save?.weather, world.sea);
 const entities = new EntityManager(world, player, audio);
 
 // ---------- Spawning ----------
@@ -102,11 +103,28 @@ function findSpawn() {
 }
 
 let spawn = save?.spawn ?? findSpawn();
-function placeAtSpawn() {
-  world.ensure(Math.floor(spawn[0]) >> 4, Math.floor(spawn[1]) >> 4, LIT);
-  player.pos = [spawn[0], world.topSolidY(Math.floor(spawn[0]), Math.floor(spawn[1])) + 1.01, spawn[1]];
-  player.vel = [0, 0, 0];
+// Feet height for a spawn at column (x, z): on the ground (under a sky island, never on it), or,
+// where the ground is under water, in the top water block so the player starts swimming.
+function spawnY(x, z) {
+  const s = world.terrain.sample(x, z);
+  let y = s.island ? Math.min(s.island.base - 1, world.topSolidY(x, z)) : world.topSolidY(x, z);
+  while (y > 0 && !SOLID[world.getBlock(x, y, z)]) y--;
+  if (isWater(world.getBlock(x, y + 1, z))) {
+    let w = y + 1;
+    while (w < WH - 1 && isWater(world.getBlock(x, w + 1, z))) w++;
+    return w + 0.5;
+  }
+  return y + 1.01;
 }
+function spawnAt(px, pz) {
+  const x = Math.floor(px), z = Math.floor(pz);
+  world.ensure(x >> 4, z >> 4, LIT);
+  const y = spawnY(x, z);
+  player.pos = [px, y, pz];
+  player.vel = [0, 0, 0];
+  return y;
+}
+function placeAtSpawn() { spawnAt(spawn[0], spawn[1]); }
 if (save?.player) {
   const p = save.player;
   player.pos = [p.x, p.y, p.z];
@@ -803,7 +821,7 @@ function skyState() {
   };
 }
 
-const CLOUD_Y = SEA + 112, CLOUD_CELL = 12;
+const CLOUD_Y = world.sea + 112, CLOUD_CELL = 12;
 let cloudData = null, cloudKey = '';
 function buildClouds(t) {
   const drift = t * 1.2;
@@ -824,10 +842,19 @@ function buildClouds(t) {
   return cloudData;
 }
 
+function debugBiome(p) {
+  const x = Math.floor(p[0]), z = Math.floor(p[2]);
+  const under = UNDER_NAMES[world.terrain.under(x, Math.floor(p[1]), z)];
+  return BIOME_NAMES[world.biomeAt(x, z)] + (under ? ` (${under})` : '');
+}
+
 function precipitationType() {
-  const b = world.biomeAt(Math.floor(player.pos[0]), Math.floor(player.pos[2]));
-  if (b === BIOME.DESERT || b === BIOME.BADLANDS) return null;
-  if (b === BIOME.TUNDRA || b === BIOME.TAIGA || (b === BIOME.MOUNTAINS && player.pos[1] > SEA + 45)) return 'snow';
+  const x = Math.floor(player.pos[0]), z = Math.floor(player.pos[2]);
+  const precip = BIOMES[world.biomeAt(x, z)].precip;
+  if (precip === 'none') return null;
+  if (precip === 'snow') return 'snow';
+  // Rain turns to snow above the line where the generator starts snow cover.
+  if (player.pos[1] > world.sea + 30 && player.pos[1] > snowLine(world.sea, world.terrain.sample(x, z).temp)) return 'snow';
   return 'rain';
 }
 
@@ -988,10 +1015,10 @@ function frame(now) {
     const fl = world.getLight(Math.floor(p[0]), Math.floor(p[1] + 0.5), Math.floor(p[2]));
     $('debug').textContent =
       `${fps} fps\nXYZ ${p[0].toFixed(1)} ${p[1].toFixed(1)} ${p[2].toFixed(1)}\n` +
-      `biome ${BIOME_NAMES[world.biomeAt(Math.floor(p[0]), Math.floor(p[2]))]}  light sky ${fl.sky} block ${fl.block}\n` +
+      `biome ${debugBiome(p)}  light sky ${fl.sky} block ${fl.block}\n` +
       `chunks ${world.chunks.size}  creatures ${entities.mobs.length}  items ${entities.items.length}\n` +
       `time ${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}  weather ${weather.type} (${weather.amount.toFixed(2)})\n` +
-      `${player.mode}  seed ${seed}` + (hit && hit.block ? `\nlooking at ${BLOCKS[hit.block.id].name}` : hit && hit.mob ? `\nlooking at ${hit.mob.def.name}` : '');
+      `${player.mode}  seed ${seed}  ${genLabel(genSettings, genSettings.biomes?.length ? BIOME_NAMES[BIOME_KEYS.indexOf(genSettings.biomes[0])] : '')}` + (hit && hit.block ? `\nlooking at ${BLOCKS[hit.block.id].name}` : hit && hit.mob ? `\nlooking at ${hit.mob.def.name}` : '');
   }
   requestAnimationFrame(frame);
 }
@@ -1036,5 +1063,5 @@ window.game = {
   get state() { return state; }, get ready() { return ready; },
   get difficulty() { return difficulty; },
   setTime: (t) => { timeOfDay = t; },
-  breakBlock, placeAtSpawn,
+  breakBlock, placeAtSpawn, spawnAt,
 };

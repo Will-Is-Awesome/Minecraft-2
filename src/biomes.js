@@ -85,7 +85,15 @@ const freezeDeep = (o) => { Object.values(o).forEach((v) => { if (v && typeof v 
 /** Display names by id. */
 export const BIOME_NAMES = Object.freeze(ORDER.map((k) => DATA[k][0]));
 /** Keys by id (lower case, underscores), as mods see them through api.world.biome(). */
-export const BIOME_KEYS = Object.freeze(BIOME_NAMES.map((n) => n.toLowerCase().replace(/ /g, '_')));
+// An explicit list: mods depend on these strings, so a display name can change without them.
+export const BIOME_KEYS = Object.freeze([
+  'ocean', 'plains', 'forest', 'birch_forest', 'taiga', 'tundra', 'desert', 'badlands', 'mountains',
+  'deep_ocean', 'warm_reef', 'frozen_ocean', 'river', 'beach', 'meadow', 'redwood_rainforest', 'swamp', 'savanna',
+  'shrubland', 'salt_flats', 'rainforest', 'mangrove_coast', 'glacier', 'alpine_peaks', 'highland_steppe',
+  'skyglass_spires', 'glowcap_hollow', 'ashlands', 'amber_woods', 'petrified_forest', 'skyreach',
+]);
+/** Display names of the underground biomes, by UNDER id ('' for none). */
+export const UNDER_NAMES = Object.freeze(['', 'Crystal Caverns', 'Mossy Hollows', 'Ember Depths']);
 /** Biomes a world can be limited to (Single Biome, Custom). */
 export const SURFACE_BIOME_KEYS = BIOME_KEYS;
 /** Per-biome definition, by id. */

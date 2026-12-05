@@ -76,6 +76,9 @@ function nearest(table, t, h, out) {
 
 const pack565 = (r, g, b) => ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
 
+/** Height of the snow line at a temperature (-1..1): the generator's snow cover and the weather's snow both use it. */
+export const snowLine = (sea, temp) => sea + 110 + 80 * temp;
+
 export class Terrain {
   constructor(seed, settings) {
     const s = normalizeGen(settings, BIOME_KEYS);
@@ -296,10 +299,12 @@ export class Terrain {
   findSpawn() {
     const sea = this.sea;
     let x = 0, z = 0, dx = 1, dz = 0, run = 1, left = 1, turns = 0;
-    let best = [0, 0], bestH = -Infinity;
+    let best = [0, 0], bestH = -Infinity, land = null;
     for (let i = 0; i < 8000; i++) {
       const s = this.sample(x * 8, z * 8);
       if (BIOMES[s.biome].spawnable && s.river === 0 && s.height >= sea + 2 && s.height <= sea + 40) return [x * 8, z * 8];
+      // Failing a spawnable biome (a desert world), the first dry, low-lying column will do.
+      if (!land && s.river === 0 && !s.island && s.height >= sea + 2 && s.height <= sea + 40 && !WATER.has(s.biome)) land = [x * 8, z * 8];
       if (s.height > bestH) { bestH = s.height; best = [x * 8, z * 8]; }
       x += dx; z += dz;
       if (--left === 0) {
@@ -308,6 +313,6 @@ export class Terrain {
         left = run;
       }
     }
-    return best;
+    return land || best;
   }
 }

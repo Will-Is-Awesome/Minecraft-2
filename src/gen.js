@@ -11,7 +11,7 @@ import { B, isWater, STONE_FAMILY } from './blocks.js';
 import { ColumnStore } from './sections.js';
 import { CS, WH, SH, SECTION_LEN, idx } from './consts.js';
 import { BIOME, BIOME_NAMES, BIOMES, UNDER, SURFACE_BIOME_KEYS } from './biomes.js';
-import { Terrain } from './terrain.js';
+import { Terrain, snowLine } from './terrain.js';
 import { normalizeGen } from './gensettings.js';
 
 // The biome ids and names live in biomes.js; re-exported for existing imports.
@@ -193,7 +193,7 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
     const temp = bil(a.temp, b.temp, c.temp, e.temp, fx, fz);
     const def = BIOMES[biome];
     const icy = ICY.has(biome) || temp < -0.6;
-    const snowY = sea + 110 + 80 * temp;
+    const snowY = snowLine(sea, temp);
     const ash = biome === BIOME.ASHLANDS;
 
     solidCol(lx, lz, H - 1, sol);

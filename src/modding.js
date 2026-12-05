@@ -7,7 +7,8 @@
 // Full documentation: the Minecraft-2-Modding-Support repository (docs/api.md).
 import { B, BLOCKS, FLOW_BASE, defineBlock, refreshBlockTables, isBlockId, MOD_HIGH_BLOCK_IDS, VANILLA_TILES } from './blocks.js';
 import { I, ITEMS, RECIPES, CREATIVE_ITEMS } from './items.js';
-import { EXTRA_ORES, GEN_HOOKS, BIOME_NAMES } from './world.js';
+import { EXTRA_ORES, GEN_HOOKS } from './world.js';
+import { BIOME_KEYS } from './biomes.js';
 import { blockDrops } from './blocks.js';
 import { EXTRA_TILES, TILE, MAX_TILE } from './textures.js';
 import { modStoreKey } from './worlds.js';
@@ -332,7 +333,7 @@ function createApi(mod, base, pending) {
       dropItem: (x, y, z, ref, count = 1) => need().entities.spawnItem(resolve(ref), count | 0, x, y, z),
       /** Height of the highest solid block in a column. */
       topY: (x, z) => need().world.topSolidY(fl(x), fl(z)),
-      /** Biome name: ocean, plains, forest, birch_forest, taiga, tundra, desert, badlands, mountains. */
+      /** Biome key, one of the 31 in BIOME_KEYS (biomes.js): ocean, plains, forest, ..., skyreach. */
       biome: (x, z) => biomeKey(need().world.biomeAt(fl(x), fl(z))),
       light: (x, y, z) => need().world.getLight(fl(x), fl(y), fl(z)),
       /** Time of day, 0..1: 0 = sunrise, 0.25 = noon, 0.5 = sunset, 0.75 = midnight. */
@@ -432,7 +433,7 @@ function resolve(ref) {
   throw new Error(`Unknown block/item "${ref}"`);
 }
 
-const biomeKey = (b) => (BIOME_NAMES[b] || 'plains').toLowerCase().replace(/ /g, '_');
+const biomeKey = (b) => BIOME_KEYS[b] || 'plains';
 function nameOf(id) {
   for (const [k, v] of names) if (v === id) return k;
   for (const k in B) if (B[k] === id) return k;
