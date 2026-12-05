@@ -11,17 +11,18 @@ The work ships in sections, each as a snapshot (2.5.0-snapshot.N), so bugs are f
 1. World height of 512 blocks.
 2. A new world generator with much more variety: about 30 biomes, covering every major real-world biome plus several invented ones.
 3. World types to choose from when creating a world, plus a Custom type with adjustable generation settings.
-4. Far more blocks and items in the base game (target: about 250 blocks and 150 items, up from 38 and 19).
+4. Far more blocks and items in the base game (target: about 280 blocks and 200 items, up from 38 and 19).
 5. Grid crafting: 2×2 in the inventory, 3×3 at a crafting table.
 6. More ores, and a furnace that smelts items into other items.
-7. Achievements.
-8. Mod API 1.3 so mods can use all of the above, and existing mods keep loading.
+7. Armor, farming, doors and buckets (asked for by the owner after the first draft).
+8. Achievements, per world and across all worlds.
+9. Mod API 1.3 so mods can use all of the above, and existing mods keep loading.
 
 ## Non-goals
 
 - Moving off Electron or rewriting in another language. Decided: stay. The limit today is single-threaded work, which this update fixes with background threads.
 - Opening worlds from 2.4 or earlier. Decided by the owner: they are left behind.
-- Multiplayer, armor, farming, doors, villages and new mobs. Candidates for later updates.
+- Multiplayer, villages, new mobs, animal breeding, fences and redstone-like machines. Candidates for later updates.
 - Raising the block id limit past 65,536 (the "unlimited ids" idea). Section storage below makes it easier later; it is not done now.
 
 ## Anti-goals
@@ -122,6 +123,7 @@ The type and settings are saved with the world, shown in the Worlds list, and ca
 - Plants: more flowers, ferns, reeds, cactus variants, mushrooms, vines-as-cross plants, coral.
 - Building and colour: bricks, glass and 12 stained glass colours, 12 terracotta colours, lamps, lanterns.
 - Functional: crafting table, furnace, chest (27 slots; reuses the furnace's container screen).
+- Lava: a second fluid, new in 2.5. It flows slower and less far than water, gives light, and burns the player. Where lava and water meet, the lava turns to basalt (flowing) or obsidian-like "emberglass" (source).
 
 **Ores and tiers.** Depth is measured below sea level (192).
 
@@ -141,11 +143,11 @@ Ores drop raw ore (metals) or the gem itself. Raw metals must be smelted.
 
 The y values in this document assume sea level 192. Everything underground is anchored to sea level as a fraction of the depth below it: ore bands, stone layers and cave kinds all scale when a Custom world changes the sea level, so every ore exists in every world. Above the sea, heights are offsets from sea level, capped 16 below the world top.
 
-Tool tiers: wood → stone → copper → bronze → iron → skyglass → emberforged, each for pickaxe, axe, shovel and sword, plus a hoe-less set (no farming yet). Higher ores need a high enough pickaxe.
+Tool tiers: wood → stone → copper → bronze → iron → skyglass → emberforged, each for pickaxe, axe, shovel, sword and hoe. Higher ores need a high enough pickaxe.
 
 Tier numbers change (wood 1, stone 2, copper 3, bronze 4, iron 5, skyglass 6, emberforged 7). Mods written for the old numbers must keep their meaning: for mods declaring `modApi` below 1.3, tier 3 on a tool or block is read as skyglass (6); 1 and 2 are unchanged.
 
-**Items (about 150):** raw ores, ingots, gems, the tool sets, charcoal, bricks, clay balls, buckets are *not* included; foods from new plants and the campfire-free furnace; sticks, string-free crafting parts (rods, plates) kept minimal.
+**Items (about 200):** raw ores, ingots, gems, the tool sets, charcoal, bricks, clay balls, hide and leather, and the armor, seeds, crops, foods and buckets from section 5. Intermediate crafting parts are kept minimal.
 
 Note: the Deepvein Ores mod adds its own copper, tin, silver and bronze. Mod names are namespaced so nothing clashes, but they will duplicate vanilla. Updating the mods is separate work after 2.5.
 
@@ -159,16 +161,44 @@ Note: the Deepvein Ores mod adds its own copper, tin, silver and bronze. Mod nam
 - Furnace and chest contents are saved with the world. Breaking one drops its contents.
 - Existing vanilla recipes are redrawn as grid patterns.
 
-### Section 5: achievements (snapshot 5)
+### Section 5: armor, farming, doors and buckets (snapshot 5)
 
-- About 40, in five groups: Getting Started, Mining and Smelting, Exploring (biomes, depth, height), Building, Survival.
+**Armor**
+- Four slots beside the inventory: helmet, chestplate, leggings, boots.
+- Six sets: leather, copper, bronze, iron, skyglass, emberforged. Leather comes from hide, a new drop from deer.
+- Each piece adds armor points, shown as a row of shields above the hearts. Armor points reduce damage from mobs, falls and lava by a percentage (a full emberforged set: about 80%); they do not reduce drowning or hunger damage.
+- Pieces wear out with damage taken. The game is first-person with no player model, so armor is seen in the inventory and HUD only.
+
+**Farming**
+- A hoe turns dirt or grass into farmland. Farmland within 4 blocks of water is wet; crops grow faster on wet farmland and need light.
+- Crops, each with visible growth stages: wheat, carrots, potatoes, tomatoes, pumpkins and flax. Wild versions appear in fitting biomes; breaking tall grass sometimes drops wheat seeds.
+- Harvest gives the crop plus seeds. Foods: bread, baked potato, roasted carrot, tomato soup, pumpkin pie. Flax gives fibre for string-like uses (leather armor stitching, later items).
+- Jumping on farmland turns it back to dirt.
+- Note: the Hearthside Kitchen mod also adds wheat and tomatoes; same duplication as the ores.
+
+**Doors, trapdoors and ladders**
+- A door for each of the eight wood species plus an iron door: two blocks tall, thin, opens and closes on right-click with a sound, hinge side picked from where it's placed. Iron doors are stronger but open by hand too (there is no wiring system).
+- Trapdoors (one per wood species): a hatch that flips between flat and upright.
+- Ladders (my addition, since the world is now 512 tall): climbable, placed on the side of a block.
+- New block shapes for these: door panel, trapdoor, ladder, each with matching hitbox and collision, and an open/closed state saved with the world.
+
+**Buckets**
+- An iron bucket picks up a water or lava source block and places it again. Buckets stack empty (16), not full.
+- A lava bucket is the longest-burning furnace fuel and returns the empty bucket.
+- Water placed from a bucket wets farmland like natural water.
+
+### Section 6: achievements (snapshot 6)
+
+- About 50, in six groups: Getting Started, Mining and Smelting, Exploring (biomes, depth, height), Building, Farming and Cooking, Survival (including armor).
 - Per world (my call: they track that world's journey). They unlock only while the player is in Survival; nothing unlocks while in Creative. Switching modes is still allowed and earlier achievements are kept.
+- **Across all worlds (asked for by the owner):** the game also keeps one overall record for the installation. An **Achievements** button on the title screen opens a screen listing every achievement as either earned (with the world it was first earned in and the date) or never earned, with a total such as "23 of 50". The record is a union: earning something in any world marks it earned overall, and deleting a world does not remove it. Mod achievements are listed while that mod is loaded. It is stored outside any world (desktop: `achievements.json` in the data folder; browser: localStorage).
+- In a world, the Achievements screen shows that world's progress, and marks achievements already earned in another world with a small "earned elsewhere" tag.
 - A toast appears at the top when one unlocks, with a sound. An Achievements screen, opened from the pause menu and a key (default J), shows all of them; locked ones show their hint, a few are hidden until earned.
-- Triggers come from game events: item obtained, block placed/broken, recipe crafted, item smelted, biome entered, height/depth reached, mob defeated, distance travelled.
+- Triggers come from game events: item obtained, block placed/broken, recipe crafted, item smelted, crop harvested, armor worn, biome entered, height/depth reached, mob defeated, distance travelled.
 
-### Section 6: mod API 1.3 and docs (snapshot 6, then release)
+### Section 7: mod API 1.3 and docs (snapshot 7, then release)
 
-- New in the API: shaped recipes (`pattern` + `key`), smelting recipes, fuels, block shapes `slab` and `stairs`, achievements (register and grant), read-only `api.world.height` and `api.world.seaLevel`, biome lookups by name, and a `craft`/`smelt` event.
+- New in the API: shaped recipes (`pattern` + `key`), smelting recipes, fuels, block shapes `slab` and `stairs`, armor items, crops (growth stages and drops), achievements (register and grant), read-only `api.world.height` and `api.world.seaLevel`, biome lookups by name, and a `craft`/`smelt` event.
 - **Existing mods keep loading:**
   - Old `{ output, inputs }` recipes become shapeless grid recipes (table needed when they use more than four items).
   - Ore `minY`/`maxY` from mods declaring `modApi` below 1.3 are shifted by +144 (the sea-level change), so "y 4–40" still means "deep".
@@ -180,7 +210,7 @@ Note: the Deepvein Ores mod adds its own copper, tin, silver and bronze. Mod nam
 
 ## Order and releases
 
-Sections ship in the order above, one snapshot each, each through its own PR. A section can take more than one snapshot if testing finds problems. 2.5.0 is released after section 6.
+Sections ship in the order above, one snapshot each, each through its own PR. A section can take more than one snapshot if testing finds problems. 2.5.0 is released after section 7.
 
 ## Left to the builder
 
@@ -196,7 +226,9 @@ Sections ship in the order above, one snapshot each, each through its own PR. A 
 - Sea level 192.
 - 16³ sections with palette storage; worker pool.
 - The biome list, tree species, structures and world type list.
-- Slabs, stairs, saplings and chests are in; armor, farming, doors and buckets are out.
+- Slabs, stairs, saplings, chests, trapdoors and ladders are in. (Armor, farming, doors and buckets are in by the owner's decision.)
+- Lava as a second fluid; the armor sets and how armor reduces damage; the crop list.
+- The overall achievements record is per installation, lists where and when each was first earned, and survives deleting a world.
 - Ore list, depths and tool tiers, including the new Emberstone tier.
 - Recipe discovery in the recipe book.
 - Achievements are per world and only unlock in Survival.
