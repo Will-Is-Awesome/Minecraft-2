@@ -5,6 +5,7 @@ import { BIOME, BIOMES, BIOME_KEYS, UNDER } from '../../src/biomes.js';
 import { normalizeGen } from '../../src/gensettings.js';
 import { mulberry32 } from '../../src/noise.js';
 import { WH } from '../../src/consts.js';
+import { readFileSync } from 'node:fs';
 
 const SEED = 12345;
 const OCEANS = new Set([BIOME.OCEAN, BIOME.DEEP_OCEAN, BIOME.WARM_REEF, BIOME.FROZEN_OCEAN]);
@@ -53,7 +54,7 @@ const sameSample = (a, b) => a.height === b.height && a.biome === b.biome && a.t
 test('terrain: deterministic for a seed; another seed differs', () => {
   const a = make({ type: 'standard' }), b = make({ type: 'standard' }), c = make({ type: 'standard' }, 999);
   const rnd = mulberry32(7);
-  let differ = 0;
+  let differ = 0, heightDiffer = 0, biomeDiffer = 0;
   for (let i = 0; i < 500; i++) {
     const x = Math.floor((rnd() - 0.5) * 20000), z = Math.floor((rnd() - 0.5) * 20000);
     const sa = a.sample(x, z);
@@ -62,9 +63,14 @@ test('terrain: deterministic for a seed; another seed differs', () => {
     assert.ok(sa.biome >= 0 && sa.biome < 31 && Number.isInteger(sa.biome));
     assert.ok(sameSample(sa, b.sample(x, z)), `sample differs at ${x},${z}`);
     assert.deepEqual(a.tint(x, z), b.tint(x, z));
-    if (!sameSample(sa, c.sample(x, z))) differ++;
+    const sc = c.sample(x, z);
+    if (!sameSample(sa, sc)) differ++;
+    if (sa.height !== sc.height) heightDiffer++;
+    if (sa.biome !== sc.biome) biomeDiffer++;
   }
   assert.ok(differ > 450, `only ${differ}/500 differ between seeds`);
+  assert.ok(heightDiffer > 450, `only ${heightDiffer}/500 heights differ between seeds`);
+  assert.ok(biomeDiffer > 250, `only ${biomeDiffer}/500 biomes differ between seeds`);
 });
 
 test('terrain: Standard has all 31 biomes in sensible shares', () => {
@@ -256,4 +262,51 @@ test('terrain: underground biomes', () => {
   let e = 0;
   for (let z = -HALF; z < HALF; z += 64) for (let x = -HALF; x < HALF; x += 64) if (deep.under(x, 40, z) === UNDER.EMBER_DEPTHS) e++;
   assert.ok(e > 0, 'ember depths scale with sea level');
+});
+
+test('terrain: results do not depend on call order or caches', () => {
+  const rnd = mulberry32(21);
+  const pts = Array.from({ length: 300 }, () => [Math.floor((rnd() - 0.5) * 30000), Math.floor((rnd() - 0.5) * 30000), Math.floor(rnd() * 200)]);
+  const warm = make({ type: 'standard' });
+  const first = pts.map(([x, z, y]) => [warm.sample(x, z), warm.tint(x, z), warm.under(x, y, z)]);
+  // warm the caches further, out of order
+  for (const [x, z, y] of pts) { warm.tint(z, x); warm.under(x + 1, y, z); }
+  const fresh = make({ type: 'standard' });
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const [x, z, y] = pts[i];
+    assert.deepEqual([fresh.under(x, y, z), fresh.tint(x, z), fresh.sample(x, z)], [first[i][2], first[i][1], first[i][0]]);
+    assert.deepEqual(warm.sample(x, z), first[i][0]);
+    assert.deepEqual(warm.tint(x, z), first[i][1]);
+    assert.equal(warm.under(x, y, z), first[i][2]);
+  }
+});
+
+test('terrain: neighbouring columns differ by at most 8 in every world type and at the custom limits', () => {
+  const configs = [{ type: 'standard' }, { type: 'large_biomes' }, { type: 'towering' }, { type: 'archipelago' },
+    { type: 'single_biome', biomes: ['desert'] }, { type: 'single_biome', biomes: ['deep_ocean'] },
+    { type: 'custom', biomeSize: 0.25 }, { type: 'custom', biomeSize: 4 }, { type: 'custom', heightScale: 2 },
+    { type: 'custom', sea: 64, heightScale: 2 }, { type: 'custom', sea: 320, heightScale: 2 },
+    { type: 'custom', heightScale: 2, roughness: 2, biomeSize: 0.25 }];
+  for (const cfg of configs) {
+    const t = make(cfg);
+    const rnd = mulberry32(17);
+    for (let i = 0; i < 3000; i++) {
+      const x = Math.floor((rnd() * 2 - 1) * 200000), z = Math.floor((rnd() * 2 - 1) * 200000);
+      const h = t.sample(x, z).height;
+      const d = Math.max(Math.abs(t.sample(x + 1, z).height - h), Math.abs(t.sample(x, z + 1).height - h));
+      assert.ok(d <= 8, `${JSON.stringify(cfg)}: step ${d.toFixed(2)} at ${x},${z}`);
+    }
+  }
+});
+
+test('terrain: generation maths uses only exactly specified Math functions', () => {
+  // exp, log, pow, trig and friends may differ in the last bit between engines; sqrt,
+  // floor, abs, min, max, round, imul, fround, sign and trunc are exact.
+  const banned = /Math\.(exp|expm1|log|log1p|log2|log10|pow|cbrt|hypot|sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|random)\b/;
+  for (const f of ['terrain.js', 'noise.js']) {
+    const src = readFileSync(new URL(`../../src/${f}`, import.meta.url), 'utf8');
+    const m = src.match(banned);
+    assert.equal(m, null, `${f} calls ${m && m[0]}`);
+    assert.ok(!/[^*]\*\*[^*]/.test(src.replace(/\/\*[\s\S]*?\*\//g, '')), `${f} uses the ** operator`);
+  }
 });

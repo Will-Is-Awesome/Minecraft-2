@@ -16,7 +16,10 @@ const smooth = (a, b, x) => {
   const t = clamp((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 };
-const softplus = (u, k) => (u > 8 * k ? u : k * Math.log1p(Math.exp(u / k)));
+// Arithmetic-only curves (no exp/log/tanh, whose last bit differs between engines):
+// a smooth max(0, u) that is exact outside +-k, and an easing toward a ceiling.
+const smoothPos = (u, k) => (u >= k ? u : u <= -k ? 0 : (u + k) * (u + k) / (4 * k));
+const ease = (u) => u / Math.sqrt(1 + u * u);
 
 // Continental curve: continentalness -> height offset from sea level. Offsets below the
 // sea are for sea level 192 and scale with the world's sea level.
@@ -84,8 +87,14 @@ export class Terrain {
     this.nTemp = new Noise(sub(4)); this.nHum = new Noise(sub(5)); this.nWeird = new Noise(sub(6));
     this.nRiver = new Noise(sub(7)); this.nDet = new Noise(sub(8)); this.nIsle = new Noise(sub(9));
     this.nUnder = new Noise(sub(10));
-    // Horizontal zoom: frequencies are divided by biomeSize.
+    // Horizontal zoom: frequencies are divided by biomeSize. Terrain shape (continents,
+    // mountains, rivers, islands) is never zoomed in past Standard, so small biomes do not
+    // make the ground steeper: climate and weirdness use z, terrain uses zt.
     this.z = 1 / s.biomeSize;
+    this.zt = 1 / Math.max(1, s.biomeSize);
+    // Taller worlds get wider mountains and ridges so their slopes stay walkable.
+    this.wide = Math.sqrt(Math.max(1, s.heightScale));
+    this.ridgeK = 2.4 / this.wide;
     this.seaScale = s.sea / 192;
     // Allowed biomes.
     this.allowed = null;
@@ -114,7 +123,7 @@ export class Terrain {
   }
 
   sample(x, z) {
-    const s = this.settings, sea = this.sea, f = this.z;
+    const s = this.settings, sea = this.sea, f = this.zt, fb = this.z;
     const [temp, hum] = this.climate(x, z);
     if (s.flat) return { height: sea, biome: B.PLAINS, temp, hum, river: 0, amp: 0, island: null };
     const hs = s.heightScale;
@@ -135,13 +144,21 @@ export class Terrain {
     const e = (1.5 * e2 + 0.25 * ne.noise2(ex * 4, ez * 4)) / 1.75 * 1.75;
     const eLow = e2 * 1.75;
     const r = this.nPv.fbm2(x * f / 1300 + 14.1, z * f / 1300 + 70.3, 2);
-    const ridge = 1 - Math.min(1, (Math.sqrt(r * r + 0.0016) - 0.04) * 2.4);
+    const ridge = 1 - Math.min(1, (Math.sqrt(r * r + 0.0016) - 0.04) * this.ridgeK);
     const peaks = ridge * ridge;
     const det = this.nDet.fbm2(x / 120 + 0.5, z / 120 - 0.5, 3);
 
     // Height from continuous fields.
     let off = contCurve(c);
-    const mask = smooth(-0.15, 0.55, cLow) * smooth(0.45, -0.45, eLow);
+    // Mountain mask from the smooth fields. In taller worlds (heightScale > 1) it is read
+    // from a wider-spread copy of them, so ranges grow wider as they grow taller.
+    let cm = cLow, em = eLow;
+    if (this.wide > 1) {
+      const w = f / (this.wide * 1900), v = f / (this.wide * 1150);
+      cm = nc.fbm2(x * w + 3.3, z * w - 8.8, 2) * 1.9 + 0.08 + s.landBias * 1.4;
+      em = ne.fbm2(x * v - 21.4, z * v + 5.6, 2) * 1.75;
+    }
+    const mask = smooth(-0.15, 0.55, cm) * smooth(0.45, -0.45, em);
     const inland = smooth(COAST - 0.05, COAST + 0.25, c);
     // Land rises with continentalness (less where erosion is high); mountains and hills
     // rise from wherever the smooth fields put them, so a range can meet the sea in cliffs.
@@ -149,7 +166,7 @@ export class Terrain {
     up *= hs;
     if (off < 0) off *= this.seaScale;
     let h = sea + Math.min(off, 0) + up + det * s.roughness * (1.5 + 3.5 * inland + 4 * mask);
-    if (h > SOFT) h = SOFT + (CAP - SOFT) * Math.tanh((h - SOFT) / (CAP - SOFT));
+    if (h > SOFT) h = SOFT + (CAP - SOFT) * ease((h - SOFT) / (CAP - SOFT));
     const hl = h;  // land height before rivers and biome offsets
 
     // Rivers: a channel along the zero line of the river noise, narrowing with altitude.
@@ -164,8 +181,8 @@ export class Terrain {
         const rw = 0.03 * (1 - 0.6 * smooth(sea + 5, sea + 60, hl));
         const floor = sea - 3 + 4 * smooth(0, rw, a);
         const diff = Math.max(0, h - floor);
-        const cut = Math.max(0, diff - softplus(diff - RIVER_CUT, 4)) * fade;
-        const vw = 0.015 + 0.0045 * cut;
+        const cut = Math.max(0, diff - smoothPos(diff - RIVER_CUT, 4)) * fade;
+        const vw = 0.015 + 0.006 * cut;
         if (a < rw + vw) {
           h -= cut * (1 - smooth(rw, rw + vw, a));
           river = clamp(1 - a / rw, 0, 1) * fade * (1 - smooth(sea + 75, sea + 90, hl));
@@ -186,29 +203,32 @@ export class Terrain {
     else if (hl < sea + 3.5 && c < COAST + 0.1 && river < 0.2) {
       biome = temp > 0.33 && hum > 0.05 ? B.MANGROVE_COAST : B.BEACH;
     } else {
-      const weird = this.nWeird.fbm2(x * f / 950 + 88.1, z * f / 950 - 41.7, 2) * 1.75;
+      const weird = this.nWeird.fbm2(x * fb / 950 + 88.1, z * fb / 950 - 41.7, 2) * 1.75;
       nearWeird = smooth(WEIRD - 0.1, WEIRD, weird);
       biome = nearest(weird > WEIRD ? INVENTED : NORMAL, temp, hum, this.tmp);
       margin = this.tmp.margin;
     }
 
-    // Per-biome height character, blended by a weight that falls to 0 at the biome's border.
+    // Per-biome height character, blended by a weight that falls to 0 at the biome's border,
+    // near the weirdness switch, on low coast (where Beach begins) and toward river channels.
     if (margin > 0 && (biome === B.SWAMP || biome === B.SALT_FLATS || biome === B.BADLANDS)) {
-      const w = smooth(0, 0.25, margin) * (1 - smooth(sea + 8, sea + 40, hl)) * (1 - nearWeird);
+      const w = smooth(0, 0.25, margin) * (1 - smooth(sea + 8, sea + 40, hl)) * (1 - nearWeird) *
+        smooth(sea + 3.5, sea + 9, hl) * (1 - smooth(0, 0.2, river));
       if (w > 0) {
         if (biome === B.BADLANDS) {
           const q = h / 7, fl = Math.floor(q);
           h += ((fl + smooth(0.25, 0.75, q - fl)) * 7 - h) * w;
         } else {
+          // Flatten downward only, so a channel or hollow is never filled in.
           const target = sea + 1 + det * (biome === B.SWAMP ? 1.5 : 0.4);
-          h += (target - h) * w;
+          if (h > target) h += (target - h) * w;
         }
       }
     }
 
     // Worlds without water or without land.
-    if (this.noWater) h = sea + 4 + softplus(h - sea - 4, 4) + det;
-    else if (this.noLand) { const t = sea - 8 * this.seaScale; h = t - softplus(t - h, 4) + det; }
+    if (this.noWater) h = sea + 4 + smoothPos(h - sea - 4, 4) + det;
+    else if (this.noLand) { const t = sea - 8 * this.seaScale; h = t - smoothPos(t - h, 4) + det; }
     h = clamp(h, 2, CAP);
 
     // Sky island over land.

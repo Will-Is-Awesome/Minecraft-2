@@ -1,12 +1,13 @@
 // Draws a world's biomes and heights as a PNG, side by side, for checking the generator.
 //   node tools/biome-map.mjs --seed 1 --type standard --size 4096 --step 8 --out map.png
-// Optional: --biomes desert,plains (Single Biome / Custom), --x 0 --z 0 (centre), --stats.
+// --out is required. Optional: --biomes desert,plains (Single Biome / Custom), --x 0 --z 0 (centre), --stats.
 // Writes the PNG with zlib from Node's standard library.
 import { writeFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { Terrain } from '../src/terrain.js';
 import { BIOME_KEYS, BIOME_NAMES } from '../src/biomes.js';
 import { normalizeGen } from '../src/gensettings.js';
+import { WH } from '../src/consts.js';
 
 const args = {};
 for (let i = 2; i < process.argv.length; i++) {
@@ -21,7 +22,12 @@ const seed = Number(args.seed ?? 1) >>> 0;
 const type = args.type ?? 'standard';
 const size = Number(args.size ?? 4096), step = Number(args.step ?? 8);
 const cx = Number(args.x ?? 0), cz = Number(args.z ?? 0);
-const out = args.out ?? 'map.png';
+if (typeof args.out !== 'string') {
+  console.error('usage: node tools/biome-map.mjs --out FILE.png [--seed 1] [--type standard] [--size 4096] [--step 8]\n' +
+    '       [--biomes a,b] [--x 0 --z 0] [--sea N --heightScale N ...] [--stats]');
+  process.exit(2);
+}
+const out = args.out;
 const input = { type };
 if (args.biomes) input.biomes = String(args.biomes).split(',');
 for (const k of ['sea', 'heightScale', 'roughness', 'biomeSize', 'tempBias', 'humBias', 'landBias']) if (args[k] !== undefined) input[k] = Number(args[k]);
@@ -54,7 +60,7 @@ for (let j = 0; j < n; j++) {
     // Height map: water blue by depth, land grey by height, islands tinted pink.
     let hc;
     if (s.height < settings.sea) { const d = Math.min(1, (settings.sea - s.height) / 80); hc = [20, 60 - 40 * d, 200 - 120 * d]; }
-    else { const g = Math.round(40 + 215 * Math.min(1, (s.height - settings.sea) / (512 - 40 - settings.sea))); hc = [g, g, g]; }
+    else { const g = Math.round(40 + 215 * Math.min(1, (s.height - settings.sea) / (WH - 40 - settings.sea))); hc = [g, g, g]; }
     if (s.river > 0.5) hc = [60, 120, 255];
     if (s.island) hc = [Math.min(255, hc[0] + 80), hc[1], Math.min(255, hc[2] + 60)];
     img.set(hc.map(Math.round), row + (n + 4 + i) * 3);
