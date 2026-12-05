@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { generateColumn, oreY, scaleY } from '../../src/gen.js';
 import { runJob, WorkerPool } from '../../src/workers.js';
 import { Terrain } from '../../src/terrain.js';
-import { BIOME } from '../../src/biomes.js';
+import { BIOME, UNDER } from '../../src/biomes.js';
 import { B, isWater, STONE_FAMILY } from '../../src/blocks.js';
 import { idx, NS, WH } from '../../src/consts.js';
 import { ColumnStore } from '../../src/sections.js';
@@ -185,6 +185,28 @@ test('no flooded caves: no water cell has air beside or below it underground', (
   assert.equal(bad, 0);
 });
 
+test('no flooded caves across chunk edges: no air beside water in the neighbouring chunk', () => {
+  let bad = 0, pairs = 0, edgeWater = 0;
+  const isAir = (b) => b === B.AIR;
+  for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) {
+    const a = at(i, j).cells;
+    for (const [di, dj] of [[1, 0], [0, 1]]) {
+      if (i + di > 7 || j + dj > 7) continue;
+      const b = at(i + di, j + dj).cells;
+      pairs++;
+      for (let y = 2; y < 192 - 8; y++) for (let k = 0; k < 16; k++) {
+        // a's x = 15 (or z = 15) meets b's x = 0 (or z = 0).
+        const ia = di ? idx(15, y, k) : idx(k, y, 15), ib = di ? idx(0, y, k) : idx(k, y, 0);
+        if (isWater(a[ia])) { edgeWater++; if (isAir(b[ib])) bad++; }
+        if (isWater(b[ib])) { edgeWater++; if (isAir(a[ia])) bad++; }
+      }
+    }
+  }
+  assert.equal(pairs, 112);
+  assert.ok(edgeWater > 100, `${edgeWater} deep water cells on chunk edges`);
+  assert.equal(bad, 0);
+});
+
 const count = (cols, id) => { let n = 0; for (const c of cols) for (const b of c.cells) if (b === id) n++; return n; };
 
 test('ores follow oreRichness', () => {
@@ -245,8 +267,8 @@ test('a chunk far from the origin generates', () => {
 
 test('each underground biome dresses its caves', () => {
   // Pinned: chunks of SEED's world where each marker occurs below the surface.
-  const where = { [B.CAVE_CRYSTAL]: CRYSTAL_AT, [B.MOSS]: MOSS_AT, [B.MAGMA]: MAGMA_AT };
-  for (const id of [B.CAVE_CRYSTAL, B.MOSS, B.MAGMA]) {
+  const where = { [B.CAVE_CRYSTAL]: CRYSTAL_AT, [B.MOSS]: MOSS_AT };
+  for (const id of [B.CAVE_CRYSTAL, B.MOSS]) {
     const [cx, cz] = where[id];
     const c = gen(cx, cz);
     let n = 0;
@@ -257,6 +279,61 @@ test('each underground biome dresses its caves', () => {
 // Found by searching chunks -12..11 around the origin (crystal, magma) and a humid area
 // near (1800, -4000) for Mossy Hollows, which the dry land around the origin lacks.
 const CRYSTAL_AT = [-11, 5], MOSS_AT = [114, -253], MAGMA_AT = [6, -2];
+
+test('Ember Depths turn the rock around their caves to basalt and magma', () => {
+  // Rock beside carved cave air below y 30: in Ember Depths nearly all of it is basalt or
+  // magma; at the same depth outside them only pockets and chamber floors are.
+  const T = new Terrain(SEED, STD);
+  const stat = { in: [0, 0], out: [0, 0] };
+  for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+    const [cx, cz] = [MAGMA_AT[0] + dx, MAGMA_AT[1] + dz];
+    const c = gen(cx, cz), d = c.cells;
+    for (let y = 9; y < 29; y++) for (let lz = 1; lz < 15; lz++) for (let lx = 1; lx < 15; lx++) {
+      if (d[idx(lx, y, lz)] !== B.AIR) continue;
+      const s = T.under(cx * 16 + lx, y, cz * 16 + lz) === UNDER.EMBER_DEPTHS ? stat.in : stat.out;
+      for (const [ax, ay, az] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+        const b = d[idx(lx + ax, y + ay, lz + az)];
+        if (!STONE_FAMILY[b] && b !== B.MAGMA) continue;
+        s[0]++;
+        if (b === B.BASALT || b === B.MAGMA) s[1]++;
+      }
+    }
+  }
+  const fin = stat.in[1] / stat.in[0], fout = stat.out[1] / stat.out[0];
+  assert.ok(stat.in[0] > 200 && stat.out[0] > 200, `rock cells beside caves: ${stat.in[0]} in, ${stat.out[0]} out`);
+  assert.ok(fin > 0.9, `basalt or magma beside Ember Depths caves ${fin.toFixed(3)}`);
+  assert.ok(fout < 0.5, `basalt or magma beside other caves at that depth ${fout.toFixed(3)}`);
+});
+
+// A sky island: Standard seed 12345 has one over column (-5526, 5088), whose sample's island
+// top is not at any lattice point of its chunk. ISLE_AREA is the middle of a large island.
+const ISLE = [-5526, 5088], ISLE_AREA = [-2048, 3024];
+test('sky islands are whole, also where the column is sampled directly', () => {
+  const [ix, iz] = ISLE, T = new Terrain(SEED, STD);
+  const pin = T.sample(ix, iz);
+  assert.ok(pin.island, 'the pinned column has an island');
+  const c = gen(ix >> 4, iz >> 4), ci = (iz & 15) * 16 + (ix & 15);
+  assert.equal(c.surf[ci], pin.island.top);
+  assert.equal(c.ground[ci], B.GRASS);
+  checkInvariants(c, 'pinned island chunk');
+  let cols = 0;
+  const [ax, az] = [ISLE_AREA[0] >> 4, ISLE_AREA[1] >> 4];
+  for (let cz = az - 3; cz <= az + 3; cz++) for (let cx = ax - 3; cx <= ax + 3; cx++) {
+    const k = gen(cx, cz);
+    checkInvariants(k, `island area ${cx},${cz}`);
+    for (let i = 0; i < 256; i++) {
+      const isl = T.sample(cx * 16 + (i & 15), cz * 16 + (i >> 4)).island;
+      if (!isl) continue;
+      cols++;
+      // Islands where all four lattice corners have one are interpolated, so allow a block.
+      assert.ok(Math.abs(k.surf[i] - isl.top) <= 1, `${cx},${cz} #${i}: surf ${k.surf[i]}, island top ${isl.top}`);
+      let solid = 0;
+      for (let y = isl.base; y <= isl.top; y++) if (k.cells[y * 256 + i] !== B.AIR) solid++;
+      assert.ok(solid > 0, `${cx},${cz} #${i}: island ${isl.base}..${isl.top} is empty`);
+    }
+  }
+  assert.ok(cols > 100, `${cols} island columns`);
+});
 
 test('a column generated in the worker equals the same column generated inline', async () => {
   const ores = [{ block: 200, count: 30, minY: 4, maxY: 40, size: 4 }];

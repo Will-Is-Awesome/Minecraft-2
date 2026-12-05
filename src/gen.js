@@ -111,7 +111,7 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
   for (let j = 0; j < LW; j++) for (let i = 0; i < LW; i++) lat[j * LW + i] = T.sample(x0 + 4 * (i - 1), z0 + 4 * (j - 1));
 
   // Height and detail strength for the chunk's columns and a one-column ring (18 x 18).
-  const hgt = new Float64Array(18 * 18), amp = new Float64Array(18 * 18);
+  const hgt = new Float64Array(18 * 18), amp = new Float64Array(18 * 18), rivers = new Float64Array(CS * CS);
   let hiY = sea + 1;
   for (let lz = -1; lz <= CS; lz++) for (let lx = -1; lx <= CS; lx++) {
     const gi = (lx + 4) >> 2, fx = ((lx + 4) & 3) / 4, gj = (lz + 4) >> 2, fz = ((lz + 4) & 3) / 4;
@@ -121,8 +121,30 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
     amp[r] = bil(a.amp, b.amp, c.amp, e.amp, fx, fz) * rough;
     hiY = Math.max(hiY, hgt[r] + 2 * amp[r] + 2);
   }
-  for (const p of lat) if (p.island) hiY = Math.max(hiY, p.island.top + 1);
-  hiY = Math.min(TOP, Math.ceil(hiY) + 32);  // room for spires
+  // Biome, river and island per column: from the nearest lattice point, or sampled where
+  // the four corners disagree. Decided before the column height, which must hold every island.
+  const biomeOut = new Uint8Array(CS * CS), islands = new Array(CS * CS).fill(null);
+  for (let lz = 0; lz < CS; lz++) for (let lx = 0; lx < CS; lx++) {
+    const ci = lz * CS + lx;
+    const gi = (lx + 4) >> 2, fx = ((lx + 4) & 3) / 4, gj = (lz + 4) >> 2, fz = ((lz + 4) & 3) / 4;
+    const a = lat[gj * LW + gi], b = lat[gj * LW + gi + 1], c = lat[(gj + 1) * LW + gi], e = lat[(gj + 1) * LW + gi + 1];
+    const isles = (a.island ? 1 : 0) + (b.island ? 1 : 0) + (c.island ? 1 : 0) + (e.island ? 1 : 0);
+    let island;
+    if (a.biome === b.biome && a.biome === c.biome && a.biome === e.biome && (isles === 0 || isles === 4)) {
+      const near = fz >= 0.5 ? (fx >= 0.5 ? e : c) : (fx >= 0.5 ? b : a);
+      biomeOut[ci] = near.biome; rivers[ci] = near.river;
+      island = isles ? {
+        base: Math.round(bil(a.island.base, b.island.base, c.island.base, e.island.base, fx, fz)),
+        top: Math.round(bil(a.island.top, b.island.top, c.island.top, e.island.top, fx, fz)),
+      } : null;
+    } else {
+      const p = T.sample(x0 + lx, z0 + lz);
+      biomeOut[ci] = p.biome; rivers[ci] = p.river; island = p.island;
+    }
+    if (island) { islands[ci] = island; hiY = Math.max(hiY, island.top + 1); }
+  }
+  // Everything written lies below hiY: ground and islands, then up to 32 more for spires and columns.
+  hiY = Math.min(TOP, Math.ceil(hiY) + 32);
   const H = ((hiY >> 4) + 1) * SH;
   const NY = (H >> 3) + 1, CY = (H >> 2) + 1;
 
@@ -156,7 +178,7 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
   };
 
   const d = new Uint16Array(CS * CS * H);
-  const surfOut = new Int16Array(CS * CS), groundOut = new Uint16Array(CS * CS), biomeOut = new Uint8Array(CS * CS);
+  const surfOut = new Int16Array(CS * CS), groundOut = new Uint16Array(CS * CS);
   const preSurf = new Int16Array(CS * CS);   // top of the ground before caves and features
   const sol = new Uint8Array(H);
   const yDeep = scaleY(48, sea), ySlate = scaleY(110, sea);
@@ -167,22 +189,8 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
     const ci = lz * CS + lx, wx = x0 + lx, wz = z0 + lz;
     const gi = (lx + 4) >> 2, fx = ((lx + 4) & 3) / 4, gj = (lz + 4) >> 2, fz = ((lz + 4) & 3) / 4;
     const a = lat[gj * LW + gi], b = lat[gj * LW + gi + 1], c = lat[(gj + 1) * LW + gi], e = lat[(gj + 1) * LW + gi + 1];
-    // Biome, river and island from the nearest lattice point, or sampled where the corners disagree.
-    let biome, river, island;
-    const isles = (a.island ? 1 : 0) + (b.island ? 1 : 0) + (c.island ? 1 : 0) + (e.island ? 1 : 0);
-    if (a.biome === b.biome && a.biome === c.biome && a.biome === e.biome && (isles === 0 || isles === 4)) {
-      const near = fz >= 0.5 ? (fx >= 0.5 ? e : c) : (fx >= 0.5 ? b : a);
-      biome = near.biome; river = near.river;
-      island = isles ? {
-        base: Math.round(bil(a.island.base, b.island.base, c.island.base, e.island.base, fx, fz)),
-        top: Math.round(bil(a.island.top, b.island.top, c.island.top, e.island.top, fx, fz)),
-      } : null;
-    } else {
-      const p = T.sample(wx, wz);
-      biome = p.biome; river = p.river; island = p.island;
-    }
+    const biome = biomeOut[ci], river = rivers[ci], island = islands[ci];
     const temp = bil(a.temp, b.temp, c.temp, e.temp, fx, fz);
-    biomeOut[ci] = biome;
     const def = BIOMES[biome];
     const icy = ICY.has(biome) || temp < -0.6;
     const snowY = sea + 110 + 80 * temp;
@@ -234,6 +242,7 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
     // Sky island: grass, dirt, stone between its base and top.
     if (island) {
       const t = Math.min(island.top, TOP);
+      if (t >= H) throw new Error(`island top ${t} outside the column (height ${H})`);
       for (let y = t; y >= island.base && y > ps + 1; y--) d[idx(lx, y, lz)] = y === t ? B.GRASS : y >= t - 3 ? B.DIRT : B.STONE;
     }
   }
@@ -329,7 +338,23 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
   const base = new Int16Array(CS * CS);
   for (let ci = 0; ci < 256; ci++) base[ci] = topOf(ci & 15, ci >> 4);
   const pillar = (lx, lz, from, h, id) => {
+    if (Math.min(from + h - 1, TOP) >= H) throw new Error(`feature top outside the column (height ${H})`);
     for (let y = from; y < from + h && y <= TOP; y++) { const i = idx(lx, y, lz); if (d[i] === B.AIR) d[i] = id; }
+  };
+  // Ground height before caves and features, for the chunk and its ring (Ashlands hollows).
+  const ringTop = new Map();
+  const groundAt = (lx, lz) => {
+    if (lx >= 0 && lx < CS && lz >= 0 && lz < CS) return preSurf[lz * CS + lx];
+    const key = (lz + 1) * 18 + lx + 1;
+    let t = ringTop.get(key);
+    if (t === undefined) {
+      const r = new Uint8Array(H);
+      solidCol(lx, lz, H - 1, r);
+      t = 0;
+      for (let y = H - 1; y > 0; y--) if (r[y]) { t = y; break; }
+      ringTop.set(key, t);
+    }
+    return t;
   };
   for (let lz = 0; lz < CS; lz++) for (let lx = 0; lx < CS; lx++) {
     const ci = lz * CS + lx, wx = x0 + lx, wz = z0 + lz, top = base[ci], bio = biomeOut[ci];
@@ -348,8 +373,8 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
       }
     } else if (bio === BIOME.ASHLANDS) {
       if (r < 0.04) pillar(lx, lz, top + 1, 2 + Math.floor(hash3(wx, 2, wz, seed + 31) * 8), B.BASALT);
-      else if (lx > 0 && lx < CS - 1 && lz > 0 && lz < CS - 1 &&
-        top * 4 + 3 <= base[ci - 1] + base[ci + 1] + base[ci - 16] + base[ci + 16]) d[idx(lx, top, lz)] = B.MAGMA;
+      else if (top === preSurf[ci] &&
+        top * 4 + 3 <= groundAt(lx - 1, lz) + groundAt(lx + 1, lz) + groundAt(lx, lz - 1) + groundAt(lx, lz + 1)) d[idx(lx, top, lz)] = B.MAGMA;
     }
   }
 
