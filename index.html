@@ -66,22 +66,64 @@
       <button class="secondary back" data-back="t-main">Back</button>
     </div>
 
-    <div class="panel" id="t-newworld" hidden>
+    <div class="panel newworld" id="t-newworld" hidden>
       <h2>Create a new world</h2>
-      <label class="range">World name<input id="nw-name" type="text" maxlength="40" placeholder="New World"></label>
-      <div class="mode-pick">
-        <label><input type="radio" name="nw-mode" value="survival" checked><b>Survival</b><span>Gather, craft, eat and survive the night.</span></label>
-        <label><input type="radio" name="nw-mode" value="creative"><b>Creative</b><span>Unlimited blocks, flying, no danger.</span></label>
+      <div class="nw-body">
+        <label class="range">World name<input id="nw-name" type="text" maxlength="40" placeholder="New World"></label>
+        <div class="mode-pick">
+          <label><input type="radio" name="nw-mode" value="survival" checked><b>Survival</b><span>Gather, craft, eat and survive the night.</span></label>
+          <label><input type="radio" name="nw-mode" value="creative"><b>Creative</b><span>Unlimited blocks, flying, no danger.</span></label>
+        </div>
+        <label class="select nw-difficulty"><span>Difficulty</span>
+          <select id="nw-difficulty">
+            <option value="peaceful">Peaceful</option>
+            <option value="easy">Easy</option>
+            <option value="normal" selected>Normal</option>
+            <option value="hard">Hard</option>
+          </select>
+        </label>
+        <label class="range">Seed (optional)<input id="nw-seed" type="text" placeholder="random"></label>
+        <label class="select nw-type"><span>World type</span>
+          <select id="nw-type" aria-describedby="nw-type-hint"></select>
+        </label>
+        <p class="hint" id="nw-type-hint"></p>
+        <label class="select nw-biome-pick" id="nw-biome-row" hidden><span>Biome</span>
+          <select id="nw-biome"></select>
+        </label>
+        <div class="nw-custom" id="nw-custom" hidden>
+          <label class="gen-range" for="nw-g-sea"><span>Sea level</span><output id="nw-o-sea" for="nw-g-sea"></output></label>
+          <input id="nw-g-sea" type="range">
+          <label class="gen-range" for="nw-g-heightScale"><span>Terrain height</span><output id="nw-o-heightScale" for="nw-g-heightScale"></output></label>
+          <input id="nw-g-heightScale" type="range">
+          <label class="gen-range" for="nw-g-roughness"><span>Terrain roughness</span><output id="nw-o-roughness" for="nw-g-roughness"></output></label>
+          <input id="nw-g-roughness" type="range">
+          <label class="gen-range" for="nw-g-biomeSize"><span>Biome size</span><output id="nw-o-biomeSize" for="nw-g-biomeSize"></output></label>
+          <input id="nw-g-biomeSize" type="range">
+          <label class="gen-range" for="nw-g-tempBias"><span>Temperature</span><output id="nw-o-tempBias" for="nw-g-tempBias"></output></label>
+          <input id="nw-g-tempBias" type="range">
+          <label class="gen-range" for="nw-g-humBias"><span>Humidity</span><output id="nw-o-humBias" for="nw-g-humBias"></output></label>
+          <input id="nw-g-humBias" type="range">
+          <label class="gen-range" for="nw-g-caveDensity"><span>Caves</span><output id="nw-o-caveDensity" for="nw-g-caveDensity"></output></label>
+          <input id="nw-g-caveDensity" type="range">
+          <label class="gen-range" for="nw-g-oreRichness"><span>Ore richness</span><output id="nw-o-oreRichness" for="nw-g-oreRichness"></output></label>
+          <input id="nw-g-oreRichness" type="range">
+          <label class="gen-range" for="nw-g-treeDensity"><span>Trees</span><output id="nw-o-treeDensity" for="nw-g-treeDensity"></output></label>
+          <input id="nw-g-treeDensity" type="range">
+          <label class="toggle"><span>Structures</span><input id="nw-g-structures" type="checkbox" class="switch"></label>
+          <label class="toggle"><span>Sky islands</span><input id="nw-g-skyIslands" type="checkbox" class="switch"></label>
+          <fieldset class="gen-biomes">
+            <legend>Biomes</legend>
+            <div class="gen-biome-tools">
+              <button type="button" class="small secondary" id="nw-g-all">All</button>
+              <button type="button" class="small secondary" id="nw-g-none">None</button>
+            </div>
+            <div id="nw-g-biomes"></div>
+            <p class="gen-warn" id="nw-g-warn" role="alert"></p>
+          </fieldset>
+          <button type="button" class="secondary" id="nw-g-reset">Reset to Standard</button>
+        </div>
+        <p class="note">World type and settings can't be changed after the world is made.</p>
       </div>
-      <label class="select nw-difficulty"><span>Difficulty</span>
-        <select id="nw-difficulty">
-          <option value="peaceful">Peaceful</option>
-          <option value="easy">Easy</option>
-          <option value="normal" selected>Normal</option>
-          <option value="hard">Hard</option>
-        </select>
-      </label>
-      <label class="range">Seed (optional)<input id="nw-seed" type="text" placeholder="random"></label>
       <button id="create-world" class="primary">Create world</button>
       <button class="secondary back" data-back="t-worlds">Back</button>
     </div>

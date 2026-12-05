@@ -6,6 +6,8 @@ import { loadSettings, saveSettings } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 import { liveSettings, onFullscreenChange, applyUiScale } from './window-settings.js';
 import { loadedMods } from './modding.js';
+import { WORLD_TYPES, DEFAULT_GEN, GEN_RANGES, normalizeGen, genLabel } from './gensettings.js';
+import { SURFACE_BIOME_KEYS, BIOME_KEYS, BIOME_NAMES } from './biomes.js';
 
 const $ = (id) => document.getElementById(id);
 const host = window.blockhavenHost || null;
@@ -17,6 +19,27 @@ const el = (tag, cls, text) => {
   if (text !== undefined) e.textContent = text;
   return e;
 };
+
+const biomeName = (key) => BIOME_NAMES[BIOME_KEYS.indexOf(key)] || key;
+
+// How the Custom ranges read: whole blocks, multipliers, signed offsets.
+const trim = (v) => String(Number(v.toFixed(2)));
+const READOUT = {
+  sea: (v) => String(Math.round(v)),
+  heightScale: (v) => `${trim(v)}×`, roughness: (v) => `${trim(v)}×`, biomeSize: (v) => `${trim(v)}×`,
+  caveDensity: (v) => `${trim(v)}×`, oreRichness: (v) => `${trim(v)}×`, treeDensity: (v) => `${trim(v)}×`,
+  tempBias: (v) => (v > 0 ? `+${trim(v)}` : trim(v)), humBias: (v) => (v > 0 ? `+${trim(v)}` : trim(v)),
+};
+const RANGE_KEYS = Object.keys(READOUT);
+const BIOME_GROUPS = [
+  ['Water', ['Ocean', 'Deep Ocean', 'Warm Reef', 'Frozen Ocean', 'River', 'Beach']],
+  ['Temperate', ['Plains', 'Meadow', 'Forest', 'Birch Forest', 'Redwood Rainforest', 'Swamp']],
+  ['Warm and dry', ['Savanna', 'Shrubland', 'Desert', 'Badlands', 'Salt Flats']],
+  ['Tropical', ['Rainforest', 'Mangrove Coast']],
+  ['Cold', ['Taiga', 'Tundra', 'Glacier']],
+  ['High', ['Mountains', 'Alpine Peaks', 'Highland Steppe']],
+  ['Invented', ['Skyglass Spires', 'Glowcap Hollow', 'Ashlands', 'Amber Woods', 'Petrified Forest', 'Skyreach']],
+];
 
 const timeAgo = (t) => {
   if (!t) return 'not played yet';
@@ -101,7 +124,9 @@ export function showTitle() {
       for (const w of all) {
         const row = el('div', 'world-row');
         const info = el('div', 'world-text');
-        const details = [w.mode === 'creative' ? 'Creative' : 'Survival', worlds.DIFFICULTY_LABELS[w.difficulty] || 'Normal', timeAgo(w.lastPlayed)];
+        const gen = normalizeGen(w.gen, SURFACE_BIOME_KEYS);
+        const details = [w.mode === 'creative' ? 'Creative' : 'Survival', worlds.DIFFICULTY_LABELS[w.difficulty] || 'Normal',
+          genLabel(gen, biomeName(gen.biomes?.[0])), timeAgo(w.lastPlayed)];
         info.append(el('b', 'world-title', w.name), el('span', 'world-meta', details.join(' · ')));
         const actions = el('div', 'world-actions');
         const play = el('button', 'small primary', 'Play');
@@ -162,25 +187,103 @@ export function showTitle() {
     }
 
     // ---------- Create a world ----------
+    const typeSel = $('nw-type');
+    for (const t of WORLD_TYPES) typeSel.append(Object.assign(el('option', null, t.label), { value: t.key }));
+    for (const k of SURFACE_BIOME_KEYS) $('nw-biome').append(Object.assign(el('option', null, biomeName(k)), { value: k }));
+    for (const k of RANGE_KEYS) {
+      const input = $(`nw-g-${k}`);
+      const [lo, hi] = GEN_RANGES[k];
+      input.min = lo; input.max = hi; input.step = k === 'sea' ? 1 : 0.05;
+      input.addEventListener('input', () => { $(`nw-o-${k}`).textContent = READOUT[k](Number(input.value)); });
+    }
+    // The biome list, grouped; every box is a surface biome.
+    const biomeBoxes = [];
+    const listBox = $('nw-g-biomes');
+    const placed = new Set();
+    const addGroup = (title, names) => {
+      const group = el('fieldset', 'gen-group');
+      group.append(el('legend', null, title));
+      for (const n of names) {
+        const key = BIOME_KEYS[BIOME_NAMES.indexOf(n)];
+        if (!key || !SURFACE_BIOME_KEYS.includes(key) || placed.has(key)) continue;
+        placed.add(key);
+        const label = el('label', 'gen-biome');
+        const box = Object.assign(el('input'), { type: 'checkbox', value: key, checked: true });
+        box.addEventListener('change', refreshForm);
+        biomeBoxes.push(box);
+        label.append(box, el('span', null, n));
+        group.append(label);
+      }
+      listBox.append(group);
+    };
+    for (const [title, names] of BIOME_GROUPS) addGroup(title, names);
+    const rest = SURFACE_BIOME_KEYS.filter((k) => !placed.has(k));
+    if (rest.length) addGroup('Other', rest.map(biomeName));
+
+    const ticked = () => biomeBoxes.filter((b) => b.checked).map((b) => b.value);
+    const customEmpty = () => typeSel.value === 'custom' && ticked().length === 0;
+    function refreshForm() {
+      const type = typeSel.value;
+      $('nw-type-hint').textContent = WORLD_TYPES.find((t) => t.key === type)?.hint || '';
+      $('nw-biome-row').hidden = type !== 'single_biome';
+      $('nw-custom').hidden = type !== 'custom';
+      const empty = ticked().length === 0;
+      $('nw-g-warn').textContent = type === 'custom' && empty ? 'Pick at least one biome' : '';
+      $('create-world').disabled = customEmpty();
+    }
+    function resetCustom() {
+      for (const k of RANGE_KEYS) {
+        const input = $(`nw-g-${k}`);
+        input.value = DEFAULT_GEN[k];
+        $(`nw-o-${k}`).textContent = READOUT[k](DEFAULT_GEN[k]);
+      }
+      for (const k of ['structures', 'skyIslands']) $(`nw-g-${k}`).checked = DEFAULT_GEN[k];
+      for (const b of biomeBoxes) b.checked = true;
+      refreshForm();
+    }
+    typeSel.addEventListener('change', refreshForm);
+    $('nw-g-reset').addEventListener('click', resetCustom);
+    $('nw-g-all').addEventListener('click', () => { for (const b of biomeBoxes) b.checked = true; refreshForm(); });
+    $('nw-g-none').addEventListener('click', () => { for (const b of biomeBoxes) b.checked = false; refreshForm(); });
+
+    function collectGen() {
+      const type = typeSel.value;
+      const gen = { type };
+      if (type === 'single_biome') gen.biomes = [$('nw-biome').value];
+      if (type === 'custom') {
+        for (const k of RANGE_KEYS) gen[k] = Number($(`nw-g-${k}`).value);
+        for (const k of ['structures', 'skyIslands']) gen[k] = $(`nw-g-${k}`).checked;
+        const on = ticked();
+        gen.biomes = on.length === biomeBoxes.length ? null : on;
+      }
+      return gen;
+    }
+
     $('open-newworld').addEventListener('click', () => {
       $('nw-name').value = '';
       $('nw-name').placeholder = worlds.uniqueName();
       $('nw-seed').value = '';
+      typeSel.value = 'standard';
+      $('nw-biome').value = 'plains';
+      resetCustom();
+      document.querySelector('#t-newworld .nw-body').scrollTop = 0;
       show('t-newworld');
       $('nw-name').focus();
     });
     $('create-world').addEventListener('click', () => {
+      if (customEmpty()) return;
       const s = $('nw-seed').value.trim();
       const entry = worlds.createWorld({
         name: worlds.cleanName($('nw-name').value, worlds.uniqueName()),
         mode: document.querySelector('input[name=nw-mode]:checked').value,
         difficulty: $('nw-difficulty').value,
         seed: s || null,
+        gen: collectGen(),
       });
       open(entry.id);
     });
     for (const id of ['nw-name', 'nw-seed']) {
-      $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') $('create-world').click(); });
+      $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('create-world').disabled) $('create-world').click(); });
     }
 
     // Esc goes back a screen.

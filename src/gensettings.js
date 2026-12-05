@@ -2,13 +2,13 @@
 // worker and under Node. A world's settings are normalised once at creation and saved.
 
 export const WORLD_TYPES = [
-  { key: 'standard', label: 'Standard', hint: 'Varied land, seas and mountains.' },
-  { key: 'large_biomes', label: 'Large Biomes', hint: 'Biomes spread over much wider areas.' },
-  { key: 'towering', label: 'Towering', hint: 'Taller, rougher mountains and deeper valleys.' },
-  { key: 'archipelago', label: 'Archipelago', hint: 'Islands scattered across a wide sea.' },
-  { key: 'flat', label: 'Flat', hint: 'Level ground with no trees, caves or structures.' },
-  { key: 'single_biome', label: 'Single Biome', hint: 'The whole world is one biome.' },
-  { key: 'custom', label: 'Custom', hint: 'Tune every setting yourself.' },
+  { key: 'standard', label: 'Standard', hint: 'The full world: every biome, caves and mountains.' },
+  { key: 'large_biomes', label: 'Large Biomes', hint: 'Each biome covers four times the area.' },
+  { key: 'towering', label: 'Towering', hint: 'Much taller, steeper land that uses the whole height.' },
+  { key: 'archipelago', label: 'Archipelago', hint: 'Mostly ocean, with many islands.' },
+  { key: 'flat', label: 'Flat', hint: 'Flat grass at sea level, for building.' },
+  { key: 'single_biome', label: 'Single Biome', hint: 'The whole world is one biome you choose.' },
+  { key: 'custom', label: 'Custom', hint: 'Choose your own generation settings.' },
 ];
 
 export const DEFAULT_GEN = Object.freeze({
