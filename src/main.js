@@ -126,7 +126,7 @@ function writeSave() {
   if (!saving) return;
   try {
     worlds.writeSave(worldId, {
-      seed, spawn, mode: player.mode, difficulty, inv: inv.serialize(), selected, time: timeOfDay, weather: weather.serialize(),
+      format: worlds.FORMAT, seed, spawn, mode: player.mode, difficulty, inv: inv.serialize(), selected, time: timeOfDay, weather: weather.serialize(),
       player: {
         x: player.pos[0], y: player.pos[1], z: player.pos[2], yaw: player.yaw, pitch: player.pitch, fly: player.fly,
         health: player.health, hunger: player.hunger, saturation: player.saturation, air: player.air,

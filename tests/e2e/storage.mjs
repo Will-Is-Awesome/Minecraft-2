@@ -14,7 +14,7 @@ async function openWorlds(page) {
 
 // 1. An old world: greyed row without buttons; 2.4's keys stay byte-identical.
 {
-  const g = await startGame({ query: '', title: true, init: seedInit([['blockhaven-worlds', OLD_LIST], ['blockhaven-world:a', OLD_SAVE]]) });
+  const g = await startGame({ query: '', title: true, init: seedInit([['blockhaven-worlds', OLD_LIST], ['blockhaven-world:a', OLD_SAVE], ['blockhaven-current-world', 'a']]) });
   const { page } = g;
   await openWorlds(page);
   const row = await page.evaluate(() => {
@@ -33,11 +33,15 @@ async function openWorlds(page) {
   const st = await page.evaluate(() => ({
     list: localStorage.getItem('blockhaven-worlds'),
     save: localStorage.getItem('blockhaven-world:a'),
+    cur: localStorage.getItem('blockhaven-current-world'),
+    saved2: (() => { const k = Object.keys(localStorage).find((x) => x.startsWith('blockhaven-world2:')); try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } })(),
     v2: JSON.parse(localStorage.getItem('blockhaven-worlds-v2') || '[]'),
     keys: Object.keys(localStorage),
   }));
   check('2.4 list untouched', st.list === OLD_LIST);
   check('2.4 save untouched', st.save === OLD_SAVE);
+  check('2.4 current-world key untouched', st.cur === 'a', st.cur);
+  check('browser save parses and has format 2', st.saved2?.format === 2, JSON.stringify(st.saved2)?.slice(0, 60));
   check('one v2 entry with format 2 and standard gen', st.v2.length === 1 && st.v2[0].format === 2 && st.v2[0].gen?.type === 'standard', JSON.stringify(st.v2));
   check('a blockhaven-world2: key exists', st.keys.some((k) => k.startsWith('blockhaven-world2:')));
   check('no page errors (old world)', g.errors.length === 0, g.errors.join(' | '));
@@ -54,7 +58,7 @@ for (const bad of ['{not json', '{"a":1}', '[{ "id": 5 }]']) {
   await page.click('#open-newworld');
   await page.click('#create-world');
   await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
-  check(`bad old data ${bad}: world created and entered`, true);
+  check(`bad old data ${bad}: game ready`, await page.evaluate(() => window.game.ready === true));
   check(`bad old data ${bad}: no page errors`, g.errors.length === 0, g.errors.join(' | '));
   await g.close();
 }
@@ -68,7 +72,7 @@ for (const bad of ['{not json', '{"a":1}', '[{ "id": 5 }]']) {
   check('v2 entry without save is listed', has);
   await page.click('#world-list .world-row button.primary');
   await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
-  check('Play starts a fresh world', true);
+  check('Play starts a fresh world: game ready', await page.evaluate(() => window.game.ready === true));
   check('no page errors (broken entry)', g.errors.length === 0, g.errors.join(' | '));
   await g.close();
 }

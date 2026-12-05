@@ -58,21 +58,13 @@ ipcMain.on('blockhaven:world-read', (event, id) => {
   const file = worldFile(id);
   try { event.returnValue = file ? fs.readFileSync(file, 'utf8') : null; } catch { event.returnValue = null; }
 });
-// Save files carry the world format (2), so a later game can tell them from older ones.
-function withFormat(text) {
-  try {
-    const data = JSON.parse(text);
-    if (data && typeof data === 'object' && !Array.isArray(data)) return JSON.stringify({ ...data, format: 2 });
-  } catch { /* not JSON: write as given */ }
-  return text;
-}
 ipcMain.on('blockhaven:world-write', (event, id, text) => {
   const file = worldFile(id);
   if (!file || typeof text !== 'string') { event.returnValue = 'Bad world save'; return; }
   try {
     fs.mkdirSync(WORLDS_DIR, { recursive: true });
     // Write next to it, then swap, so a crash mid-write never leaves half a save.
-    fs.writeFileSync(`${file}.tmp`, withFormat(text));
+    fs.writeFileSync(`${file}.tmp`, text);
     fs.renameSync(`${file}.tmp`, file);
     event.returnValue = null;
   } catch (e) {
