@@ -701,7 +701,7 @@ function skyState() {
   };
 }
 
-const CLOUD_Y = 150, CLOUD_CELL = 12;
+const CLOUD_Y = SEA + 112, CLOUD_CELL = 12;
 let cloudData = null, cloudKey = '';
 function buildClouds(t) {
   const drift = t * 1.2;

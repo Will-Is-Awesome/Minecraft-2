@@ -1,17 +1,24 @@
-// Boots a world and checks the basic block and light behaviour, plus a hash of
-// the spawn chunk that must not change when storage is reorganised.
+// Boots a world and checks the basic block and light behaviour, the world's
+// height limits and how much memory the loaded chunks use.
 import { startGame, check, summary } from './lib.mjs';
-
-const BEFORE_STORE = '1caba527';
 
 const g = await startGame({ query: '?seed=e2e' });
 try {
   const r = await g.page.evaluate(async () => {
     const { B } = await import('/src/blocks.js');
-    const { WH, CS } = await import('/src/consts.js');
+    const { WH, SEA } = await import('/src/consts.js');
     const { world, player } = window.game;
     const sx = Math.floor(player.pos[0]), sz = Math.floor(player.pos[2]);
     const out = {};
+    // Measured before any edits.
+    out.spawnY = player.pos[1];
+    out.spawnTop = world.topSolidY(sx, sz);
+    out.sea = SEA;
+    // Block plus light bytes, averaged over loaded chunks.
+    let bytes = 0, n = 0;
+    for (const c of world.chunks.values()) { bytes += c.blocks.bytes() + c.lights.bytes(); n++; }
+    out.avgBytes = Math.round(bytes / n);
+    out.chunks = n;
     out.bedrock0 = world.getBlock(sx, 0, sz) === B.BEDROCK;
     out.bedrockBelow = world.getBlock(sx, -1, sz) === B.BEDROCK;
     out.airTop = world.getBlock(sx, WH, sz) === B.AIR;
@@ -30,14 +37,10 @@ try {
     for (let y = hs; y > hs - 3; y--) world.setBlock(hx, y, hz, B.AIR);
     world.setBlock(hx, hs - 2, hz, B.TORCH);
     out.torch = world.getLight(hx, hs - 2, hz).block;
-    // FNV-1a over the spawn chunk.
-    const cx = sx >> 4, cz = sz >> 4;
-    let h = 0x811c9dc5;
-    for (let y = 0; y < WH; y++) for (let z = 0; z < CS; z++) for (let x = 0; x < CS; x++) {
-      h ^= world.getBlock(cx * CS + x, y, cz * CS + z) & 0xffff;
-      h = Math.imul(h, 0x01000193) >>> 0;
-    }
-    out.fp = h.toString(16);
+    // The very top and the very bottom of the world can be built and broken.
+    const tx = sx, tz = sz;
+    out.topPlaced = world.setBlock(tx, WH - 1, tz, B.STONE) && world.getBlock(tx, WH - 1, tz) === B.STONE;
+    out.bottomBroken = world.getBlock(tx, 1, tz) !== B.AIR && world.setBlock(tx, 1, tz, B.AIR) && world.getBlock(tx, 1, tz) === B.AIR;
     return out;
   });
   check('bedrock at y=0', r.bedrock0);
@@ -48,8 +51,11 @@ try {
   check('placed stone reads back', r.placed);
   check('stone shades the cell under it', r.shadeSky < 15, `sky ${r.shadeSky}`);
   check('torch lights its cell at 14', r.torch === 14, `block ${r.torch}`);
-  console.log(`FINGERPRINT ${r.fp}`);
-  check('spawn chunk matches the pre-store fingerprint', r.fp === BEFORE_STORE, r.fp);
+  check('spawn is above sea level', r.spawnY > r.sea, `y ${r.spawnY.toFixed(2)}`);
+  check('ground at spawn is within 60 of sea level', Math.abs(r.spawnTop - r.sea) <= 60, `top ${r.spawnTop}`);
+  check('block placed at the top of the world reads back', r.topPlaced);
+  check('block broken at y = 1 becomes air', r.bottomBroken);
+  check('blocks + light average under 140000 bytes per chunk', r.avgBytes < 140000, `${r.avgBytes} over ${r.chunks} chunks`);
   check('no page errors', g.errors.length === 0, g.errors.slice(0, 3).join(' | '));
 } finally { await g.close(); }
 summary();

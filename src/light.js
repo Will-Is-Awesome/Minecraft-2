@@ -1,7 +1,8 @@
 // Flood-fill lighting: sky light (15 from above, falls without loss) and block
 // light (torches, lamps). Each chunk stores sky<<4 | block per cell.
 import { LIGHT_OP, EMIT } from './blocks.js';
-import { CS, WH, NS, idx, ckey, POPULATED, LIT } from './consts.js';
+import { CS, WH, SH, NS, idx, ckey, POPULATED, LIT } from './consts.js';
+import { ColumnStore } from './sections.js';
 
 const DIRS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const DOWN = 3;
@@ -116,8 +117,11 @@ export class LightEngine {
   }
 
   initChunk(c) {
-    const blocks = c.blocks, lights = c.lights;
+    const blocks = c.blocks;
     const world = this.world;
+    // Sections above the highest non-air section are open sky: fully sky-lit, free to store.
+    const lights = c.lights = new ColumnStore('light', 0);
+    for (let s = blocks.top + 1; s < NS; s++) lights.fillSection(s, 0xf0);
     // Where sunlight stops in each column, including a 1-wide ring of neighbors.
     const stop = new Int16Array(18 * 18);
     for (let pz = -1; pz <= CS; pz++) for (let px = -1; px <= CS; px++) {
@@ -127,7 +131,7 @@ export class LightEngine {
       if (nc) {
         const lx = wx & 15, lz = wz & 15;
         let level = 15;
-        for (let y = WH - 1; y >= 0; y--) {
+        for (let y = (nc.blocks.top + 1) * SH - 1; y >= 0; y--) {
           const op = LIGHT_OP[nc.blocks.get(idx(lx, y, lz))];
           if (op >= 15) { s = y + 1; break; }
           if (op) { level -= op; if (level <= 0) { s = y + 1; break; } }
@@ -140,7 +144,7 @@ export class LightEngine {
     for (let lz = 0; lz < CS; lz++) for (let lx = 0; lx < CS; lx++) {
       let level = 15;
       const s = stop[(lz + 1) * 18 + lx + 1];
-      for (let y = WH - 1; y >= s; y--) {
+      for (let y = (blocks.top + 1) * SH - 1; y >= s; y--) {
         const i = idx(lx, y, lz);
         const op = LIGHT_OP[blocks.get(i)];
         if (op) level -= op;
