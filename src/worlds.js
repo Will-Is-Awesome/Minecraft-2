@@ -4,6 +4,8 @@
 
 // Game 2.5 changed the world format, so it keeps its worlds under keys of its own and never
 // writes to the ones game 2.4 and earlier use (OLD_LIST_KEY is only ever read).
+import { normalizeGen } from './gensettings.js';
+
 const LIST_KEY = 'blockhaven-worlds-v2';
 const CURRENT_KEY = 'blockhaven-current-world-v2';
 const SAVE_PREFIX = 'blockhaven-world2:';
@@ -93,7 +95,7 @@ function newId() {
  * Adds a world to the list (its save is written once it's played) and returns it.
  * seed: a number, some text (hashed when the world loads) or null for a random one.
  */
-export function createWorld({ id = newId(), name, mode = 'survival', difficulty = 'normal', seed = null } = {}) {
+export function createWorld({ id = newId(), name, mode = 'survival', difficulty = 'normal', seed = null, gen = null } = {}) {
   const entry = {
     id,
     name: cleanName(name, uniqueName()),
@@ -101,7 +103,7 @@ export function createWorld({ id = newId(), name, mode = 'survival', difficulty 
     difficulty,
     seed,
     format: FORMAT,
-    gen: { type: 'standard' },
+    gen: normalizeGen(gen, []), // Task 2 passes the biome keys from biomes.js
     created: Date.now(),
     lastPlayed: 0,
   };
