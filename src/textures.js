@@ -5,6 +5,7 @@
 import { mulberry32 } from './noise.js';
 import { T, BLOCKS, isBlockId } from './blocks.js';
 import { I, ITEMS, ITEM_TILE_BASE } from './items.js';
+import { BIOMES, BIOME } from './biomes.js';
 
 export const TILE = 32;
 // The atlas is ATLAS_TILES x ATLAS_TILES tiles: 4096 in all, room for plenty of mods.
@@ -1221,13 +1222,17 @@ function buildMips(level0) {
 }
 
 // ---------- Icons ----------
-function tileCanvas(atlas, tile, shade) {
+// Icons are drawn from the atlas, where grass and leaves are neutral grey-green, so they get a
+// fixed biome colour: the Plains grass and the Forest leaf.
+const ICON_TINT = { grass: BIOMES[BIOME.PLAINS].grass, leaf: BIOMES[BIOME.FOREST].leaf };
+function tileCanvas(atlas, tile, shade, tint) {
   const c = document.createElement('canvas');
   c.width = c.height = N;
   const g = c.getContext('2d');
   const src = atlas.getContext('2d').getImageData(tileX(tile), tileY(tile), N, N);
+  const m = ICON_TINT[tint] || [255, 255, 255];
   for (let i = 0; i < src.data.length; i += 4) {
-    src.data[i] *= shade; src.data[i + 1] *= shade; src.data[i + 2] *= shade;
+    src.data[i] *= shade * m[0] / 255; src.data[i + 1] *= shade * m[1] / 255; src.data[i + 2] *= shade * m[2] / 255;
   }
   g.putImageData(src, 0, 0);
   return c;
@@ -1244,16 +1249,17 @@ export function itemIcon(atlas, id, size = 64) {
   if (isBlockId(id) && (BLOCKS[id].shape === 'cube' || BLOCKS[id].shape === 'fluid')) {
     const def = BLOCKS[id];
     const s = size, k = s / 2 / N;
-    const face = (tile, shade, a, b, cc, dd, e, f) => {
+    const face = (tile, shade, a, b, cc, dd, e, f, tint) => {
       g.setTransform(a, b, cc, dd, e, f);
-      g.drawImage(tileCanvas(atlas, tile, shade), 0, 0);
+      g.drawImage(tileCanvas(atlas, tile, shade, tint), 0, 0);
     };
-    face(def.side, 0.74, k, k / 2, 0, k, 0, s / 4);
-    face(def.side, 0.56, k, -k / 2, 0, k, s / 2, s / 2);
-    face(def.top, 1.0, k, -k / 2, k, k / 2, 0, s / 4);
+    // Grass tints its top only; leaves tint every face.
+    face(def.side, 0.74, k, k / 2, 0, k, 0, s / 4, def.tint === 'leaf' ? 'leaf' : undefined);
+    face(def.side, 0.56, k, -k / 2, 0, k, s / 2, s / 2, def.tint === 'leaf' ? 'leaf' : undefined);
+    face(def.top, 1.0, k, -k / 2, k, k / 2, 0, s / 4, def.tint);
   } else {
     const tile = isBlockId(id) ? BLOCKS[id].side : ITEMS[id].tile;
-    g.drawImage(tileCanvas(atlas, tile, 1), 0, 0, size, size);
+    g.drawImage(tileCanvas(atlas, tile, 1, isBlockId(id) ? BLOCKS[id].tint : undefined), 0, 0, size, size);
   }
   const url = c.toDataURL();
   iconCache.set(id, url);

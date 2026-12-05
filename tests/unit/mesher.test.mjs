@@ -76,7 +76,7 @@ function stubWorld(chunks) {
   return { getChunk: (cx, cz) => chunks.get(cx + ',' + cz) };
 }
 function stubChunk() {
-  return { blocks: new ColumnStore('block'), lights: new ColumnStore('light', 0) };
+  return { blocks: new ColumnStore('block'), lights: new ColumnStore('light', 0), grassTint: new Uint16Array(256), leafTint: new Uint16Array(256) };
 }
 // Section s of a store holding v everywhere, as a uniform value or as a raw array.
 function fillSec(store, s, v, raw) {
@@ -99,7 +99,7 @@ function layered(raw) {
   mid.lights.set(idx(7, 4 * 16 + 7, 7), 0x5e);
   return stubWorld(chunks);
 }
-const copy = (p) => ({ P: p.P.slice(), L: p.L.slice() });
+const copy = (p) => ({ P: p.P.slice(), L: p.L.slice(), G: p.G.slice(), F: p.F.slice() });
 
 test('packSection: uniform sections pack the same as per-cell sections', () => {
   const fast = copy(packSection(layered(false), 0, 4, 0));
@@ -154,4 +154,125 @@ test('packSection: an all-air section has nothing to draw', () => {
   const w = stubWorld(new Map([['0,0', c]]));
   assert.equal(packSection(w, 0, 4, 0), null);
   assert.equal(packSection(w, 1, 4, 0), null); // a chunk that is not loaded
+});
+
+// ---------- tints ----------
+const c565 = (r, g, b) => ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+const un565 = (c) => [((c >> 11) & 31) / 31, ((c >> 5) & 63) / 63, (c & 31) / 31];
+const near = (a, b, eps = 1e-6) => a.every((v, i) => Math.abs(v - b[i]) < eps);
+const tintsOf = (m, j = STRIDE) => {
+  // [normal-ish key by vertex y/x/z extent, rgb] for every vertex
+  const out = [];
+  for (let i = 0; i < m.length; i += STRIDE) out.push({ pos: [m[i], m[i + 1], m[i + 2]], rgb: [m[i + 9], m[i + 10], m[i + 11]], shade: m[i + 5] });
+  return out;
+};
+const grid = (v) => new Uint16Array(18 * 18).fill(v);
+const cube = (id) => { const b = box(); b.P[pi(7, 7, 7)] = id; return b; };
+const PURPLE = c565(200, 40, 240), LIMEG = c565(40, 220, 60);
+
+test('STRIDE is 12', () => assert.equal(STRIDE, 12));
+
+test('a grass cube: top vertices carry the grass tint, sides and bottom are white', () => {
+  const { P, L } = cube(B.GRASS);
+  const m = buildSectionMesh(P, L, 0, 0, 0, defs, grid(PURPLE), grid(LIMEG));
+  const vs = tintsOf(m.solid);
+  assert.equal(vs.length, 36);
+  let top = 0;
+  for (let f = 0; f < 6; f++) {
+    const face = vs.slice(f * 6, f * 6 + 6);
+    const isTop = face.every((v) => v.pos[1] === 8); // the top face lies in the plane y = 8
+    for (const v of face) {
+      if (isTop) { top++; assert.ok(near(v.rgb, un565(PURPLE)), `top ${v.rgb}`); } else assert.deepEqual(v.rgb, [1, 1, 1]);
+    }
+  }
+  assert.equal(top, 6);
+});
+
+test('a leaves cube carries the leaf tint on all faces', () => {
+  const { P, L } = cube(B.LEAVES);
+  const m = buildSectionMesh(P, L, 0, 0, 0, defs, grid(PURPLE), grid(LIMEG));
+  const vs = tintsOf(m.solid);
+  assert.equal(vs.length, 36);
+  for (const v of vs) assert.ok(near(v.rgb, un565(LIMEG)), `${v.rgb}`);
+});
+
+test('stone is white everywhere, and everything is white without tints', () => {
+  const s = buildSectionMesh(...Object.values(cube(B.STONE)).concat([0, 0, 0, defs, grid(PURPLE), grid(LIMEG)]));
+  for (const v of tintsOf(s.solid)) assert.deepEqual(v.rgb, [1, 1, 1]);
+  const g = cube(B.GRASS), l = cube(B.LEAVES);
+  for (const { P, L } of [g, l]) for (const v of tintsOf(buildSectionMesh(P, L, 0, 0, 0, defs).solid)) assert.deepEqual(v.rgb, [1, 1, 1]);
+});
+
+test('plants take the grass tint; torches and water stay white', () => {
+  for (const id of [B.TALL_GRASS, B.FERN, B.SHRUB]) {
+    const { P, L } = cube(id);
+    const vs = tintsOf(buildSectionMesh(P, L, 0, 0, 0, defs, grid(PURPLE), grid(LIMEG)).solid);
+    assert.ok(vs.length > 0);
+    for (const v of vs) assert.ok(near(v.rgb, un565(PURPLE)), `${id}: ${v.rgb}`);
+  }
+  const t = cube(B.TORCH), w = cube(B.WATER);
+  const mt = buildSectionMesh(t.P, t.L, 0, 0, 0, defs, grid(PURPLE), grid(LIMEG));
+  const mw = buildSectionMesh(w.P, w.L, 0, 0, 0, defs, grid(PURPLE), grid(LIMEG));
+  for (const v of [...tintsOf(mt.solid), ...tintsOf(mw.water)]) assert.deepEqual(v.rgb, [1, 1, 1]);
+  assert.ok(mt.solid.length > 0 && mw.water.length > 0);
+});
+
+test('the shared top corner of two grass columns carries the average tint', () => {
+  const b = box();
+  b.P[pi(7, 7, 7)] = B.GRASS; b.P[pi(8, 7, 7)] = B.GRASS;
+  const G = grid(0);
+  // columns are indexed (z+1)*18 + (x+1); block columns 7 and 8 at z 7, and every other column as given
+  const A = c565(240, 0, 0), C = c565(0, 0, 248);
+  for (let z = 0; z < 18; z++) for (let x = 0; x < 18; x++) G[z * 18 + x] = x <= 8 ? A : C; // x index 8 is column 7; 9 is column 8
+  const m = buildSectionMesh(b.P, b.L, 0, 0, 0, defs, G, grid(0));
+  const vs = tintsOf(m.solid);
+  // Top-face vertex at world x = 8 (between the two blocks), y = 8: left columns A, right columns C.
+  const mid = vs.filter((v) => v.pos[0] === 8 && v.pos[1] === 8 && v.rgb[0] + v.rgb[2] < 2 && v.rgb[0] !== 1);
+  assert.ok(mid.length > 0);
+  const want = [(un565(A)[0] + un565(C)[0]) / 2, 0, (un565(A)[2] + un565(C)[2]) / 2];
+  for (const v of mid) assert.ok(near(v.rgb, want, 1e-5), `${v.rgb} vs ${want}`);
+  // The outer corner at x = 7 sees only A, at x = 9 only C.
+  const lo = vs.filter((v) => v.pos[0] === 7 && v.pos[1] === 8 && v.rgb[1] === 0 && v.rgb[0] !== 1);
+  for (const v of lo) assert.ok(near(v.rgb, un565(A)));
+  const hi = vs.filter((v) => v.pos[0] === 9 && v.pos[1] === 8 && v.rgb[1] === 0 && v.rgb[0] !== 1);
+  for (const v of hi) assert.ok(near(v.rgb, un565(C)));
+});
+
+test('packSection returns G and F, with neighbour values in the border and the edge value where a chunk is missing', () => {
+  const a = stubChunk(), b = stubChunk();
+  a.blocks.set(idx(1, 70, 1), B.STONE);
+  for (let i = 0; i < 256; i++) { a.grassTint[i] = 1000 + i; a.leafTint[i] = 2000 + i; b.grassTint[i] = 3000 + i; b.leafTint[i] = 4000 + i; }
+  const r = packSection(stubWorld(new Map([['0,0', a], ['1,0', b]])), 0, 4, 0);
+  assert.equal(r.G.length, 324);
+  assert.equal(r.F.length, 324);
+  const at = (arr, x, z) => arr[(z + 1) * 18 + (x + 1)];
+  assert.equal(at(r.G, 3, 5), 1000 + 5 * 16 + 3);
+  assert.equal(at(r.F, 3, 5), 2000 + 5 * 16 + 3);
+  assert.equal(at(r.G, 16, 5), 3000 + 5 * 16 + 0); // the +x neighbour's first column
+  assert.equal(at(r.F, 16, 5), 4000 + 5 * 16 + 0);
+  assert.equal(at(r.G, -1, 5), 1000 + 5 * 16 + 0); // missing: the centre chunk's edge value
+  assert.equal(at(r.G, 4, -1), 1000 + 0 * 16 + 4);
+  assert.equal(at(r.G, -1, -1), 1000);
+  assert.equal(at(r.F, 16, 16), 2000 + 15 * 16 + 15);
+});
+
+test('the worker job and the inline build produce identical vertex data', async () => {
+  const { runJob } = await import('../../src/workers.js');
+  const a = stubChunk();
+  a.grassTint = new Uint16Array(256).map((_, i) => c565(80 + i % 16 * 8, 150 + (i >> 4) * 4, 60));
+  a.leafTint = new Uint16Array(256).map((_, i) => c565(60, 140 + i % 16 * 5, 70 + (i >> 4) * 3));
+  for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+    a.blocks.set(idx(x, 64, z), B.GRASS);
+    if ((x + z) % 3 === 0) a.blocks.set(idx(x, 65, z), B.TALL_GRASS);
+    if ((x + z) % 5 === 0) a.blocks.set(idx(x, 65, z), B.LEAVES);
+  }
+  for (let i = 0; i < 4096; i++) a.lights.set(i + 4 * 4096, 0xf0);
+  const world = stubWorld(new Map([['0,0', a]]));
+  const packed = packSection(world, 0, 4, 0);
+  const inline = buildSectionMesh(packed.P, packed.L, 0, 64, 0, defs, packed.G, packed.F);
+  const job = runJob({ defs }, { type: 'mesh', P: packed.P.slice(), L: packed.L.slice(), G: packed.G.slice(), F: packed.F.slice(), ox: 0, oy: 64, oz: 0 });
+  assert.ok(inline.solid.length > 0);
+  assert.deepEqual(job.reply.solid, inline.solid);
+  assert.deepEqual(job.reply.water, inline.water);
+  assert.ok(inline.solid.some((v, i) => i % STRIDE >= 9 && v !== 1), 'some vertex is tinted');
 });

@@ -181,7 +181,7 @@ let streaming = true;      // off once quitting
 
 function buildSection(c, sy) {
   const packed = packSection(world, c.cx, sy, c.cz);
-  const mesh = packed && buildSectionMesh(packed.P, packed.L, c.cx * CS, sy * SH, c.cz * CS, meshDefs);
+  const mesh = packed && buildSectionMesh(packed.P, packed.L, c.cx * CS, sy * SH, c.cz * CS, meshDefs, packed.G, packed.F);
   renderer.setSectionMesh(c, sy, mesh);
 }
 
@@ -190,11 +190,11 @@ function buildSection(c, sy) {
 function queueSection(c, sy) {
   const packed = packSection(world, c.cx, sy, c.cz);
   if (!packed) { renderer.setSectionMesh(c, sy, null); return; }
-  const P = packed.P.slice(), L = packed.L.slice(); // packSection reuses its arrays
+  const P = packed.P.slice(), L = packed.L.slice(), G = packed.G.slice(), F = packed.F.slice(); // packSection reuses its arrays
   const version = c.versions[sy];
   meshJobs++;
   c.meshJobs++;
-  pool.run('mesh', { P, L, ox: c.cx * CS, oy: sy * SH, oz: c.cz * CS }, [P.buffer, L.buffer]).then(
+  pool.run('mesh', { P, L, G, F, ox: c.cx * CS, oy: sy * SH, oz: c.cz * CS }, [P.buffer, L.buffer, G.buffer, F.buffer]).then(
     (mesh) => { finishedMeshes.push({ c, sy, version, mesh }); },
     (e) => {
       if (e.name === 'Disposed') return;

@@ -24,7 +24,7 @@ export function runJob(init, msg) {
     };
   }
   if (msg.type === 'mesh') {
-    const m = buildSectionMesh(msg.P, msg.L, msg.ox, msg.oy, msg.oz, init.defs);
+    const m = buildSectionMesh(msg.P, msg.L, msg.ox, msg.oy, msg.oz, init.defs, msg.G, msg.F);
     return { reply: m, transfer: [m.solid.buffer, m.water.buffer] };
   }
   throw new Error(`Unknown job type ${msg.type}`);

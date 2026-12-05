@@ -90,6 +90,31 @@ try {
   await g.page.screenshot({ path: shot });
   console.log(`  screenshot: ${shot}`);
 
+  // Biome tints: a fresh mesh of the section under the player has 12 floats per vertex, some tinted.
+  const tint = await g.page.evaluate(async () => {
+    const { packSection, buildSectionMesh, blockDefsForMesher, STRIDE } = await import('/src/mesher.js');
+    const { world, player } = window.game;
+    const cx = Math.floor(player.pos[0]) >> 4, cz = Math.floor(player.pos[2]) >> 4;
+    const c = world.getChunk(cx, cz);
+    const sy = Math.max(0, Math.min(31, world.topSolidY(Math.floor(player.pos[0]), Math.floor(player.pos[2])) >> 4));
+    const p = packSection(world, cx, sy, cz);
+    if (!p) return { stride: STRIDE, none: true };
+    const m = buildSectionMesh(p.P, p.L, cx * 16, sy * 16, cz * 16, blockDefsForMesher(), p.G, p.F);
+    let tinted = 0;
+    for (let i = 0; i < m.solid.length; i += STRIDE) if (m.solid[i + 9] !== 1 || m.solid[i + 10] !== 1 || m.solid[i + 11] !== 1) tinted++;
+    return { stride: STRIDE, len: m.solid.length, tinted, hasTint: !!c.grassTint.some((v) => v) };
+  });
+  check('mesh vertex arrays are a multiple of 12 floats', tint.stride === 12 && !tint.none && tint.len % 12 === 0, JSON.stringify(tint));
+  check('the surface section has tinted vertices', tint.tinted > 0, JSON.stringify(tint));
+  await g.page.evaluate(async () => {
+    const { player } = window.game;
+    player.pitch = -0.35;
+    for (let n = 0; n < 20; n++) await new Promise((res) => requestAnimationFrame(res));
+  });
+  const shot2 = path.join(SHOTS, 'task5-grass-tint.png');
+  await g.page.screenshot({ path: shot2 });
+  console.log(`  screenshot: ${shot2}`);
+
   check('bedrock at y=0', r.bedrock0);
   check('bedrock below the world', r.bedrockBelow);
   check('air above the world', r.airTop);

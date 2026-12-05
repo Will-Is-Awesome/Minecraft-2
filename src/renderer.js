@@ -7,10 +7,11 @@ layout(location=2) in float aShade;
 layout(location=3) in float aSky;
 layout(location=4) in float aBlk;
 layout(location=5) in float aAnim;
+layout(location=6) in vec3 aTint; // biome tint; a part without this attribute reads white
 uniform mat4 uProj, uView;
 uniform float uTime;
 uniform float uWave; // 0 turns off waving plants and water
-out vec2 vUV; out float vShade; out float vSky; out float vBlk; out float vDist; flat out int vAnim;
+out vec2 vUV; out float vShade; out float vSky; out float vBlk; out float vDist; out vec3 vTint; flat out int vAnim;
 void main() {
   vec3 p = aPos;
   int anim = int(aAnim + 0.5);
@@ -29,12 +30,12 @@ void main() {
   }
   vec4 vp = uView * vec4(p, 1.0);
   gl_Position = uProj * vp;
-  vUV = aUV; vShade = aShade; vSky = aSky; vBlk = aBlk; vDist = length(vp.xyz); vAnim = anim;
+  vUV = aUV; vShade = aShade; vSky = aSky; vBlk = aBlk; vDist = length(vp.xyz); vAnim = anim; vTint = aTint;
 }`;
 
 const WORLD_FS = `#version 300 es
 precision highp float;
-in vec2 vUV; in float vShade; in float vSky; in float vBlk; in float vDist; flat in int vAnim;
+in vec2 vUV; in float vShade; in float vSky; in float vBlk; in float vDist; in vec3 vTint; flat in int vAnim;
 uniform sampler2D uTex;
 uniform vec3 uFogColor; uniform vec2 uFog; uniform float uSkyMul; uniform float uAlpha;
 uniform float uBright; // 0 moody .. 0.5 default .. 1 bright
@@ -51,7 +52,7 @@ void main() {
   light = pow(max(light, vec3(0.0)), vec3(1.3 - 0.6 * uBright)); // 1.0 at the default
   light = max(light, vec3(0.005 + 0.05 * uBright)); // 0.03 at the default, as before
   if (vAnim == 5) light = vec3(1.0);
-  vec3 col = c.rgb * vShade * light;
+  vec3 col = c.rgb * vTint * vShade * light;
   if (vAnim == 4) col = mix(col, vec3(1.0, 0.15, 0.1), 0.45);
   float f = clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);
   float a = uAlpha < 1.0 ? uAlpha : 1.0;
@@ -129,7 +130,8 @@ export function viewMatrix(yaw, pitch, eye) {
   ]);
 }
 
-const STRIDE = 9 * 4;
+const STRIDE = 12 * 4;     // world meshes: x y z u v shade sky block anim r g b
+const DYN_STRIDE = 9 * 4;  // entities, particles and cracks: the same without the tint
 
 export class Renderer {
   constructor(canvas) {
@@ -142,6 +144,7 @@ export class Renderer {
     gl.enable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.vertexAttrib3f(6, 1, 1, 1); // the tint of parts that have no tint attribute
 
     this.outline = this.makeFlat(outlineLines(null));
     this.outlineBox = null; // the box it's drawn for (null = the whole block)
@@ -180,7 +183,7 @@ export class Renderer {
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, obj.vbo);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-    obj.count = data.length / 9;
+    obj.count = data.length / 9; // dynamic parts have no tint
   }
 
   setAtlas(canvas) {
@@ -214,13 +217,16 @@ export class Renderer {
     const vbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
     gl.bufferData(gl.ARRAY_BUFFER, data, usage || gl.STATIC_DRAW);
+    const tinted = usage !== gl.DYNAMIC_DRAW;
+    const stride = tinted ? STRIDE : DYN_STRIDE;
     const attrs = [[0, 3, 0], [1, 2, 12], [2, 1, 20], [3, 1, 24], [4, 1, 28], [5, 1, 32]];
+    if (tinted) attrs.push([6, 3, 36]);
     for (const [loc, size, off] of attrs) {
       gl.enableVertexAttribArray(loc);
-      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, STRIDE, off);
+      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, off);
     }
     gl.bindVertexArray(null);
-    return { vao, vbo, count: data.length / 9 };
+    return { vao, vbo, count: data.length / (tinted ? 12 : 9) };
   }
 
   freePart(part) {
