@@ -42,7 +42,10 @@ export class Chunk {
     this.state = GENERATED;
     this.meshes = new Array(NS).fill(null); // per section: renderer parts, or null
     this.dirty = ALL_SECTIONS;               // bit s set: section s needs a rebuild
+    this.versions = new Uint32Array(NS);     // per section: bumped whenever it is dirtied
+    this.edited = 0;                         // dirty bits caused by block edits (meshed first)
     this.meshed = false;                     // every section built at least once
+    this.meshJobs = 0;                       // mesh jobs in the worker pool
   }
 }
 
@@ -59,7 +62,14 @@ export class World {
     this.waterTimer = 0;
     this.fallTimer = 0;
     this.onBlockBroken = null; // (x,y,z,id) for drops when the simulation breaks blocks
+    this.pool = null;          // WorkerPool for generation; none: generate inline
+    this.generating = new Set(); // keys of columns being generated in the pool
+    this.wanted = () => true;  // (cx, cz): is a column still worth keeping when it arrives?
+    this.onWork = null;        // (t0, t1): main-thread time spent on chunk loading work
+    this.editing = false;      // inside setBlock: dirtied sections count as edits
   }
+
+  attachPool(pool) { this.pool = pool; }
 
   serializeMods() {
     const o = {};
@@ -93,15 +103,21 @@ export class World {
     let bits = 2 ** s;
     if (ly === 0 && s > 0) bits += 2 ** (s - 1);
     else if (ly === 15 && s < NS - 1) bits += 2 ** (s + 1);
-    c.dirty = (c.dirty | bits) >>> 0;
+    this.dirtySections(c, bits);
     const xs = [0], zs = [0];
     if (lx === 0) xs.push(-1); else if (lx === CS - 1) xs.push(1);
     if (lz === 0) zs.push(-1); else if (lz === CS - 1) zs.push(1);
     for (const dx of xs) for (const dz of zs) {
       if (!dx && !dz) continue;
       const n = this.getChunk(c.cx + dx, c.cz + dz);
-      if (n) n.dirty = (n.dirty | bits) >>> 0;
+      if (n) this.dirtySections(n, bits);
     }
+  }
+
+  dirtySections(c, bits) {
+    c.dirty = (c.dirty | bits) >>> 0;
+    if (this.editing) c.edited = (c.edited | bits) >>> 0;
+    for (let b = bits >>> 0; b;) { const s = 31 - Math.clz32(b); c.versions[s]++; b = (b ^ 2 ** s) >>> 0; }
   }
 
   // Player/simulation edit. Returns true if applied.
@@ -118,8 +134,11 @@ export class World {
     let m = this.mods.get(mk);
     if (!m) { m = new Map(); this.mods.set(mk, m); }
     m.set(i, id);
-    this.light.onBlockChanged(x, y, z, old, id);
-    this.markDirty(c, lx, y, lz);
+    this.editing = true;
+    try {
+      this.light.onBlockChanged(x, y, z, old, id);
+      this.markDirty(c, lx, y, lz);
+    } finally { this.editing = false; }
     this.scheduleAround(x, y, z);
     return true;
   }
@@ -143,8 +162,31 @@ export class World {
   biomeAt(x, z) { return this.climate(x, z).biome; }
 
   generate(cx, cz) {
+    return this.addColumn(cx, cz, generateColumn(this.seed, cx, cz, EXTRA_ORES));
+  }
+
+  // Starts generating a column in the pool unless it exists or is on its way.
+  // Without a working pool it is generated now.
+  request(cx, cz) {
+    const key = ckey(cx, cz);
+    if (this.chunks.has(key) || this.generating.has(key)) return;
+    if (!this.pool || this.pool.inline) { this.generate(cx, cz); return; }
+    this.generating.add(key);
+    this.pool.run('gen', { cx, cz }).then((r) => {
+      this.generating.delete(key);
+      if (this.chunks.has(key) || !this.wanted(cx, cz)) return;
+      const t0 = performance.now();
+      this.addColumn(cx, cz, { blocks: ColumnStore.fromTransfer(r.blocks), surf: r.surf, ground: r.ground, biome: r.biome });
+      if (this.onWork) this.onWork(t0, performance.now());
+    }, (e) => {
+      this.generating.delete(key);
+      if (e.name !== 'Disposed') console.warn('Chunk generation failed', e);
+    });
+  }
+
+  // A generated column becomes a chunk: player edits applied, neighbours' canopies added.
+  addColumn(cx, cz, col) {
     const c = new Chunk(cx, cz);
-    const col = generateColumn(this.seed, cx, cz, EXTRA_ORES);
     c.blocks = col.blocks;
     c.surf = col.surf;
     c.ground = col.ground;
@@ -287,6 +329,46 @@ export class World {
       this.light.initChunk(c);
     }
     return c;
+  }
+
+  // Moves a column toward LIT without blocking: requests missing columns,
+  // populates when a column and its 8 neighbours exist and lights when all 9
+  // are populated. Does at most one populate or light per call. True once LIT.
+  advance(cx, cz) {
+    const c = this.getChunk(cx, cz);
+    if (c && c.state >= LIT) return true;
+    let ready = true;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const n = this.getChunk(cx + dx, cz + dz);
+      if (n && n.state >= POPULATED) continue;
+      ready = false;
+      const t0 = performance.now();
+      if (this.tryPopulate(cx + dx, cz + dz)) {
+        if (this.onWork) this.onWork(t0, performance.now());
+        return false;
+      }
+    }
+    if (!ready) return false;
+    const t0 = performance.now();
+    this.light.initChunk(c);
+    if (this.onWork) this.onWork(t0, performance.now());
+    return true;
+  }
+
+  // Populates a column if it and its 8 neighbours exist, requesting the missing
+  // ones. Returns true if it was populated now.
+  tryPopulate(cx, cz) {
+    let all = true;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      if (this.getChunk(cx + dx, cz + dz)) continue;
+      // Keep the pool's queue short so the nearest columns come first.
+      if (this.pool && !this.pool.inline && this.generating.size >= 2 * this.pool.size) { all = false; continue; }
+      this.request(cx + dx, cz + dz);
+      if (!this.getChunk(cx + dx, cz + dz)) all = false;
+    }
+    if (!all) return false;
+    this.populate(this.getChunk(cx, cz));
+    return true;
   }
 
   neighborsLit(cx, cz) {

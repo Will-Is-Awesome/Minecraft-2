@@ -33,7 +33,9 @@ function serve(modsDir) {
 // Opens the game and waits until it is ready. `host` becomes window.blockhavenHost;
 // it may be a function of the server's base URL (mods need absolute URLs).
 // `modsDir` (a mods/ folder) is served at /_mods/ for hosts that load mods.
-export async function startGame({ query = '?seed=e2e', host = null, viewport = { width: 960, height: 600 }, modsDir = null } = {}) {
+// `init` is a script (function or source) run in the page before the game loads.
+// `logs` collects every console message as { type, text }.
+export async function startGame({ query = '?seed=e2e', host = null, viewport = { width: 960, height: 600 }, modsDir = null, init = null } = {}) {
   const { chromium } = require('playwright');
   const server = await serve(modsDir);
   const base = `http://127.0.0.1:${server.address().port}/`;
@@ -41,13 +43,17 @@ export async function startGame({ query = '?seed=e2e', host = null, viewport = {
   const close = async () => { await browser.close(); server.close(); };
   try {
     const page = await browser.newPage({ viewport });
-    const errors = [];
+    const errors = [], logs = [];
     page.on('pageerror', (e) => errors.push(String(e)));
-    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    page.on('console', (m) => {
+      logs.push({ type: m.type(), text: m.text() });
+      if (m.type() === 'error') errors.push(m.text());
+    });
+    if (init) await page.addInitScript(init);
     if (host) await page.addInitScript((h) => { window.blockhavenHost = h; }, typeof host === 'function' ? host(base) : host);
     await page.goto(base + query);
     await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
-    return { page, errors, base, close };
+    return { page, errors, logs, base, close };
   } catch (e) { await close(); throw e; }
 }
 

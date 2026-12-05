@@ -1,5 +1,6 @@
 // Blockhaven — game loop, input, survival/creative rules, saving and UI glue.
-import { World, CS, WH, SEA, LIT, BIOME, BIOME_NAMES } from './world.js';
+import { World, CS, WH, SEA, LIT, BIOME, BIOME_NAMES, EXTRA_ORES } from './world.js';
+import { WorkerPool } from './workers.js';
 import { packSection, buildSectionMesh, blockDefsForMesher } from './mesher.js';
 import { SH, NS } from './consts.js';
 import { Renderer, perspective, viewMatrix } from './renderer.js';
@@ -155,8 +156,31 @@ const MAX_DIST = SETTINGS.find((s) => s.key === 'renderDist').max;
 for (let dz = -MAX_DIST; dz <= MAX_DIST; dz++) for (let dx = -MAX_DIST; dx <= MAX_DIST; dx++) OFFSETS.push([dx, dz, Math.hypot(dx, dz)]);
 OFFSETS.sort((a, b) => a[2] - b[2]);
 
-// What the mesher needs from BLOCKS. Mods have registered their blocks by now (boot.js).
+// What the mesher needs from BLOCKS. Mods have registered their blocks and ores by now (boot.js).
 const meshDefs = blockDefsForMesher();
+
+// Generation and meshing run on background threads (see workers.js).
+const pool = new WorkerPool({
+  init: { seed, extraOres: EXTRA_ORES.map(({ block, count, minY, maxY, size }) => ({ block, count, minY, maxY, size })), defs: meshDefs },
+});
+world.attachPool(pool);
+const playerChunk = () => [Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4];
+const keepDist = () => settings.renderDist + 4; // chunks further away are unloaded
+world.wanted = (cx, cz) => {
+  const [pcx, pcz] = playerChunk();
+  return Math.hypot(cx - pcx, cz - pcz) <= keepDist();
+};
+// Main-thread time ranges spent on chunk loading, [start, end] (read by tests).
+const chunkWork = [];
+const logWork = (t0, t1) => {
+  chunkWork.push([t0, t1]);
+  if (chunkWork.length > 4000) chunkWork.splice(0, 2000);
+};
+world.onWork = logWork;
+
+let meshJobs = 0;          // mesh jobs in the pool
+const finishedMeshes = []; // { c, sy, version, mesh } waiting to be applied
+let streaming = true;      // off once quitting
 
 function buildSection(c, sy) {
   const packed = packSection(world, c.cx, sy, c.cz);
@@ -164,44 +188,99 @@ function buildSection(c, sy) {
   renderer.setSectionMesh(c, sy, mesh);
 }
 
+// Sends a dirty section to the pool. Its result counts only if the section was
+// not dirtied again meanwhile and the chunk is still loaded.
+function queueSection(c, sy) {
+  const packed = packSection(world, c.cx, sy, c.cz);
+  if (!packed) { renderer.setSectionMesh(c, sy, null); return; }
+  const P = packed.P.slice(), L = packed.L.slice(); // packSection reuses its arrays
+  const version = c.versions[sy];
+  meshJobs++;
+  c.meshJobs++;
+  pool.run('mesh', { P, L, ox: c.cx * CS, oy: sy * SH, oz: c.cz * CS }, [P.buffer, L.buffer]).then(
+    (mesh) => { finishedMeshes.push({ c, sy, version, mesh }); },
+    (e) => {
+      if (e.name === 'Disposed') return;
+      if (e.name !== 'Lost') console.warn('Meshing failed', e);
+      c.dirty = (c.dirty | 2 ** sy) >>> 0; // try again
+    },
+  ).finally(() => { meshJobs--; c.meshJobs--; });
+}
+
+// Builds or clears dirty section sy now (one at a time, or inline when the pool can't help).
+function rebuildSection(c, sy, inline) {
+  c.dirty = (c.dirty & ~(2 ** sy)) >>> 0;
+  // Sections above the highest non-air one have nothing to draw.
+  if (sy > c.blocks.top + 1) { if (c.meshes[sy]) renderer.setSectionMesh(c, sy, null); return; }
+  if (inline) buildSection(c, sy); else queueSection(c, sy);
+}
+
 let lastUnload = 0;
-// Builds the dirty sections of chunks in range, nearest chunks first, until the
-// time budget runs out. Returns true when everything in range is up to date.
+// Streams chunks in range, nearest first: moves them toward LIT, sends dirty
+// sections to the pool and applies finished meshes, within the time budget.
+// Returns true when everything in range is up to date.
 function updateChunks(budgetMs) {
+  if (!streaming) return false;
   const t0 = performance.now();
-  const pcx = Math.floor(player.pos[0]) >> 4, pcz = Math.floor(player.pos[2]) >> 4;
-  for (const [dx, dz, d] of OFFSETS) {
+  const over = () => performance.now() - t0 > budgetMs;
+  const [pcx, pcz] = playerChunk();
+  let worked = false; // anything beyond scanning (advance logs its own work)
+  if (t0 - lastUnload > 1000) {
+    lastUnload = t0;
+    for (const [k, c] of world.chunks) {
+      if (!world.wanted(c.cx, c.cz)) {
+        renderer.freeChunk(c);
+        world.chunks.delete(k);
+        worked = true;
+      }
+    }
+  }
+  // Block edits near the player are meshed right away, so they never lag.
+  for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+    const c = world.getChunk(pcx + dx, pcz + dz);
+    if (!c || !c.edited) continue;
+    const bits = c.edited & c.dirty;
+    c.edited = 0;
+    if (c.state < LIT) continue;
+    for (let sy = NS - 1; sy >= 0; sy--) if (bits & 2 ** sy) { rebuildSection(c, sy, true); worked = true; }
+  }
+  while (finishedMeshes.length && !over()) {
+    const { c, sy, version, mesh } = finishedMeshes.shift();
+    if (world.chunks.get(c.key) !== c || c.versions[sy] !== version) continue;
+    renderer.setSectionMesh(c, sy, mesh);
+    worked = true;
+    if (!c.dirty && !c.meshJobs) c.meshed = true;
+  }
+  const inline = pool.inline;
+  const maxJobs = 2 * pool.size;
+  let done = !finishedMeshes.length;
+  scan: for (const [dx, dz, d] of OFFSETS) {
     if (d > settings.renderDist) break;
     const cx = pcx + dx, cz = pcz + dz;
     const c = world.getChunk(cx, cz);
     if (c && c.meshed && !c.dirty) continue;
-    for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) world.ensure(cx + ox, cz + oz, LIT);
+    done = false;
+    if (over()) break;
+    // A chunk's mesh reads its neighbours' blocks and light: all 9 must be lit.
+    let lit = true;
+    for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) {
+      if (!world.advance(cx + ox, cz + oz)) lit = false;
+      if (over()) break scan;
+    }
+    if (!lit) continue;
     const ch = world.getChunk(cx, cz);
-    // Top down; sections above the highest non-air one have nothing to draw.
+    // Top down, so the surface appears first.
     for (let sy = NS - 1; sy >= 0 && ch.dirty; sy--) {
-      const bit = 2 ** sy;
-      if (!(ch.dirty & bit)) continue;
-      ch.dirty = (ch.dirty & ~bit) >>> 0;
-      if (sy > ch.blocks.top + 1) {
-        if (ch.meshes[sy]) renderer.setSectionMesh(ch, sy, null);
-        continue;
-      }
-      buildSection(ch, sy);
-      if (performance.now() - t0 > budgetMs) break;
+      if (!(ch.dirty & 2 ** sy)) continue;
+      if (!inline && meshJobs >= maxJobs) break;
+      rebuildSection(ch, sy, inline);
+      worked = true;
+      if (over()) break;
     }
-    if (!ch.dirty) ch.meshed = true;
-    if (performance.now() - t0 > budgetMs) return false;
+    if (!ch.dirty && !ch.meshJobs) ch.meshed = true;
   }
-  if (t0 - lastUnload > 1000) {
-    lastUnload = t0;
-    for (const [k, c] of world.chunks) {
-      if (Math.hypot(c.cx - pcx, c.cz - pcz) > settings.renderDist + 4) {
-        renderer.freeChunk(c);
-        world.chunks.delete(k);
-      }
-    }
-  }
-  return true;
+  if (worked) logWork(t0, performance.now());
+  return done;
 }
 
 // ---------- UI ----------
@@ -426,6 +505,8 @@ $('play').addEventListener('click', () => { if (ready) lock(); });
 $('save-quit').addEventListener('click', () => {
   writeSave();
   saving = false;
+  streaming = false;
+  pool.dispose();
   location.href = location.pathname;
 });
 
@@ -953,7 +1034,7 @@ connectGame({
 
 // Exposed for debugging and automated smoke tests.
 window.game = {
-  world, player, inv, entities, weather, ui, settings, renderer,
+  world, player, inv, entities, weather, ui, settings, renderer, pool, chunkWork,
   get state() { return state; }, get ready() { return ready; },
   get difficulty() { return difficulty; },
   setTime: (t) => { timeOfDay = t; },

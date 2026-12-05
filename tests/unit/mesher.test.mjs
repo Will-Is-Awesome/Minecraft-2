@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSectionMesh, blockDefsForMesher, STRIDE } from '../../src/mesher.js';
+import { buildSectionMesh, blockDefsForMesher, packSection, STRIDE } from '../../src/mesher.js';
 import { B } from '../../src/blocks.js';
+import { ColumnStore } from '../../src/sections.js';
+import { NS, WH, idx } from '../../src/consts.js';
 
 const N = 18;
 const pi = (x, y, z) => ((y + 1) * N + (z + 1)) * N + (x + 1); // x, y, z in -1..16
@@ -66,4 +68,90 @@ test('block defs are structured-cloneable', () => {
   assert.deepEqual(a.solid, b.solid);
   assert.deepEqual(a.water, b.water);
   assert.ok(a.solid.length > 0 && a.water.length > 0);
+});
+
+// ---------- packSection ----------
+// A stub world: chunks keyed "cx,cz", each with block and light stores.
+function stubWorld(chunks) {
+  return { getChunk: (cx, cz) => chunks.get(cx + ',' + cz) };
+}
+function stubChunk() {
+  return { blocks: new ColumnStore('block'), lights: new ColumnStore('light', 0) };
+}
+// Section s of a store holding v everywhere, as a uniform value or as a raw array.
+function fillSec(store, s, v, raw) {
+  if (!raw) store.fillSection(s, v);
+  else store.sections[s] = (store.kind === 'light' ? new Uint8Array(4096) : new Uint16Array(4096)).fill(v);
+}
+// A 3x3 of chunks around (0, 0): sections 3..5 of stone, dirt and air, with one
+// torch in the centre chunk's section 4.
+function layered(raw) {
+  const chunks = new Map();
+  for (let cz = -1; cz <= 1; cz++) for (let cx = -1; cx <= 1; cx++) {
+    const c = stubChunk();
+    fillSec(c.blocks, 3, B.STONE, raw); fillSec(c.lights, 3, 0x00, raw);
+    fillSec(c.blocks, 4, B.DIRT, raw); fillSec(c.lights, 4, 0x5a, raw);
+    fillSec(c.blocks, 5, B.AIR, raw); fillSec(c.lights, 5, 0xf0, raw);
+    chunks.set(cx + ',' + cz, c);
+  }
+  const mid = chunks.get('0,0');
+  mid.blocks.set(idx(7, 4 * 16 + 7, 7), B.TORCH);
+  mid.lights.set(idx(7, 4 * 16 + 7, 7), 0x5e);
+  return stubWorld(chunks);
+}
+const copy = (p) => ({ P: p.P.slice(), L: p.L.slice() });
+
+test('packSection: uniform sections pack the same as per-cell sections', () => {
+  const fast = copy(packSection(layered(false), 0, 4, 0));
+  const slow = copy(packSection(layered(true), 0, 4, 0));
+  assert.deepEqual(fast.P, slow.P);
+  assert.deepEqual(fast.L, slow.L);
+  // Spot checks: the border rows come from the sections above and below.
+  assert.equal(fast.P[pi(3, -1, 3)], B.STONE);
+  assert.equal(fast.P[pi(-1, 16, 16)], B.AIR);
+  assert.equal(fast.L[pi(-1, 16, 16)], 0xf0);
+  assert.equal(fast.P[pi(7, 7, 7)], B.TORCH);
+  assert.equal(fast.L[pi(7, 7, 7)], 0x5e);
+  assert.equal(fast.P[pi(16, 3, -1)], B.DIRT);
+  assert.equal(fast.L[pi(16, 3, -1)], 0x5a);
+});
+
+test('packSection: a missing neighbour chunk reads as stone in the dark', () => {
+  const c = stubChunk();
+  fillSec(c.blocks, 4, B.DIRT, false); fillSec(c.lights, 4, 0x5a, false);
+  const w = stubWorld(new Map([['0,0', c]]));
+  const { P, L } = packSection(w, 0, 4, 0);
+  for (const [x, z] of [[-1, 5], [16, 5], [5, -1], [5, 16], [-1, -1], [16, 16]]) {
+    for (const y of [0, 8, 15]) {
+      assert.equal(P[pi(x, y, z)], B.STONE, `${x},${y},${z}`);
+      assert.equal(L[pi(x, y, z)], 0, `${x},${y},${z}`);
+    }
+  }
+  assert.equal(P[pi(5, 5, 5)], B.DIRT);
+});
+
+test('packSection: bedrock below the world and sky-lit air above it', () => {
+  const c = stubChunk();
+  fillSec(c.blocks, 0, B.STONE, false);
+  fillSec(c.blocks, NS - 1, B.STONE, false);
+  const w = stubWorld(new Map([['0,0', c]]));
+  const low = copy(packSection(w, 0, 0, 0));
+  for (const [x, z] of [[-1, -1], [5, 5], [16, 0]]) {
+    assert.equal(low.P[pi(x, -1, z)], B.BEDROCK);
+    assert.equal(low.L[pi(x, -1, z)], 0);
+  }
+  const high = packSection(w, 0, NS - 1, 0);
+  assert.equal((NS - 1) * 16 + 16, WH);
+  for (const [x, z] of [[-1, -1], [5, 5], [16, 0]]) {
+    assert.equal(high.P[pi(x, 16, z)], B.AIR);
+    assert.equal(high.L[pi(x, 16, z)], 0xf0);
+  }
+});
+
+test('packSection: an all-air section has nothing to draw', () => {
+  const c = stubChunk();
+  fillSec(c.blocks, 3, B.STONE, false);
+  const w = stubWorld(new Map([['0,0', c]]));
+  assert.equal(packSection(w, 0, 4, 0), null);
+  assert.equal(packSection(w, 1, 4, 0), null); // a chunk that is not loaded
 });

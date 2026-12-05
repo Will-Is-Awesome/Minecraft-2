@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { generateColumn, oreY } from '../../src/gen.js';
 import { B } from '../../src/blocks.js';
 import { idx, NS, SEA, WH } from '../../src/consts.js';
+import { ColumnStore } from '../../src/sections.js';
+import { blockDefsForMesher } from '../../src/mesher.js';
+import { Worker } from 'node:worker_threads';
 
 test('generation is deterministic', () => {
   const a = generateColumn(1234, 0, 0, []).blocks, b = generateColumn(1234, 0, 0, []).blocks;
@@ -45,4 +48,48 @@ test('mod ore ranges are moved up with sea level', () => {
     }
   }
   assert.ok(found > 0, 'ore block 200 appears');
+});
+
+// Runs src/jobs-worker.js in a node:worker_threads Worker. A small shim gives it
+// the Web Worker globals it uses: self.onmessage and self.postMessage.
+function startJobsWorker() {
+  const url = new URL('../../src/jobs-worker.js', import.meta.url).href;
+  const shim = `
+    import { parentPort } from 'node:worker_threads';
+    globalThis.self = globalThis;
+    self.postMessage = (m, transfer) => parentPort.postMessage(m, transfer);
+    await import(${JSON.stringify(url)});
+    parentPort.on('message', (data) => self.onmessage({ data }));
+  `;
+  return new Worker(new URL('data:text/javascript,' + encodeURIComponent(shim)));
+}
+
+test('a column generated in the worker equals the same column generated inline', async () => {
+  const seed = 4321;
+  const ores = [{ block: 200, count: 30, minY: 4, maxY: 40, size: 4 }];
+  const w = startJobsWorker();
+  try {
+    const reply = new Promise((resolve, reject) => { w.once('message', resolve); w.once('error', reject); });
+    w.postMessage({ type: 'init', seed, extraOres: ores, defs: blockDefsForMesher() });
+    w.postMessage({ type: 'gen', id: 7, cx: 3, cz: -2 });
+    const r = await reply;
+    assert.equal(r.id, 7);
+    assert.equal(r.error, undefined);
+    const got = ColumnStore.fromTransfer(r.blocks);
+    const want = generateColumn(seed, 3, -2, ores);
+    const sa = new Uint16Array(4096), sb = new Uint16Array(4096);
+    let ore = 0;
+    for (let s = 0; s < NS; s++) {
+      got.readSection(s, sa); want.blocks.readSection(s, sb);
+      assert.deepEqual(sa, sb, `section ${s}`);
+      ore += sa.filter((id) => id === 200).length;
+    }
+    assert.ok(ore > 0, 'the extra ore reached the worker');
+    assert.equal(got.top, want.blocks.top);
+    assert.deepEqual(r.surf, want.surf);
+    assert.deepEqual(r.ground, want.ground);
+    assert.deepEqual(r.biome, want.biome);
+  } finally {
+    await w.terminate();
+  }
 });
