@@ -10,16 +10,17 @@ const FALLBACK_WARNING = 'Background threads unavailable; loading chunks on the 
 
 /**
  * Runs one job, in a worker or inline. `init` is the pool's init data
- * ({ seed, extraOres, defs }); `msg` is { type, ...payload }. Returns the reply
+ * ({ seed, extraOres, defs, settings }); `msg` is { type, ...payload }. Returns the reply
  * (without its id) and the buffers to transfer with it.
  */
 export function runJob(init, msg) {
   if (msg.type === 'gen') {
-    const col = generateColumn(init.seed, msg.cx, msg.cz, init.extraOres);
+    const col = generateColumn(init.seed, msg.cx, msg.cz, init.extraOres, init.settings);
     const blocks = col.blocks.toTransfer();
+    const { surf, ground, biome, grassTint, leafTint } = col;
     return {
-      reply: { blocks, surf: col.surf, ground: col.ground, biome: col.biome },
-      transfer: [...ColumnStore.buffers(blocks), col.surf.buffer, col.ground.buffer, col.biome.buffer],
+      reply: { blocks, surf, ground, biome, grassTint, leafTint },
+      transfer: [...ColumnStore.buffers(blocks), surf.buffer, ground.buffer, biome.buffer, grassTint.buffer, leafTint.buffer],
     };
   }
   if (msg.type === 'mesh') {

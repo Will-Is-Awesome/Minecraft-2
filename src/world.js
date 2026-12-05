@@ -7,7 +7,10 @@ import {
 import { ColumnStore } from './sections.js';
 import { CS, WH, SEA, NS, ALL_SECTIONS, idx, ckey, GENERATED, POPULATED, LIT } from './consts.js';
 import { LightEngine } from './light.js';
-import { BIOME, BIOME_NAMES, climate, generateColumn } from './gen.js';
+import { generateColumn } from './gen.js';
+import { BIOME, BIOME_NAMES, BIOMES, SURFACE_BIOME_KEYS } from './biomes.js';
+import { Terrain } from './terrain.js';
+import { normalizeGen } from './gensettings.js';
 
 export { CS, WH, SEA, idx, GENERATED, POPULATED, LIT, BIOME, BIOME_NAMES };
 
@@ -49,6 +52,8 @@ export class Chunk {
     this.surf = new Int16Array(CS * CS);       // generated surface height
     this.ground = new Uint16Array(CS * CS);    // generated surface block
     this.biome = new Uint8Array(CS * CS);
+    this.grassTint = new Uint16Array(CS * CS); // per column, RGB565
+    this.leafTint = new Uint16Array(CS * CS);
     this.state = GENERATED;
     this.meshes = new Array(NS).fill(null); // per section: renderer parts, or null
     this.dirty = ALL_SECTIONS;               // bit s set: section s needs a rebuild
@@ -62,9 +67,13 @@ export class Chunk {
 }
 
 export class World {
-  constructor(seed, mods = {}) {
+  // settings: the world's generation settings (normalised here; see gensettings.js).
+  constructor(seed, mods = {}, settings) {
     this.seed = seed >>> 0;
-    this.noise = new Noise(this.seed);
+    this.settings = normalizeGen(settings, SURFACE_BIOME_KEYS);
+    this.sea = this.settings.sea;
+    this.terrain = new Terrain(this.seed, this.settings);
+    this.noise = new Noise(this.seed); // for the sky (clouds)
     this.chunks = new Map();
     this.mods = new Map(); // "cx,cz" -> Map(localIndex -> blockId)
     for (const k in mods) this.mods.set(k, new Map(mods[k]));
@@ -182,12 +191,13 @@ export class World {
   }
 
   // ---------- Terrain ----------
-  climate(x, z) { return climate(this.noise, x, z); }
+  // { height, biome, temp, hum, river, amp, island } of a column (see terrain.js).
+  climate(x, z) { return this.terrain.sample(x, z); }
 
-  biomeAt(x, z) { return this.climate(x, z).biome; }
+  biomeAt(x, z) { return this.terrain.biomeAt(x, z); }
 
   generate(cx, cz) {
-    return this.addColumn(cx, cz, generateColumn(this.seed, cx, cz, EXTRA_ORES));
+    return this.addColumn(cx, cz, generateColumn(this.seed, cx, cz, EXTRA_ORES, this.settings));
   }
 
   // Starts generating a column in the pool unless it exists or is on its way.
@@ -203,7 +213,9 @@ export class World {
       this.generating.delete(key);
       if (this.chunks.has(key) || !this.wanted(cx, cz)) return;
       const t0 = performance.now();
-      this.addColumn(cx, cz, { blocks: ColumnStore.fromTransfer(r.blocks), surf: r.surf, ground: r.ground, biome: r.biome });
+      this.addColumn(cx, cz, {
+        blocks: ColumnStore.fromTransfer(r.blocks), surf: r.surf, ground: r.ground, biome: r.biome, grassTint: r.grassTint, leafTint: r.leafTint,
+      });
       if (this.onWork) this.onWork(t0, performance.now());
     }, (e) => {
       this.generating.delete(key);
@@ -227,6 +239,8 @@ export class World {
     c.surf = col.surf;
     c.ground = col.ground;
     c.biome = col.biome;
+    c.grassTint = col.grassTint;
+    c.leafTint = col.leafTint;
 
     // Player edits
     const m = this.mods.get(cx + ',' + cz);
@@ -258,14 +272,14 @@ export class World {
   }
 
   populate(c, only = null) {
-    const seed = this.seed;
+    const seed = this.seed, sea = this.sea;
     const x0 = c.cx * CS, z0 = c.cz * CS;
     for (let lz = 0; lz < CS; lz++) for (let lx = 0; lx < CS; lx++) {
       const ci = lz * CS + lx;
       const top = c.surf[ci];
-      if (top < SEA || top >= WH - 14) continue;
+      if (top < sea || top >= WH - 14) continue;
       const wx = x0 + lx, wz = z0 + lz;
-      const table = DECOR[c.biome[ci]];
+      const table = DECOR[c.biome[ci]] || BIOMES[c.biome[ci]].decor; // new biomes: their table, old trees only
       const ground = c.ground[ci];
       let r = hash3(wx, 0, wz, seed + 101);
       let feature = null;

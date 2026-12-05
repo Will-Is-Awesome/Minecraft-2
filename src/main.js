@@ -18,6 +18,8 @@ import { emit as emitModEvent, loadedMods, connectGame } from './modding.js';
 import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 import * as worlds from './worlds.js';
+import { normalizeGen } from './gensettings.js';
+import { SURFACE_BIOME_KEYS } from './biomes.js';
 import { liveSettings, onFullscreenChange, applyUiScale as applyUiScaleTo } from './window-settings.js';
 
 const DAY_LENGTH = 1200;
@@ -71,7 +73,9 @@ if (save && save.seed !== seed) save = null;
 worlds.updateWorld(worldId, { seed, lastPlayed: Date.now() });
 const pending = save ? null : worldEntry; // a new world: its mode and difficulty from Create world
 
-const world = new World(seed, save?.mods);
+// The world's generation settings, saved with its list entry (snapshot 1 entries hold { type: 'standard' }).
+const genSettings = normalizeGen(worldEntry.gen, SURFACE_BIOME_KEYS);
+const world = new World(seed, save?.mods, genSettings);
 const player = new Player(world);
 player.mode = params.get('mode') || save?.mode || pending?.mode || 'survival';
 const DIFFICULTIES = {
@@ -93,16 +97,8 @@ const entities = new EntityManager(world, player, audio);
 
 // ---------- Spawning ----------
 function findSpawn() {
-  let x = 0, z = 0, dx = 0, dz = -1;
-  for (let i = 0; i < 6000; i++) {
-    const cl = world.climate(x * 8, z * 8);
-    if (cl.base > SEA + 3 && cl.base < SEA + 30 && cl.biome !== BIOME.DESERT && cl.biome !== BIOME.BADLANDS && cl.biome !== BIOME.MOUNTAINS) {
-      return [x * 8 + 0.5, z * 8 + 0.5];
-    }
-    if (x === z || (x < 0 && x === -z) || (x > 0 && x === 1 - z)) [dx, dz] = [-dz, dx];
-    x += dx; z += dz;
-  }
-  return [0.5, 0.5];
+  const [x, z] = world.terrain.findSpawn();
+  return [x + 0.5, z + 0.5];
 }
 
 let spawn = save?.spawn ?? findSpawn();
@@ -160,7 +156,9 @@ const meshDefs = blockDefsForMesher();
 
 // Generation and meshing run on background threads (see workers.js).
 const pool = new WorkerPool({
-  init: { seed, extraOres: EXTRA_ORES.map(({ block, count, minY, maxY, size }) => ({ block, count, minY, maxY, size })), defs: meshDefs },
+  init: {
+    seed, extraOres: EXTRA_ORES.map(({ block, count, minY, maxY, size }) => ({ block, count, minY, maxY, size })), defs: meshDefs, settings: world.settings,
+  },
 });
 world.attachPool(pool);
 const playerChunk = () => [Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4];

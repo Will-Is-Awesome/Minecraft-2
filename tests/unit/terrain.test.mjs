@@ -303,7 +303,7 @@ test('terrain: generation maths uses only exactly specified Math functions', () 
   // exp, log, pow, trig and friends may differ in the last bit between engines; sqrt,
   // floor, abs, min, max, round, imul, fround, sign and trunc are exact.
   const banned = /Math\.(exp|expm1|log|log1p|log2|log10|pow|cbrt|hypot|sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|random)\b/;
-  for (const f of ['terrain.js', 'noise.js']) {
+  for (const f of ['terrain.js', 'noise.js', 'gen.js']) {
     const src = readFileSync(new URL(`../../src/${f}`, import.meta.url), 'utf8');
     const m = src.match(banned);
     assert.equal(m, null, `${f} calls ${m && m[0]}`);

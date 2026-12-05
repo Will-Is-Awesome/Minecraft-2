@@ -5,6 +5,8 @@ import { runJob } from '../../src/workers.js';
 import { ckey } from '../../src/consts.js';
 
 const SEED = 7;
+// Generation settings other than the default, so a test sees them reach the generator.
+const GEN = { type: 'custom', sea: 150, caveDensity: 1.5 };
 
 // A pool that answers like a worker, one tick later; `failFor(cx, cz, n)` makes the nth try fail.
 function stubPool({ size = 4, failFor = () => false } = {}) {
@@ -19,7 +21,7 @@ function stubPool({ size = 4, failFor = () => false } = {}) {
       jobs.push(k);
       return new Promise((res, rej) => setTimeout(() => {
         if (failFor(p.cx, p.cz, n)) rej(new Error('boom'));
-        else res(runJob({ seed: SEED, extraOres: [] }, { type, ...p }).reply);
+        else res(runJob({ seed: SEED, extraOres: [], settings: GEN }, { type, ...p }).reply);
       }, 0));
     },
   };
@@ -28,7 +30,7 @@ function stubPool({ size = 4, failFor = () => false } = {}) {
 // Plays the main loop's streaming while the player stands in chunk (0, 0).
 async function stream(dist, maxFrames) {
   const pool = stubPool();
-  const world = new World(SEED);
+  const world = new World(SEED, {}, GEN);
   world.attachPool(pool);
   world.wanted = (cx, cz) => Math.hypot(cx, cz) <= keepDistance(dist);
   const disc = [];
@@ -62,7 +64,7 @@ test('a column whose worker job failed twice is generated on the main thread, wi
   console.warn = (m) => warned.push(String(m));
   try {
     const pool = stubPool({ failFor: (cx, cz) => cx === 2 && cz === 1 });
-    const world = new World(SEED);
+    const world = new World(SEED, {}, GEN);
     world.attachPool(pool);
     for (let i = 0; i < 20 && !world.getChunk(2, 1); i++) {
       world.request(2, 1);
@@ -71,7 +73,21 @@ test('a column whose worker job failed twice is generated on the main thread, wi
     assert.ok(world.getChunk(2, 1), 'the column exists');
     assert.equal(pool.tries.get(ckey(2, 1)), 2, 'the pool was asked twice, then not again');
     assert.equal(warned.length, 2, 'one warning per failure stage');
-    const inline = new World(SEED).generate(2, 1);
-    assert.deepEqual(world.getChunk(2, 1).surf, inline.surf);
+    const inline = new World(SEED, {}, GEN).generate(2, 1);
+    for (const k of ['surf', 'ground', 'biome', 'grassTint', 'leafTint']) assert.deepEqual(world.getChunk(2, 1)[k], inline[k], k);
+    assert.notDeepEqual(new World(SEED).generate(2, 1).surf, inline.surf, 'the settings changed the terrain');
   } finally { console.warn = realWarn; }
+});
+
+test('a World keeps its normalised settings, sea level and terrain', () => {
+  const w = new World(SEED, {}, GEN);
+  assert.equal(w.settings.sea, 150);
+  assert.equal(w.sea, 150);
+  assert.equal(w.terrain.sea, 150);
+  const s = w.climate(100, -40);
+  assert.equal(typeof s.height, 'number');
+  assert.equal(w.biomeAt(100, -40), s.biome);
+  // Old entries hold only { type: 'standard' }; nothing at all means Standard too.
+  assert.equal(new World(SEED, {}, { type: 'standard' }).sea, 192);
+  assert.equal(new World(SEED).settings.type, 'standard');
 });
