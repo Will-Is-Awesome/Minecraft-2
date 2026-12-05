@@ -1,5 +1,5 @@
 // Items (tools, food, materials), crafting recipes and the inventory model.
-import { B, BLOCKS, FLOW_BASE, isBlockId } from './blocks.js';
+import { B, BLOCKS, FLOW_BASE, NATURAL_BLOCKS, isBlockId } from './blocks.js';
 
 export const I = {
   STICK: 256, COAL: 257, SHARD: 258, APPLE: 259, MEAT_RAW: 260, MEAT_COOKED: 261, ESSENCE: 262,
@@ -159,5 +159,6 @@ export const ingredientIcon = (ing) => (typeof ing === 'number' ? ing : ing.any[
 // All items shown in the creative palette.
 export const CREATIVE_ITEMS = [
   ...Array.from({ length: 34 }, (_, i) => i).filter((id) => id !== B.AIR && id !== B.BEDROCK && id < FLOW_BASE),
+  ...NATURAL_BLOCKS,
   ...Object.keys(ITEMS).map(Number),
 ];

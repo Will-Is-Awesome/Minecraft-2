@@ -6,9 +6,10 @@ import { Noise, mulberry32 } from './noise.js';
 import { B, isWater } from './blocks.js';
 import { ColumnStore } from './sections.js';
 import { CS, WH, SEA, SH, SECTION_LEN, idx } from './consts.js';
+import { BIOME, BIOME_NAMES } from './biomes.js';
 
-export const BIOME = { OCEAN: 0, PLAINS: 1, FOREST: 2, BIRCH: 3, TAIGA: 4, TUNDRA: 5, DESERT: 6, BADLANDS: 7, MOUNTAINS: 8 };
-export const BIOME_NAMES = ['Ocean', 'Plains', 'Forest', 'Birch Forest', 'Taiga', 'Tundra', 'Desert', 'Badlands', 'Mountains'];
+// The biome ids and names live in biomes.js; re-exported for existing imports.
+export { BIOME, BIOME_NAMES };
 
 // Sea level of the 128-tall world. Ore heights (vanilla and from mods) were
 // written for it and are moved up by the difference.

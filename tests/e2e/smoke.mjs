@@ -1,6 +1,12 @@
 // Boots a world and checks the basic block and light behaviour, the world's
 // height limits and how much memory the loaded chunks use.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { startGame, check, summary } from './lib.mjs';
+
+// Where the screenshot of the natural blocks goes (outside the repo).
+const SHOTS = process.env.BLOCKHAVEN_SHOTS || path.join(os.tmpdir(), 'blockhaven-e2e');
 
 const g = await startGame({ query: '?seed=e2e' });
 try {
@@ -43,6 +49,47 @@ try {
     out.bottomBroken = world.getBlock(tx, 1, tz) !== B.AIR && world.setBlock(tx, 1, tz, B.AIR) && world.getBlock(tx, 1, tz) === B.AIR;
     return out;
   });
+  // Every natural block (2.5) placed once, in rows in front of the player, reads back and meshes.
+  const nat = await g.page.evaluate(async () => {
+    const { B, NATURAL_BLOCKS } = await import('/src/blocks.js');
+    const { world, player } = window.game;
+    const frame = () => new Promise((res) => requestAnimationFrame(res));
+    const px = Math.floor(player.pos[0]), pz = Math.floor(player.pos[2]);
+    let top = 0;
+    for (let x = -1; x <= 13; x++) for (let z = -8; z <= -2; z++) top = Math.max(top, world.topSolidY(px + x, pz + z));
+    const oy = top + 3;
+    const at = (n) => [px + (n % 12), oy + 2 * Math.floor(n / 12), pz - 6];
+    // A stone wall behind, so cutout blocks have something to show against.
+    for (let x = -1; x <= 12; x++) for (let y = -1; y < 9; y++) world.setBlock(px + x, oy + y, pz - 7, B.STONE);
+    const bad = [];
+    NATURAL_BLOCKS.forEach((id, n) => {
+      const [x, y, z] = at(n);
+      world.setBlock(x, y - 1, z, B.STONE);
+      if (!world.setBlock(x, y, z, id) || world.getBlock(x, y, z) !== id) bad.push(id);
+    });
+    // Stand back (on a block, in case flying is off) and look at them.
+    world.setBlock(px + 6, oy + 2, pz + 6, B.STONE);
+    player.pos[0] = px + 6.5; player.pos[1] = oy + 3; player.pos[2] = pz + 6.5;
+    player.vel && player.vel.fill(0);
+    player.yaw = 0; player.pitch = -0.12;
+    player.fly = true;
+    let clean = false;
+    for (let n = 0; n < 1500 && !clean; n++) {
+      await frame();
+      clean = true;
+      for (const c of world.chunks.values()) if (c.meshed && c.dirty) clean = false;
+    }
+    for (let n = 0; n < 20; n++) await frame();
+    return { count: NATURAL_BLOCKS.length, bad, clean };
+  });
+  check('48 natural blocks place and read back', nat.count === 48 && nat.bad.length === 0, nat.bad.join(','));
+  check('meshes settle after placing them', nat.clean);
+  fs.mkdirSync(SHOTS, { recursive: true });
+  const shot = path.join(SHOTS, 'task2-natural-blocks.png');
+  await g.page.evaluate(() => document.querySelectorAll('.overlay').forEach((e) => { e.hidden = true; })); // the pause menu
+  await g.page.screenshot({ path: shot });
+  console.log(`  screenshot: ${shot}`);
+
   check('bedrock at y=0', r.bedrock0);
   check('bedrock below the world', r.bedrockBelow);
   check('air above the world', r.airTop);

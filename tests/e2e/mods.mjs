@@ -51,7 +51,13 @@ const hostFor = (base) => ({
   playerName: 'Tester',
   gameVersion: VERSION,
 });
-const g = await startGame({ query: '?seed=e2e', host: hostFor, modsDir: path.resolve(MODS) });
+// Block keys of the mods in the load set, from their content files.
+const contentOf = (id) => (man[id].entrypoints.content ? JSON.parse(fs.readFileSync(path.join(MODS, id, man[id].entrypoints.content), 'utf8')) : null);
+const allBlockKeys = order.flatMap((id) => Object.keys(contentOf(id)?.blocks || {}).map((k) => `${id}:${k}`));
+// A mod block saved (by snapshot 1) with an id that the game's own blocks now use gets a fresh id.
+const STALE_ID = 16400, staleKey = allBlockKeys[0];
+const init = (k) => { if (k) localStorage.setItem('blockhaven-mod-ids-v2', JSON.stringify({ blocks: { [k[0]]: k[1] }, items: {} })); };
+const g = await startGame({ query: '?seed=e2e', host: hostFor, modsDir: path.resolve(MODS), init: `(${init})(${JSON.stringify(staleKey ? [staleKey, STALE_ID] : null)})` });
 try {
   const loaded = await g.page.evaluate(async () => (await import('/src/modding.js')).loadedMods.map((m) => ({ id: m.id, ok: m.ok, error: m.error })));
   const bad = loaded.filter((m) => !m.ok);
@@ -78,6 +84,18 @@ try {
     }
   }
   check(`all ${declared} declared blocks and items are registered`, missing.length === 0, missing.slice(0, 6).join(', '));
+  const vanilla = await g.page.evaluate(async (stale) => {
+    const { BLOCKS, VANILLA_HIGH } = await import('/src/blocks.js');
+    return { range: VANILLA_HIGH, staleName: BLOCKS[stale].name, staleMod: !!BLOCKS[stale].key };
+  }, STALE_ID);
+  const inVanilla = (i) => i >= vanilla.range.first && i <= vanilla.range.last;
+  if (staleKey) {
+    check('a mod block saved with an id the game now uses gets a fresh one', ids[staleKey] !== undefined && ids[staleKey] !== STALE_ID && !inVanilla(ids[staleKey]),
+      `${staleKey} -> ${ids[staleKey]}; ${STALE_ID} is ${vanilla.staleName}`);
+    check('the game keeps its own block at that id', !vanilla.staleMod && vanilla.staleName !== 'Air', vanilla.staleName);
+  }
+  const clash = blockKeys.filter((k) => inVanilla(ids[k]));
+  check('no mod block id is in the game\'s high range', clash.length === 0, clash.slice(0, 4).join(', '));
 
   // Every mod block can be placed in a cleared area and read back.
   const blockIds = blockKeys.map((k) => [k, ids[k]]).filter(([, i]) => i !== undefined);

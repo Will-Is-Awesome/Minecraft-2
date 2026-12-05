@@ -5,7 +5,7 @@
 //   - entrypoints.content: a JSON file with { blocks, items, recipes, ores }
 //   - entrypoints.main:    an ES module exporting `default` or `init`, called with the API
 // Full documentation: the Minecraft-2-Modding-Support repository (docs/api.md).
-import { B, BLOCKS, FLOW_BASE, defineBlock, refreshBlockTables, isBlockId, HIGH_BLOCK_IDS } from './blocks.js';
+import { B, BLOCKS, FLOW_BASE, defineBlock, refreshBlockTables, isBlockId, MOD_HIGH_BLOCK_IDS, VANILLA_TILES } from './blocks.js';
 import { I, ITEMS, RECIPES, CREATIVE_ITEMS } from './items.js';
 import { EXTRA_ORES, GEN_HOOKS, BIOME_NAMES } from './world.js';
 import { blockDrops } from './blocks.js';
@@ -14,11 +14,13 @@ import { modStoreKey } from './worlds.js';
 
 export const MOD_API_VERSION = '1.2.0';
 
-// Ids handed to mods, in order. Blocks: 64..255, then 16384..65535 (the world stores 16-bit
+// Ids handed to mods, in order. Blocks: 64..255, then 24576..65535 (the world stores 16-bit
 // block ids). Items: 1024..16383, then 65536 and up. Textures: the rest of the atlas.
-const BLOCK_IDS = [{ first: 64, last: 255 }, HIGH_BLOCK_IDS];
+// Mods' high block ids start above the game's own (VANILLA_HIGH). A saved id that is no
+// longer in these ranges (say one inside VANILLA_HIGH from snapshot 1) gets a fresh id.
+const BLOCK_IDS = [{ first: 64, last: 255 }, MOD_HIGH_BLOCK_IDS];
 const ITEM_IDS = [{ first: 1024, last: 16383 }, { first: 65536, last: 2 ** 31 - 1 }];
-const TILES = { first: 112, last: MAX_TILE };
+const TILES = { first: VANILLA_TILES.last + 1, last: MAX_TILE }; // after the game's own tiles
 const ID_KEY = 'blockhaven-mod-ids-v2';
 const KEY_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const TOOLS = ['pickaxe', 'axe', 'shovel', 'sword'];

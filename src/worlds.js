@@ -5,6 +5,7 @@
 // Game 2.5 changed the world format, so it keeps its worlds under keys of its own and never
 // writes to the ones game 2.4 and earlier use (OLD_LIST_KEY is only ever read).
 import { normalizeGen } from './gensettings.js';
+import { SURFACE_BIOME_KEYS } from './biomes.js';
 
 const LIST_KEY = 'blockhaven-worlds-v2';
 const CURRENT_KEY = 'blockhaven-current-world-v2';
@@ -45,7 +46,7 @@ const validEntry = (w) => w && typeof w === 'object' && ID_RE.test(w.id) && type
 function readList() {
   const list = readJSON(LIST_KEY, []);
   if (!Array.isArray(list)) return [];
-  return list.filter(validEntry).map((w) => ({ ...w, format: FORMAT, gen: w.gen && typeof w.gen === 'object' ? w.gen : { type: 'standard' } }));
+  return list.filter(validEntry).map((w) => ({ ...w, format: FORMAT, gen: w.gen && typeof w.gen === 'object' ? w.gen : normalizeGen(null, SURFACE_BIOME_KEYS) }));
 }
 
 /** Worlds made by game 2.4 or earlier, for showing greyed out. Read-only; 2.5 can't open them. */
@@ -103,7 +104,7 @@ export function createWorld({ id = newId(), name, mode = 'survival', difficulty 
     difficulty,
     seed,
     format: FORMAT,
-    gen: normalizeGen(gen, []), // Task 2 passes the biome keys from biomes.js
+    gen: normalizeGen(gen, SURFACE_BIOME_KEYS),
     created: Date.now(),
     lastPlayed: 0,
   };
