@@ -7,6 +7,8 @@
   "private": true,
   "scripts": {
     "start": "electron .",
+    "test": "node --test \"tests/unit/**/*.test.mjs\"",
+    "test:e2e": "node tests/e2e/run.mjs",
     "build:win": "node desktop/build.mjs win32 x64",
     "build:mac": "node desktop/build.mjs darwin arm64 && node desktop/build.mjs darwin x64",
     "build:linux": "node desktop/build.mjs linux x64",
