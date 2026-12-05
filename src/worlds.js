@@ -2,16 +2,17 @@
 // localStorage. Each world's save lives in its own file in the desktop app (see
 // desktop/main.js), which has no size limit, or in localStorage in a browser.
 
-const LIST_KEY = 'blockhaven-worlds';
-const CURRENT_KEY = 'blockhaven-current-world';
-const SAVE_PREFIX = 'blockhaven-world:';
-// Before 2.4 there was one world, saved here.
-const OLD_SAVE_KEY = 'blockhaven-save-v2';
-const OLD_NEW_KEY = 'blockhaven-new';
-const OLD_MOD_STORE_KEY = 'blockhaven-mod-store';
+// Game 2.5 changed the world format, so it keeps its worlds under keys of its own and never
+// writes to the ones game 2.4 and earlier use (OLD_LIST_KEY is only ever read).
+const LIST_KEY = 'blockhaven-worlds-v2';
+const CURRENT_KEY = 'blockhaven-current-world-v2';
+const SAVE_PREFIX = 'blockhaven-world2:';
+const OLD_LIST_KEY = 'blockhaven-worlds';
+const MOD_STORE_PREFIX = 'blockhaven-mod-store2:';
+export const FORMAT = 2;
 
 /** Where mods keep their data for a world (see modding.js). */
-export const modStoreKey = (id) => `${OLD_MOD_STORE_KEY}:${id}`;
+export const modStoreKey = (id) => `${MOD_STORE_PREFIX}${id}`;
 
 export const DEFAULT_NAME = 'New World';
 export const DIFFICULTY_LABELS = { peaceful: 'Peaceful', easy: 'Easy', normal: 'Normal', hard: 'Hard' };
@@ -41,7 +42,18 @@ const validEntry = (w) => w && typeof w === 'object' && ID_RE.test(w.id) && type
 
 function readList() {
   const list = readJSON(LIST_KEY, []);
-  return Array.isArray(list) ? list.filter(validEntry) : [];
+  if (!Array.isArray(list)) return [];
+  return list.filter(validEntry).map((w) => ({ ...w, format: FORMAT, gen: w.gen && typeof w.gen === 'object' ? w.gen : { type: 'standard' } }));
+}
+
+/** Worlds made by game 2.4 or earlier, for showing greyed out. Read-only; 2.5 can't open them. */
+export function listOldWorlds() {
+  const list = readJSON(OLD_LIST_KEY, []);
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((w) => w && typeof w === 'object' && typeof w.name === 'string')
+    .map((w) => ({ name: w.name, lastPlayed: typeof w.lastPlayed === 'number' ? w.lastPlayed : null }))
+    .sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0));
 }
 function writeList(list) {
   localStorage.setItem(LIST_KEY, JSON.stringify(list));
@@ -88,6 +100,8 @@ export function createWorld({ id = newId(), name, mode = 'survival', difficulty 
     mode: mode === 'creative' ? 'creative' : 'survival',
     difficulty,
     seed,
+    format: FORMAT,
+    gen: { type: 'standard' },
     created: Date.now(),
     lastPlayed: 0,
   };
@@ -140,49 +154,4 @@ export function writeSave(id, data) {
   } else {
     localStorage.setItem(SAVE_PREFIX + id, text);
   }
-}
-
-/**
- * Moves the one world from before 2.4 into the list as "My World", with its mods' data.
- * Its old save is only removed once the new one is written.
- */
-export function migrate() {
-  localStorage.removeItem(OLD_NEW_KEY);
-  const old = readJSON(OLD_SAVE_KEY, null);
-  if (!old || typeof old !== 'object') return null;
-  if (readList().some((w) => w.migrated)) {
-    localStorage.removeItem(OLD_SAVE_KEY);
-    return null;
-  }
-  const entry = createWorld({
-    name: uniqueName('My World'),
-    mode: old.mode,
-    difficulty: old.difficulty || 'normal',
-    seed: typeof old.seed === 'number' ? old.seed : null,
-  });
-  try {
-    writeSave(entry.id, old);
-  } catch (e) {
-    // Browser storage may not hold two copies: free the old one first, and put it back if that fails.
-    let moved = false;
-    if (!files) {
-      const raw = localStorage.getItem(OLD_SAVE_KEY);
-      localStorage.removeItem(OLD_SAVE_KEY);
-      try { localStorage.setItem(SAVE_PREFIX + entry.id, raw); moved = true; } catch { localStorage.setItem(OLD_SAVE_KEY, raw); }
-    }
-    if (!moved) {
-      console.warn('Could not move the old world over', e);
-      writeList(readList().filter((w) => w.id !== entry.id));
-      return null;
-    }
-  }
-  const store = readJSON(OLD_MOD_STORE_KEY, null);
-  if (store && store.seed === old.seed) {
-    try { localStorage.setItem(modStoreKey(entry.id), JSON.stringify(store)); } catch { /* storage full */ }
-  }
-  updateWorld(entry.id, { migrated: true, lastPlayed: Date.now() });
-  if (!currentWorldId()) setCurrentWorld(entry.id);
-  localStorage.removeItem(OLD_SAVE_KEY);
-  localStorage.removeItem(OLD_MOD_STORE_KEY);
-  return entry;
 }

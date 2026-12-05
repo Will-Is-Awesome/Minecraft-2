@@ -43,7 +43,6 @@ const saveSettings = () => storeSettings(settings);
 
 // ---------- Saved worlds ----------
 // See worlds.js. The page plays one world; switching worlds reloads it with another.
-worlds.migrate();
 const params = new URLSearchParams(location.search);
 const seedFrom = (s) => {
   if (s === undefined || s === null || s === '') return (Math.random() * 2 ** 31) | 0;

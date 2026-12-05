@@ -49,22 +49,30 @@ ipcMain.on('blockhaven:host-info', (event) => {
     modErrors: modsResult.errors,
   };
 });
-// World saves, one file per world in <userData>/worlds (see src/worlds.js). Synchronous, so a
+// World saves, one file per world in <userData>/worlds-v2 (see src/worlds.js; game 2.4's folder, worlds, is never touched). Synchronous, so a
 // save made as the window closes is on disk before the game quits.
-const WORLDS_DIR = path.join(app.getPath('userData'), 'worlds');
+const WORLDS_DIR = path.join(app.getPath('userData'), 'worlds-v2');
 const WORLD_ID = /^[a-z0-9-]{1,40}$/;
 const worldFile = (id) => (typeof id === 'string' && WORLD_ID.test(id) ? path.join(WORLDS_DIR, `${id}.json`) : null);
 ipcMain.on('blockhaven:world-read', (event, id) => {
   const file = worldFile(id);
   try { event.returnValue = file ? fs.readFileSync(file, 'utf8') : null; } catch { event.returnValue = null; }
 });
+// Save files carry the world format (2), so a later game can tell them from older ones.
+function withFormat(text) {
+  try {
+    const data = JSON.parse(text);
+    if (data && typeof data === 'object' && !Array.isArray(data)) return JSON.stringify({ ...data, format: 2 });
+  } catch { /* not JSON: write as given */ }
+  return text;
+}
 ipcMain.on('blockhaven:world-write', (event, id, text) => {
   const file = worldFile(id);
   if (!file || typeof text !== 'string') { event.returnValue = 'Bad world save'; return; }
   try {
     fs.mkdirSync(WORLDS_DIR, { recursive: true });
     // Write next to it, then swap, so a crash mid-write never leaves half a save.
-    fs.writeFileSync(`${file}.tmp`, text);
+    fs.writeFileSync(`${file}.tmp`, withFormat(text));
     fs.renameSync(`${file}.tmp`, file);
     event.returnValue = null;
   } catch (e) {

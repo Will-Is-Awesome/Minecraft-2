@@ -34,8 +34,9 @@ function serve(modsDir) {
 // it may be a function of the server's base URL (mods need absolute URLs).
 // `modsDir` (a mods/ folder) is served at /_mods/ for hosts that load mods.
 // `init` is a script (function or source) run in the page before the game loads.
+// `title: true` stops at the title screen (no world is loaded; query should have no ?seed).
 // `logs` collects every console message as { type, text }.
-export async function startGame({ query = '?seed=e2e', host = null, viewport = { width: 960, height: 600 }, modsDir = null, init = null } = {}) {
+export async function startGame({ query = '?seed=e2e', host = null, viewport = { width: 960, height: 600 }, modsDir = null, init = null, title = false } = {}) {
   const { chromium } = require('playwright');
   const server = await serve(modsDir);
   const base = `http://127.0.0.1:${server.address().port}/`;
@@ -52,6 +53,7 @@ export async function startGame({ query = '?seed=e2e', host = null, viewport = {
     if (init) await page.addInitScript(init);
     if (host) await page.addInitScript((h) => { window.blockhavenHost = h; }, typeof host === 'function' ? host(base) : host);
     await page.goto(base + query);
+    if (title) { await page.waitForSelector('#t-single:not([disabled])', { timeout: 60000 }); return { page, errors, logs, base, close }; }
     await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
     return { page, errors, logs, base, close };
   } catch (e) { await close(); throw e; }
