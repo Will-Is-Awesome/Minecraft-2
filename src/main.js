@@ -201,7 +201,7 @@ function queueSection(c, sy) {
     (mesh) => { finishedMeshes.push({ c, sy, version, mesh }); },
     (e) => {
       if (e.name === 'Disposed') return;
-      if (e.name !== 'Lost') console.warn('Meshing failed', e);
+      console.warn('Meshing failed', e);
       c.dirty = (c.dirty | 2 ** sy) >>> 0; // try again
     },
   ).finally(() => { meshJobs--; c.meshJobs--; });

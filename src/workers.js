@@ -68,7 +68,9 @@ export class WorkerPool {
   run(type, payload, transfer = []) {
     if (this.disposed) return Promise.reject(disposedError());
     return new Promise((resolve, reject) => {
-      const job = { id: this.nextId++, type, payload, transfer, resolve, reject, timer: 0 };
+      // Transferred inputs leave this thread; keep a copy so the job can re-run inline if its worker fails.
+      const retry = transfer.length && !this.inline ? structuredClone(payload) : payload;
+      const job = { id: this.nextId++, type, payload, retry, transfer, resolve, reject, timer: 0 };
       if (this.inline) this._runInline(job);
       else { this.queue.push(job); this._pump(); }
     });
@@ -115,15 +117,8 @@ export class WorkerPool {
     queueMicrotask(() => {
       this.inlineRunning--;
       if (this.disposed) { job.reject(disposedError()); return; }
-      // A job whose input buffers went to a worker that then failed cannot be re-run.
-      if (job.transfer.some((b) => b.byteLength === 0)) {
-        const e = new Error('Job input was lost with its worker');
-        e.name = 'Lost';
-        job.reject(e);
-        return;
-      }
       try {
-        job.resolve({ id: job.id, ...runJob(this.init, { type: job.type, ...job.payload }).reply });
+        job.resolve({ id: job.id, ...runJob(this.init, { type: job.type, ...job.retry }).reply });
       } catch (e) {
         job.reject(e);
       }
