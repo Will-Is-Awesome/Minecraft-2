@@ -11,6 +11,13 @@ export const B = {
   WALL_TORCH_E: 34, WALL_TORCH_W: 35, WALL_TORCH_S: 36, WALL_TORCH_N: 37,
 };
 
+// Block ids. A world stores each block in 16 bits, so ids go up to 65535. Item ids sit
+// in 256..16383 (and 65536 and up, see items.js), so blocks use 0..255 and 16384..65535.
+export const BLOCK_ID_LIMIT = 65536;
+export const HIGH_BLOCK_IDS = { first: 16384, last: 65535 };
+/** Is this id a block (as opposed to an item)? */
+export const isBlockId = (id) => Number.isInteger(id) && id >= 0 && id < BLOCK_ID_LIMIT && (id < 256 || id >= HIGH_BLOCK_IDS.first);
+
 // Flowing water uses ids FLOW_BASE+1 .. FLOW_BASE+7 (level 1..7). Sources are level 8.
 export const FLOW_BASE = 40;
 export const isWater = (id) => id === B.WATER || (id > FLOW_BASE && id <= FLOW_BASE + 7);
@@ -44,7 +51,7 @@ const plant = (name, tile, opts = {}) => def(name, tile, tile, tile, {
   shape: 'cross', opaque: false, solid: false, lightOp: 0, hardness: 0, replaceable: true, support: true, sound: 'grass', ...opts,
 });
 
-export const BLOCKS = new Array(256).fill(AIR_DEF);
+export const BLOCKS = new Array(BLOCK_ID_LIMIT).fill(AIR_DEF);
 BLOCKS[B.GRASS] = def('Grass', T.GRASS_TOP, T.GRASS_SIDE, T.DIRT, { hardness: 0.6, tool: 'shovel', drop: B.DIRT, sound: 'grass' });
 BLOCKS[B.DIRT] = def('Dirt', T.DIRT, T.DIRT, T.DIRT, { hardness: 0.5, tool: 'shovel', sound: 'dirt' });
 BLOCKS[B.STONE] = def('Stone', T.STONE, T.STONE, T.STONE, { hardness: 1.5, tool: 'pickaxe', tier: 1, drop: B.COBBLE });
@@ -118,15 +125,15 @@ export const isTorch = (id) => id === B.TORCH || BLOCKS[id].shape === 'wallTorch
 for (let l = 1; l <= 7; l++) BLOCKS[flowId(l)] = { ...BLOCKS[B.WATER] };
 
 // Fast lookup tables.
-export const OPAQUE = new Uint8Array(256);      // hides neighbor faces
-export const OCCLUDES = new Uint8Array(256);    // casts ambient occlusion
-export const LIGHT_OP = new Uint8Array(256);    // light attenuation (15 = blocks light)
-export const EMIT = new Uint8Array(256);
-export const SOLID = new Uint8Array(256);
-export const REPLACEABLE = new Uint8Array(256);
+export const OPAQUE = new Uint8Array(BLOCK_ID_LIMIT);      // hides neighbor faces
+export const OCCLUDES = new Uint8Array(BLOCK_ID_LIMIT);    // casts ambient occlusion
+export const LIGHT_OP = new Uint8Array(BLOCK_ID_LIMIT);    // light attenuation (15 = blocks light)
+export const EMIT = new Uint8Array(BLOCK_ID_LIMIT);
+export const SOLID = new Uint8Array(BLOCK_ID_LIMIT);
+export const REPLACEABLE = new Uint8Array(BLOCK_ID_LIMIT);
 // Rebuilt after mods register blocks (see modding.js).
 export function refreshBlockTables() {
-  for (let i = 0; i < 256; i++) {
+  for (let i = 0; i < BLOCK_ID_LIMIT; i++) {
     const b = BLOCKS[i];
     OPAQUE[i] = b.opaque && b.shape === 'cube' ? 1 : 0;
     OCCLUDES[i] = (b.opaque || b.cutout) && b.shape === 'cube' ? 1 : 0;

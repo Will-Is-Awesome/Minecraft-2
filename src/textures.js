@@ -1,13 +1,22 @@
 // Procedurally painted 32x32 texture atlas (all original art).
 // Every surface is built from layered, tileable value noise mapped through
 // muted natural color ramps, with grain, cracks and soft occlusion instead of
-// flat color fields. UVs elsewhere are resolution independent (tile/16 units).
+// flat color fields. UVs come from tileU/tileV below, in tile/16 units.
 import { mulberry32 } from './noise.js';
-import { T, BLOCKS } from './blocks.js';
+import { T, BLOCKS, isBlockId } from './blocks.js';
 import { I, ITEMS, ITEM_TILE_BASE } from './items.js';
 
 export const TILE = 32;
-export const ATLAS_SIZE = TILE * 16;
+// The atlas is ATLAS_TILES x ATLAS_TILES tiles: 4096 in all, room for plenty of mods.
+export const ATLAS_TILES = 64;
+export const ATLAS_SIZE = TILE * ATLAS_TILES;
+export const MAX_TILE = ATLAS_TILES * ATLAS_TILES - 1;
+/** Texture coordinates of a point in a tile; px is 0..16 across the tile. */
+export const tileU = (tile, px) => ((tile % ATLAS_TILES) * 16 + px) / (ATLAS_TILES * 16);
+export const tileV = (tile, px) => (Math.floor(tile / ATLAS_TILES) * 16 + px) / (ATLAS_TILES * 16);
+/** Where a tile starts in the atlas, in pixels. */
+export const tileX = (tile) => (tile % ATLAS_TILES) * TILE;
+export const tileY = (tile) => Math.floor(tile / ATLAS_TILES) * TILE;
 const N = TILE;
 
 // Extra tiles registered by mods before the atlas is built: tileIndex -> Uint8ClampedArray(32*32*4).
@@ -116,7 +125,7 @@ export function buildAtlas() {
     return [c[0] + o + (rnd() - 0.5) * k, c[1] + o + (rnd() - 0.5) * k, c[2] + o + (rnd() - 0.5) * k];
   };
   const each = (fn) => { for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) fn(x, y, x + 0.5, y + 0.5); };
-  const tile = (i, fn) => { ox = (i % 16) * N; oy = Math.floor(i / 16) * N; seed += 17; fn(seed); };
+  const tile = (i, fn) => { ox = tileX(i); oy = tileY(i); seed += 17; fn(seed); };
   const clear = () => each((x, y) => set(x, y, [0, 0, 0], 0));
   // Random walk used for cracks, veins and fissures.
   const walk = (x, y, len, dx, dy, fn) => {
@@ -728,7 +737,7 @@ export function buildAtlas() {
 
   // Tiles supplied by mods: 32x32 RGBA pixel arrays keyed by tile index.
   for (const [i, px] of EXTRA_TILES) {
-    const tx = (i % 16) * N, ty = Math.floor(i / 16) * N;
+    const tx = tileX(i), ty = tileY(i);
     for (let y = 0; y < N; y++) d.set(px.subarray(y * N * 4, (y + 1) * N * 4), ((ty + y) * S + tx) * 4);
   }
 
@@ -767,7 +776,7 @@ function tileCanvas(atlas, tile, shade) {
   const c = document.createElement('canvas');
   c.width = c.height = N;
   const g = c.getContext('2d');
-  const src = atlas.getContext('2d').getImageData((tile % 16) * N, Math.floor(tile / 16) * N, N, N);
+  const src = atlas.getContext('2d').getImageData(tileX(tile), tileY(tile), N, N);
   for (let i = 0; i < src.data.length; i += 4) {
     src.data[i] *= shade; src.data[i + 1] *= shade; src.data[i + 2] *= shade;
   }
@@ -783,7 +792,7 @@ export function itemIcon(atlas, id, size = 64) {
   c.width = c.height = size;
   const g = c.getContext('2d');
   g.imageSmoothingEnabled = false;
-  if (id < 256 && (BLOCKS[id].shape === 'cube' || BLOCKS[id].shape === 'fluid')) {
+  if (isBlockId(id) && (BLOCKS[id].shape === 'cube' || BLOCKS[id].shape === 'fluid')) {
     const def = BLOCKS[id];
     const s = size, k = s / 2 / N;
     const face = (tile, shade, a, b, cc, dd, e, f) => {
@@ -794,7 +803,7 @@ export function itemIcon(atlas, id, size = 64) {
     face(def.side, 0.56, k, -k / 2, 0, k, s / 2, s / 2);
     face(def.top, 1.0, k, -k / 2, k, k / 2, 0, s / 4);
   } else {
-    const tile = id < 256 ? BLOCKS[id].side : ITEMS[id].tile;
+    const tile = isBlockId(id) ? BLOCKS[id].side : ITEMS[id].tile;
     g.drawImage(tileCanvas(atlas, tile, 1), 0, 0, size, size);
   }
   const url = c.toDataURL();

@@ -1,6 +1,7 @@
 // Creatures (Bramblebuck, Hollow), dropped items and block particles.
 import { Body, rayBox } from './physics.js';
-import { B, BLOCKS, T, SOLID, isWater } from './blocks.js';
+import { B, BLOCKS, T, SOLID, isWater, isBlockId } from './blocks.js';
+import { tileU, tileV } from './textures.js';
 import { I, ITEMS } from './items.js';
 import { FACES } from './mesher.js';
 
@@ -290,8 +291,7 @@ export class EntityManager {
   buildMesh(camYaw) {
     const out = [];
     const v = (x, y, z, u, vv, s, sk, bl, an) => out.push(x, y, z, u, vv, s, sk, bl, an);
-    const tu = (t, px) => ((t % 16) * 16 + px) / 256;
-    const tv = (t, px) => (Math.floor(t / 16) * 16 + px) / 256;
+    const tu = tileU, tv = tileV;
     const lightAt = (x, y, z) => {
       const l = this.world.getLight(Math.floor(x), Math.floor(y), Math.floor(z));
       return [l.sky / 15, l.block / 15];
@@ -343,14 +343,14 @@ export class EntityManager {
       const b = it.body;
       const [sk, bl] = lightAt(b.pos[0], b.pos[1] + 0.2, b.pos[2]);
       const bob = Math.sin(it.age * 3) * 0.06 + 0.12;
-      const isBlock = it.id < 256 && BLOCKS[it.id].shape === 'cube';
+      const isBlock = isBlockId(it.id) && BLOCKS[it.id].shape === 'cube';
       if (isBlock) {
         const a = it.age * 1.8 + it.spin, ca = Math.cos(a), sa = Math.sin(a);
         const def = BLOCKS[it.id];
         box([-0.125, 0, -0.125], [0.125, 0.25, 0.125], { top: def.top, bottom: def.bottom, side: def.side },
           ([x, y, z]) => [b.pos[0] + x * ca + z * sa, b.pos[1] + bob + y, b.pos[2] - x * sa + z * ca], sk, bl, 0);
       } else {
-        const tile = it.id < 256 ? BLOCKS[it.id].side : ITEMS[it.id].tile;
+        const tile = isBlockId(it.id) ? BLOCKS[it.id].side : ITEMS[it.id].tile;
         const s = 0.22, cy0 = b.pos[1] + bob, cy1 = cy0 + s * 2;
         const L = [b.pos[0] - rx * s, b.pos[2] - rz * s], R = [b.pos[0] + rx * s, b.pos[2] + rz * s];
         const q = [[L[0], cy1, L[1], 0, 0], [R[0], cy1, R[1], 16, 0], [R[0], cy0, R[1], 16, 16], [L[0], cy0, L[1], 0, 16]];

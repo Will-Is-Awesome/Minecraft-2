@@ -41,10 +41,10 @@ export class Chunk {
     this.cx = cx;
     this.cz = cz;
     this.key = ckey(cx, cz);
-    this.data = new Uint8Array(CS * CS * WH);
+    this.data = new Uint16Array(CS * CS * WH); // block ids (see blocks.js)
     this.light = new Uint8Array(CS * CS * WH); // sky << 4 | block
     this.surf = new Int16Array(CS * CS);       // generated surface height
-    this.ground = new Uint8Array(CS * CS);     // generated surface block
+    this.ground = new Uint16Array(CS * CS);    // generated surface block
     this.biome = new Uint8Array(CS * CS);
     this.state = GENERATED;
     this.dirty = true;

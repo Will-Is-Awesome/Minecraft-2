@@ -2,9 +2,9 @@
 import { World, CS, WH, SEA, LIT, BIOME, BIOME_NAMES } from './world.js';
 import { buildMesh } from './mesher.js';
 import { Renderer, perspective, viewMatrix } from './renderer.js';
-import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isTorch } from './blocks.js';
+import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isTorch, isBlockId } from './blocks.js';
 import { ITEMS, Inventory, itemDef, isFood, I } from './items.js';
-import { buildAtlas, TILE } from './textures.js';
+import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
 import { Player } from './player.js';
 import { raycast } from './physics.js';
 import { EntityManager } from './entities.js';
@@ -632,7 +632,7 @@ function updateUse(dt, hit) {
   if (eating || !mouse.right || mouse.useBlocked || mouse.placeCd > 0 || !hit || !hit.block) return;
 
   mouse.placeCd = 0.22;
-  if (!s || s.id >= 256) return;
+  if (!s || !isBlockId(s.id)) return;
   const id = s.id;
   const b = hit.block;
   let p = b.hit.map((v, i) => v + b.normal[i]);
@@ -741,7 +741,7 @@ function crackMesh(hit, progress) {
     for (const k of [0, 1, 2, 0, 2, 3]) {
       const c = f.c[k];
       out.push(x + (c[0] ? 1 + e : -e), y + (c[1] ? 1 + e : -e), z + (c[2] ? 1 + e : -e),
-        ((tile % 16) * 16 + (c[3] ? 15.99 : 0.01)) / 256, (Math.floor(tile / 16) * 16 + (c[4] ? 15.99 : 0.01)) / 256,
+        tileU(tile, c[3] ? 15.99 : 0.01), tileV(tile, c[4] ? 15.99 : 0.01),
         f.s, Math.max(0.6, l.sky / 15), l.block / 15, 6);
     }
   }
@@ -918,7 +918,7 @@ connectGame({
     const cache = new Map();
     return (tile) => {
       if (!cache.has(tile)) {
-        const d = atlas.getContext('2d').getImageData((tile % 16) * TILE, Math.floor(tile / 16) * TILE, TILE, TILE).data;
+        const d = atlas.getContext('2d').getImageData(tileX(tile), tileY(tile), TILE, TILE).data;
         let r = 0, g = 0, b = 0, n = 0;
         for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 128) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
         cache.set(tile, n ? [Math.round(r / n), Math.round(g / n), Math.round(b / n)] : [0, 0, 0]);
