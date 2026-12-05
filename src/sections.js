@@ -2,9 +2,8 @@
 // section is one of: a single number (uniform), { pal, idx } (8-bit palette,
 // block kind only), or a raw typed array (Uint16Array for blocks, Uint8Array
 // for light). Sections upgrade on set() and only downgrade in compact().
-import { NS } from './consts.js';
+import { NS, SECTION_LEN } from './consts.js';
 
-const SECTION_LEN = 4096;   // 16 * 16 * 16
 const MAX_PALETTE = 256;
 
 export class ColumnStore {

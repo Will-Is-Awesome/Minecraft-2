@@ -29,6 +29,8 @@ const DECOR = {
   [BIOME.OCEAN]: [],
 };
 
+const COMPACT_EVERY = 10000; // ms between compactions of one edited chunk
+
 export class Chunk {
   constructor(cx, cz) {
     this.cx = cx;
@@ -46,6 +48,8 @@ export class Chunk {
     this.edited = 0;                         // dirty bits caused by block edits (meshed first)
     this.meshed = false;                     // every section built at least once
     this.meshJobs = 0;                       // mesh jobs in the worker pool
+    this.uncompacted = false;                // edited since the stores were last compacted
+    this.compactedAt = 0;                    // performance.now() of the last compaction
   }
 }
 
@@ -116,8 +120,20 @@ export class World {
 
   dirtySections(c, bits) {
     c.dirty = (c.dirty | bits) >>> 0;
-    if (this.editing) c.edited = (c.edited | bits) >>> 0;
+    if (this.editing) { c.edited = (c.edited | bits) >>> 0; c.uncompacted = true; }
     for (let b = bits >>> 0; b;) { const s = 31 - Math.clz32(b); c.versions[s]++; b = (b ^ 2 ** s) >>> 0; }
+  }
+
+  // Re-encodes the sections of edited chunks, each chunk at most once every
+  // COMPACT_EVERY ms, so a burst of edits does not repack on every block.
+  compactEdited(now) {
+    for (const c of this.chunks.values()) {
+      if (!c.uncompacted || c.state < LIT || now - c.compactedAt < COMPACT_EVERY) continue;
+      c.blocks.compact();
+      c.lights.compact();
+      c.uncompacted = false;
+      c.compactedAt = now;
+    }
   }
 
   // Player/simulation edit. Returns true if applied.

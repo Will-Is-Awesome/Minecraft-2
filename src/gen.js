@@ -5,7 +5,7 @@
 import { Noise, mulberry32 } from './noise.js';
 import { B, isWater } from './blocks.js';
 import { ColumnStore } from './sections.js';
-import { CS, WH, SEA, SH, idx } from './consts.js';
+import { CS, WH, SEA, SH, SECTION_LEN, idx } from './consts.js';
 
 export const BIOME = { OCEAN: 0, PLAINS: 1, FOREST: 2, BIRCH: 3, TAIGA: 4, TUNDRA: 5, DESERT: 6, BADLANDS: 7, MOUNTAINS: 8 };
 export const BIOME_NAMES = ['Ocean', 'Plains', 'Forest', 'Birch Forest', 'Taiga', 'Tundra', 'Desert', 'Badlands', 'Mountains'];
@@ -16,7 +16,6 @@ export const OLD_SEA = 48;
 export const oreY = (y) => y + (SEA - OLD_SEA);
 
 const CLAY_BANDS = [B.CLAY_ORANGE, B.CLAY_CREAM, B.CLAY_ORANGE, B.CLAY_BROWN, B.CLAY_ORANGE, B.CLAY_ORANGE, B.CLAY_CREAM, B.CLAY_BROWN];
-const SECTION_LEN = CS * CS * SH;
 // Largest magnitude of the detail noise (noise3 + 0.5 * noise3, each within [-1, 1]).
 const DETAIL_MAX = 1.5;
 
@@ -74,14 +73,14 @@ export function generateColumn(seed, cx, cz, extraOres) {
   const d = new Uint16Array(CS * CS * H);
 
   // 3D detail noise on a coarse grid (4 x 8 x 4), trilinearly interpolated.
-  const NY = (hiY >> 3) + 2;
+  const NY = (H >> 3) + 1; // the loop reads rows up to y = H - 1, plus the one above
   const g3 = new Float32Array(5 * NY * 5);
   for (let gz = 0; gz < 5; gz++) for (let gy = 0; gy < NY; gy++) for (let gx = 0; gx < 5; gx++) {
     const wx = x0 + gx * 4, wy = gy * 8, wz = z0 + gz * 4;
     g3[(gz * NY + gy) * 5 + gx] = n.noise3(wx * 0.018, wy * 0.035, wz * 0.018) + 0.5 * n.noise3(wx * 0.04 + 50, wy * 0.07, wz * 0.04 - 50);
   }
   // Cave noise on a 4 x 4 x 4 grid.
-  const CY = (hiY >> 2) + 2;
+  const CY = (H >> 2) + 1;
   const ca = new Float32Array(5 * CY * 5), cb = new Float32Array(5 * CY * 5);
   for (let gz = 0; gz < 5; gz++) for (let gy = 0; gy < CY; gy++) for (let gx = 0; gx < 5; gx++) {
     const wx = x0 + gx * 4, wy = gy * 4, wz = z0 + gz * 4;

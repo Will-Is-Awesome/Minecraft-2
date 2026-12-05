@@ -226,6 +226,7 @@ function updateChunks(budgetMs) {
   let worked = false; // anything beyond scanning (advance logs its own work)
   if (t0 - lastUnload > 1000) {
     lastUnload = t0;
+    world.compactEdited(t0);
     for (const [k, c] of world.chunks) {
       if (!world.wanted(c.cx, c.cz)) {
         renderer.freeChunk(c);

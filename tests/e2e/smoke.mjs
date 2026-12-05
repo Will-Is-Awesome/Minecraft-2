@@ -6,7 +6,7 @@ const g = await startGame({ query: '?seed=e2e' });
 try {
   const r = await g.page.evaluate(async () => {
     const { B } = await import('/src/blocks.js');
-    const { WH, SEA } = await import('/src/consts.js');
+    const { WH, SEA, LIT } = await import('/src/consts.js');
     const { world, player } = window.game;
     const sx = Math.floor(player.pos[0]), sz = Math.floor(player.pos[2]);
     const out = {};
@@ -14,9 +14,9 @@ try {
     out.spawnY = player.pos[1];
     out.spawnTop = world.topSolidY(sx, sz);
     out.sea = SEA;
-    // Block plus light bytes, averaged over loaded chunks.
+    // Block plus light bytes, averaged over lit chunks (the others have no light yet).
     let bytes = 0, n = 0;
-    for (const c of world.chunks.values()) { bytes += c.blocks.bytes() + c.lights.bytes(); n++; }
+    for (const c of world.chunks.values()) { if (c.state !== LIT) continue; bytes += c.blocks.bytes() + c.lights.bytes(); n++; }
     out.avgBytes = Math.round(bytes / n);
     out.chunks = n;
     out.bedrock0 = world.getBlock(sx, 0, sz) === B.BEDROCK;

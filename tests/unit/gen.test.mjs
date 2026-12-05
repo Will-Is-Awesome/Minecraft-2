@@ -93,3 +93,22 @@ test('a column generated in the worker equals the same column generated inline',
     await w.terminate();
   }
 });
+
+test('64 columns have no NaN surface and no holes in the bottom rows', () => {
+  let carved = 0;
+  for (let cz = -4; cz < 4; cz++) for (let cx = -4; cx < 4; cx++) {
+    const { blocks, surf, ground } = generateColumn(99, cx, cz, []);
+    for (const s of surf) assert.ok(Number.isFinite(s) && s > 0, `surf ${s} in ${cx},${cz}`);
+    for (const g of ground) assert.ok(Number.isFinite(g) && g !== B.AIR, `ground ${g} in ${cx},${cz}`);
+    for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
+      assert.equal(blocks.get(idx(lx, 0, lz)), B.BEDROCK);
+      // Caves start at y = 4, so y = 1..3 is always solid; 4..8 is solid except where carved.
+      for (let y = 1; y <= 3; y++) assert.equal(blocks.get(idx(lx, y, lz)), B.STONE, `y ${y} at ${cx},${cz}`);
+      for (let y = 4; y <= 8; y++) {
+        const b = blocks.get(idx(lx, y, lz));
+        if (b === B.AIR) carved++; else assert.ok(b === B.STONE || b === B.BEDROCK, `block ${b} at y ${y}`);
+      }
+    }
+  }
+  assert.ok(carved < 64 * 256 * 5 / 3, `carved ${carved}`);
+});

@@ -1,12 +1,11 @@
 // Flood-fill lighting: sky light (15 from above, falls without loss) and block
 // light (torches, lamps). Each chunk stores sky<<4 | block per cell.
 import { LIGHT_OP, EMIT } from './blocks.js';
-import { CS, WH, SH, NS, ALL_SECTIONS, idx, ckey, POPULATED, LIT } from './consts.js';
+import { CS, WH, SH, NS, ALL_SECTIONS, SECTION_LEN, idx, ckey, POPULATED, LIT } from './consts.js';
 import { ColumnStore } from './sections.js';
 
 const DIRS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const DOWN = 3;
-const SECTION_LEN = 4096; // cells per section
 const SKY = 4, BLK = 0; // bit shifts
 
 class Queue {
@@ -196,5 +195,8 @@ export class LightEngine {
     this.propagate(skyQ, SKY);
     this.propagate(blkQ, BLK);
     c.dirty = ALL_SECTIONS;
+    // Lit and settled: dark interiors and open sky shrink to single values.
+    c.blocks.compact();
+    c.lights.compact();
   }
 }

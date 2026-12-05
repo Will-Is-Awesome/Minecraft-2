@@ -39,6 +39,10 @@ To publish a new version, bump `version` in `package.json` and merge it into `ma
 
 When the launcher starts the game, it passes `--game-dir`, `--player-name`, `--width`/`--height`/`--fullscreen`, `--max-memory`, `--mods-manifest` and `--safe-mode` (see `desktop/launch-args.js`). Saves then go in `<game-dir>/data`, so each installation keeps its own world. Without those arguments, the game runs exactly as before.
 
+## 2.5 snapshots
+
+Snapshots of 2.5 (`2.5.0-snapshot.N`) have a 512-block-tall world with sea level at 192. Worlds made in 2.4 or earlier are not opened by 2.5 (they stay in storage, greyed out, and play in 2.4). Run the tests with `npm test` (unit) and `npm run test:e2e` (browser).
+
 ## Mods
 
 Since 2.2.0 the desktop game loads mods (mod API **1.0**). Mods can add blocks (with PNG or colour textures, light, tools and drops), items (food and tools), crafting recipes and ore veins. They can do this with a JSON file, with JavaScript, or both. Scripted mods also get events (`ready`, `tick`, `blockBroken`, `blockPlaced`). Mod blocks and items keep stable ids per installation, so saves survive mod changes.
