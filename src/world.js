@@ -29,6 +29,14 @@ const DECOR = {
   [BIOME.OCEAN]: [],
 };
 
+// A column is kept while within this many chunks of the player beyond the render
+// distance. Meshing a chunk needs its 3x3 lit, lighting a column its 3x3
+// populated, populating its 3x3 generated: columns up to 3 chunks away on each
+// axis, 3 * sqrt(2) = 4.24 chunks diagonally. Rounded up so nothing a visible
+// chunk needs is dropped and generated again.
+export const KEEP_MARGIN = 5;
+export const keepDistance = (renderDist) => renderDist + KEEP_MARGIN;
+
 const COMPACT_EVERY = 10000; // ms between compactions of one edited chunk
 
 export class Chunk {
@@ -68,6 +76,7 @@ export class World {
     this.onBlockBroken = null; // (x,y,z,id) for drops when the simulation breaks blocks
     this.pool = null;          // WorkerPool for generation; none: generate inline
     this.generating = new Set(); // keys of columns being generated in the pool
+    this.genFailures = new Map(); // key -> failed pool jobs for that column
     this.wanted = () => true;  // (cx, cz): is a column still worth keeping when it arrives?
     this.onWork = null;        // (t0, t1): main-thread time spent on chunk loading work
     this.editing = false;      // inside setBlock: dirtied sections count as edits
@@ -196,7 +205,16 @@ export class World {
       if (this.onWork) this.onWork(t0, performance.now());
     }, (e) => {
       this.generating.delete(key);
-      if (e.name !== 'Disposed') console.warn('Chunk generation failed', e);
+      if (e.name === 'Disposed') return;
+      // A column whose job failed twice is generated here instead of being asked for every frame.
+      const fails = (this.genFailures.get(key) || 0) + 1;
+      this.genFailures.set(key, fails);
+      if (fails === 1) console.warn('Chunk generation failed', e);
+      else if (fails === 2 && !this.chunks.has(key) && this.wanted(cx, cz)) {
+        console.warn(`Chunk ${cx},${cz} failed twice in the worker pool; generating it on the main thread`);
+        this.generate(cx, cz);
+        this.genFailures.delete(key);
+      }
     });
   }
 

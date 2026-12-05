@@ -1,8 +1,8 @@
 // Memory budget: block plus light data for a render distance of 32 must stay
 // under 600 MB. The test container cannot load all 4,225 chunks in reasonable
 // time, so it loads the chunks within render distance 8 (a disc, as the game
-// streams them), measures the mean bytes per lit chunk
-// after compaction and extrapolates to (2 * 32 + 1)^2 chunks.
+// streams them), measures the mean bytes per lit chunk as the game left it
+// (no compaction here) and extrapolates to (2 * 32 + 1)^2 chunks.
 import { startGame, check, summary } from './lib.mjs';
 
 const DIST = Number(process.env.MEMORY_DIST || 8);
@@ -27,7 +27,7 @@ try {
     }
     const lit = cs.filter((c) => c && c.state === LIT);
     let bytes = 0;
-    for (const c of lit) { c.blocks.compact(); c.lights.compact(); bytes += c.blocks.bytes() + c.lights.bytes(); }
+    for (const c of lit) { bytes += c.blocks.bytes() + c.lights.bytes(); }
     return { wanted: cs.length, lit: lit.length, mean: bytes / lit.length, secs: (performance.now() - t0) / 1000 };
   }, DIST);
   const chunks = (2 * 32 + 1) ** 2;

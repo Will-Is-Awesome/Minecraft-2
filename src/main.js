@@ -1,5 +1,5 @@
 // Blockhaven — game loop, input, survival/creative rules, saving and UI glue.
-import { World, CS, WH, SEA, LIT, BIOME, BIOME_NAMES, EXTRA_ORES } from './world.js';
+import { World, CS, WH, SEA, LIT, BIOME, BIOME_NAMES, EXTRA_ORES, keepDistance } from './world.js';
 import { WorkerPool } from './workers.js';
 import { packSection, buildSectionMesh, blockDefsForMesher } from './mesher.js';
 import { SH, NS } from './consts.js';
@@ -164,7 +164,7 @@ const pool = new WorkerPool({
 });
 world.attachPool(pool);
 const playerChunk = () => [Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4];
-const keepDist = () => settings.renderDist + 4; // chunks further away are unloaded
+const keepDist = () => keepDistance(settings.renderDist); // chunks further away are unloaded
 world.wanted = (cx, cz) => {
   const [pcx, pcz] = playerChunk();
   return Math.hypot(cx - pcx, cz - pcz) <= keepDist();
