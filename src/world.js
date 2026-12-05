@@ -4,7 +4,8 @@ import { Noise, hash3, mulberry32 } from './noise.js';
 import {
   B, BLOCKS, SOLID, REPLACEABLE, isWater, waterLevel, flowId,
 } from './blocks.js';
-import { CS, WH, SEA, idx, ckey, GENERATED, POPULATED, LIT } from './consts.js';
+import { ColumnStore } from './sections.js';
+import { CS, WH, SEA, NS, idx, ckey, GENERATED, POPULATED, LIT } from './consts.js';
 import { LightEngine } from './light.js';
 
 export { CS, WH, SEA, idx, GENERATED, POPULATED, LIT };
@@ -36,13 +37,15 @@ const DECOR = {
 };
 const CLAY_BANDS = [B.CLAY_ORANGE, B.CLAY_CREAM, B.CLAY_ORANGE, B.CLAY_BROWN, B.CLAY_ORANGE, B.CLAY_ORANGE, B.CLAY_CREAM, B.CLAY_BROWN];
 
+const SECTION_LEN = 4096; // one 16x16x16 section
+
 export class Chunk {
   constructor(cx, cz) {
     this.cx = cx;
     this.cz = cz;
     this.key = ckey(cx, cz);
-    this.data = new Uint16Array(CS * CS * WH); // block ids (see blocks.js)
-    this.light = new Uint8Array(CS * CS * WH); // sky << 4 | block
+    this.blocks = new ColumnStore('block');    // block ids (see blocks.js)
+    this.lights = new ColumnStore('light', 0); // sky << 4 | block
     this.surf = new Int16Array(CS * CS);       // generated surface height
     this.ground = new Uint16Array(CS * CS);    // generated surface block
     this.biome = new Uint8Array(CS * CS);
@@ -79,7 +82,7 @@ export class World {
     if (y < 0) return B.BEDROCK;
     if (y >= WH) return B.AIR;
     const c = this.chunks.get(ckey(x >> 4, z >> 4));
-    return c ? c.data[idx(x & 15, y, z & 15)] : B.AIR;
+    return c ? c.blocks.get(idx(x & 15, y, z & 15)) : B.AIR;
   }
 
   // Returns { sky, block } in 0..15
@@ -88,7 +91,7 @@ export class World {
     if (y < 0) return { sky: 0, block: 0 };
     const c = this.chunks.get(ckey(x >> 4, z >> 4));
     if (!c) return { sky: 15, block: 0 };
-    const l = c.light[idx(x & 15, y, z & 15)];
+    const l = c.lights.get(idx(x & 15, y, z & 15));
     return { sky: l >> 4, block: l & 15 };
   }
 
@@ -111,9 +114,9 @@ export class World {
     if (!c || c.state < LIT) return false;
     const lx = x & 15, lz = z & 15;
     const i = idx(lx, y, lz);
-    const old = c.data[i];
+    const old = c.blocks.get(i);
     if (old === id) return false;
-    c.data[i] = id;
+    c.blocks.set(i, id);
     const mk = c.cx + ',' + c.cz;
     let m = this.mods.get(mk);
     if (!m) { m = new Map(); this.mods.set(mk, m); }
@@ -167,7 +170,7 @@ export class World {
 
   generate(cx, cz) {
     const c = new Chunk(cx, cz);
-    const d = c.data;
+    const d = new Uint16Array(CS * CS * WH); // filled here, loaded into the store at the end
     const n = this.noise;
     const x0 = cx * CS, z0 = cz * CS;
 
@@ -305,6 +308,9 @@ export class World {
     const m = this.mods.get(cx + ',' + cz);
     if (m) for (const [i, id] of m) d[i] = id;
 
+    for (let s = 0; s < NS; s++) c.blocks.fillSection(s, d.slice(s * SECTION_LEN, (s + 1) * SECTION_LEN));
+    c.blocks.compact();
+
     this.chunks.set(c.key, c);
     // Canopies of already-populated neighbors that reach into this chunk.
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
@@ -323,8 +329,8 @@ export class World {
     const i = idx(wx & 15, y, wz & 15);
     const m = this.mods.get(c.cx + ',' + c.cz);
     if (m && m.has(i)) return;
-    const cur = c.data[i];
-    if (cur === B.AIR || (trunk && (REPLACEABLE[cur] && !isWater(cur) || BLOCKS[cur].cutout))) c.data[i] = id;
+    const cur = c.blocks.get(i);
+    if (cur === B.AIR || (trunk && (REPLACEABLE[cur] && !isWater(cur) || BLOCKS[cur].cutout))) c.blocks.set(i, id);
   }
 
   populate(c, only = null) {
@@ -401,17 +407,17 @@ export class World {
     const inside = (x, y, z) => (x >> 4) === c.cx && (z >> 4) === c.cz && y >= 0 && y < WH;
     const ctx = {
       cx: c.cx, cz: c.cz, x0: c.cx * CS, z0: c.cz * CS,
-      getBlock: (x, y, z) => (inside(x, y, z) ? c.data[idx(x & 15, y, z & 15)] : B.AIR),
+      getBlock: (x, y, z) => (inside(x, y, z) ? c.blocks.get(idx(x & 15, y, z & 15)) : B.AIR),
       setBlock: (x, y, z, id) => {
         if (!inside(x, y, z) || y === 0) return false;
         const i = idx(x & 15, y, z & 15);
         if (m && m.has(i)) return false;
-        c.data[i] = id;
+        c.blocks.set(i, id);
         return true;
       },
       topY: (x, z) => {
         if (!inside(x, 0, z)) return 0;
-        for (let y = WH - 1; y > 0; y--) if (SOLID[c.data[idx(x & 15, y, z & 15)]]) return y;
+        for (let y = WH - 1; y > 0; y--) if (SOLID[c.blocks.get(idx(x & 15, y, z & 15))]) return y;
         return 0;
       },
       biome: (x, z) => (inside(x, 0, z) ? c.biome[(z & 15) * CS + (x & 15)] : 0),

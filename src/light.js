@@ -1,10 +1,11 @@
 // Flood-fill lighting: sky light (15 from above, falls without loss) and block
 // light (torches, lamps). Each chunk stores sky<<4 | block per cell.
 import { LIGHT_OP, EMIT } from './blocks.js';
-import { CS, WH, idx, ckey, POPULATED, LIT } from './consts.js';
+import { CS, WH, NS, idx, ckey, POPULATED, LIT } from './consts.js';
 
 const DIRS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const DOWN = 3;
+const SECTION_LEN = 4096; // cells per section
 const SKY = 4, BLK = 0; // bit shifts
 
 class Queue {
@@ -37,7 +38,7 @@ export class LightEngine {
       const x = a[qi], y = a[qi + 1], z = a[qi + 2];
       if (x >> 4 !== ccx || z >> 4 !== ccz) { ccx = x >> 4; ccz = z >> 4; c = this.world.chunks.get(ckey(ccx, ccz)); }
       if (!c) continue;
-      const l = (c.light[idx(x & 15, y, z & 15)] >> sh) & 15;
+      const l = (c.lights.get(idx(x & 15, y, z & 15)) >> sh) & 15;
       if (l <= 1) continue;
       for (let d = 0; d < 6; d++) {
         const D = DIRS[d];
@@ -46,13 +47,13 @@ export class LightEngine {
         const nc = (nx >> 4 === ccx && nz >> 4 === ccz) ? c : this.world.chunks.get(ckey(nx >> 4, nz >> 4));
         if (!nc || nc.state < POPULATED) continue;
         const ni = idx(nx & 15, ny, nz & 15);
-        const op = LIGHT_OP[nc.data[ni]];
+        const op = LIGHT_OP[nc.blocks.get(ni)];
         if (op >= 15) continue;
         const nl = sh === SKY && d === DOWN && l === 15 && op === 0 ? 15 : l - 1 - op;
         if (nl <= 0) continue;
-        const cur = (nc.light[ni] >> sh) & 15;
+        const cur = (nc.lights.get(ni) >> sh) & 15;
         if (nl > cur) {
-          nc.light[ni] = (nc.light[ni] & ~mask) | (nl << sh);
+          nc.lights.set(ni, (nc.lights.get(ni) & ~mask) | (nl << sh));
           q.push(nx, ny, nz);
           this.touch(nc, nx & 15, nz & 15);
         }
@@ -74,14 +75,14 @@ export class LightEngine {
         const nc = this.chunk(nx, nz);
         if (!nc || nc.state < POPULATED) continue;
         const ni = idx(nx & 15, ny, nz & 15);
-        const cur = (nc.light[ni] >> sh) & 15;
+        const cur = (nc.lights.get(ni) >> sh) & 15;
         if (cur === 0) continue;
         if (cur < l || (sh === SKY && d === DOWN && l === 15 && cur === 15)) {
-          nc.light[ni] &= ~mask;
+          nc.lights.set(ni, nc.lights.get(ni) & ~mask);
           rq.push(nx, ny, nz, cur);
           this.touch(nc, nx & 15, nz & 15);
-          if (sh === BLK && EMIT[nc.data[ni]]) {
-            nc.light[ni] |= EMIT[nc.data[ni]];
+          if (sh === BLK && EMIT[nc.blocks.get(ni)]) {
+            nc.lights.set(ni, nc.lights.get(ni) | EMIT[nc.blocks.get(ni)]);
             addQ.push(nx, ny, nz);
           }
         } else {
@@ -95,13 +96,13 @@ export class LightEngine {
     const c = this.chunk(x, z);
     if (!c || c.state < LIT) return;
     const i = idx(x & 15, y, z & 15);
-    const old = c.light[i];
+    const old = c.lights.get(i);
     const skyQ = new Queue(), blkQ = new Queue();
-    c.light[i] = 0;
+    c.lights.set(i, 0);
     if (old >> 4) this.unlight(x, y, z, SKY, old >> 4, skyQ);
     if (old & 15) this.unlight(x, y, z, BLK, old & 15, blkQ);
     if (EMIT[newId]) {
-      c.light[i] |= EMIT[newId];
+      c.lights.set(i, c.lights.get(i) | EMIT[newId]);
       blkQ.push(x, y, z);
     }
     if (LIGHT_OP[newId] < 15) {
@@ -115,7 +116,7 @@ export class LightEngine {
   }
 
   initChunk(c) {
-    const d = c.data, L = c.light;
+    const blocks = c.blocks, lights = c.lights;
     const world = this.world;
     // Where sunlight stops in each column, including a 1-wide ring of neighbors.
     const stop = new Int16Array(18 * 18);
@@ -127,7 +128,7 @@ export class LightEngine {
         const lx = wx & 15, lz = wz & 15;
         let level = 15;
         for (let y = WH - 1; y >= 0; y--) {
-          const op = LIGHT_OP[nc.data[idx(lx, y, lz)]];
+          const op = LIGHT_OP[nc.blocks.get(idx(lx, y, lz))];
           if (op >= 15) { s = y + 1; break; }
           if (op) { level -= op; if (level <= 0) { s = y + 1; break; } }
         }
@@ -141,10 +142,13 @@ export class LightEngine {
       const s = stop[(lz + 1) * 18 + lx + 1];
       for (let y = WH - 1; y >= s; y--) {
         const i = idx(lx, y, lz);
-        const op = LIGHT_OP[d[i]];
+        const op = LIGHT_OP[blocks.get(i)];
         if (op) level -= op;
         if (level <= 0) break;
-        if (level > (L[i] >> 4)) L[i] = (L[i] & 15) | (level << 4);
+        {
+          const l = lights.get(i);
+          if (level > (l >> 4)) lights.set(i, (l & 15) | (level << 4));
+        }
       }
       // Seed sideways spread where a neighboring column is darker lower down.
       let maxN = Math.max(
@@ -155,12 +159,16 @@ export class LightEngine {
       for (let y = s; y < Math.min(maxN, WH); y++) skyQ.push(c.cx * CS + lx, y, c.cz * CS + lz);
     }
     // Light sources
-    for (let i = 0; i < d.length; i++) {
-      const e = EMIT[d[i]];
-      if (e) {
-        L[i] = (L[i] & 0xf0) | e;
-        const x = i & 15, z = (i >> 4) & 15, y = i >> 8;
-        blkQ.push(c.cx * CS + x, y, c.cz * CS + z);
+    for (let s = 0; s < NS; s++) {
+      const u = blocks.uniform(s);
+      if (u !== null && !EMIT[u]) continue;
+      for (let i = s * SECTION_LEN, end = i + SECTION_LEN; i < end; i++) {
+        const e = EMIT[blocks.get(i)];
+        if (e) {
+          lights.set(i, (lights.get(i) & 0xf0) | e);
+          const x = i & 15, z = (i >> 4) & 15, y = i >> 8;
+          blkQ.push(c.cx * CS + x, y, c.cz * CS + z);
+        }
       }
     }
     // Pull in light from lit neighbors across the borders.
@@ -173,7 +181,7 @@ export class LightEngine {
         const lz = dz === -1 ? 15 : dz === 1 ? 0 : k;
         const wx = nc.cx * CS + lx, wz = nc.cz * CS + lz;
         for (let y = 0; y < WH; y++) {
-          const l = nc.light[idx(lx, y, lz)];
+          const l = nc.lights.get(idx(lx, y, lz));
           if ((l >> 4) > 1) skyQ.push(wx, y, wz);
           if ((l & 15) > 1) blkQ.push(wx, y, wz);
         }

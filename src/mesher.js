@@ -99,9 +99,9 @@ export function buildMesh(world, cx, cz) {
       const p = pi(px, y, pz);
       if (ch) {
         const i = idx(lx, y, lz);
-        const b = ch.data[i];
+        const b = ch.blocks.get(i);
         P[p] = b;
-        L[p] = ch.light[i];
+        L[p] = ch.lights.get(i);
         if (b && y > maxY && px >= 0 && px < CS && pz >= 0 && pz < CS) maxY = y;
       } else { P[p] = B.STONE; L[p] = 0; }
     }

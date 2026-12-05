@@ -1,0 +1,64 @@
+// Shared helpers for the end-to-end tests: a static server for the repo, a
+// software-rendered Chromium, and pass/fail bookkeeping.
+import { createRequire } from 'node:module';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const TYPES = {
+  '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.css': 'text/css',
+  '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml',
+};
+
+function serve(modsDir) {
+  const server = http.createServer((req, res) => {
+    let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    let base = ROOT;
+    if (modsDir && p.startsWith('/_mods/')) { base = modsDir; p = p.slice('/_mods'.length); }
+    if (p.endsWith('/')) p += 'index.html';
+    const f = path.join(base, path.normalize(p));
+    if (!f.startsWith(base)) { res.writeHead(403); return res.end(); }
+    fs.readFile(f, (e, d) => {
+      if (e) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' });
+      res.end(d);
+    });
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
+}
+
+// Opens the game and waits until it is ready. `host` becomes window.blockhavenHost;
+// it may be a function of the server's base URL (mods need absolute URLs).
+// `modsDir` (a mods/ folder) is served at /_mods/ for hosts that load mods.
+export async function startGame({ query = '?seed=e2e', host = null, viewport = { width: 960, height: 600 }, modsDir = null } = {}) {
+  const { chromium } = require('playwright');
+  const server = await serve(modsDir);
+  const base = `http://127.0.0.1:${server.address().port}/`;
+  const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
+  const close = async () => { await browser.close(); server.close(); };
+  try {
+    const page = await browser.newPage({ viewport });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    if (host) await page.addInitScript((h) => { window.blockhavenHost = h; }, typeof host === 'function' ? host(base) : host);
+    await page.goto(base + query);
+    await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
+    return { page, errors, base, close };
+  } catch (e) { await close(); throw e; }
+}
+
+let pass = 0, fail = 0;
+const failed = [];
+export function check(name, ok, info = '') {
+  if (ok) pass++; else { fail++; failed.push(name); }
+  console.log(`${ok ? '  PASS' : '  FAIL'}  ${name}${info !== '' ? `  (${info})` : ''}`);
+}
+
+export function summary() {
+  console.log(`${pass} passed, ${fail} failed${failed.length ? ': ' + failed.join('; ') : ''}`);
+  process.exit(fail ? 1 : 0);
+}
