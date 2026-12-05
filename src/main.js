@@ -1,6 +1,8 @@
 // Blockhaven — game loop, input, survival/creative rules, saving and UI glue.
-import { World, CS, WH, SEA, LIT, BIOME, BIOME_NAMES } from './world.js';
-import { buildMesh } from './mesher.js';
+import { World, CS, WH, SEA, LIT, BIOME, BIOME_NAMES, EXTRA_ORES, keepDistance } from './world.js';
+import { WorkerPool } from './workers.js';
+import { packSection, buildSectionMesh, blockDefsForMesher } from './mesher.js';
+import { SH, NS } from './consts.js';
 import { Renderer, perspective, viewMatrix } from './renderer.js';
 import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isTorch, isBlockId } from './blocks.js';
 import { ITEMS, Inventory, itemDef, isFood, I } from './items.js';
@@ -41,7 +43,6 @@ const saveSettings = () => storeSettings(settings);
 
 // ---------- Saved worlds ----------
 // See worlds.js. The page plays one world; switching worlds reloads it with another.
-worlds.migrate();
 const params = new URLSearchParams(location.search);
 const seedFrom = (s) => {
   if (s === undefined || s === null || s === '') return (Math.random() * 2 ** 31) | 0;
@@ -125,7 +126,7 @@ function writeSave() {
   if (!saving) return;
   try {
     worlds.writeSave(worldId, {
-      seed, spawn, mode: player.mode, difficulty, inv: inv.serialize(), selected, time: timeOfDay, weather: weather.serialize(),
+      format: worlds.FORMAT, seed, spawn, mode: player.mode, difficulty, inv: inv.serialize(), selected, time: timeOfDay, weather: weather.serialize(),
       player: {
         x: player.pos[0], y: player.pos[1], z: player.pos[2], yaw: player.yaw, pitch: player.pitch, fly: player.fly,
         health: player.health, hunger: player.hunger, saturation: player.saturation, air: player.air,
@@ -154,31 +155,132 @@ const MAX_DIST = SETTINGS.find((s) => s.key === 'renderDist').max;
 for (let dz = -MAX_DIST; dz <= MAX_DIST; dz++) for (let dx = -MAX_DIST; dx <= MAX_DIST; dx++) OFFSETS.push([dx, dz, Math.hypot(dx, dz)]);
 OFFSETS.sort((a, b) => a[2] - b[2]);
 
+// What the mesher needs from BLOCKS. Mods have registered their blocks and ores by now (boot.js).
+const meshDefs = blockDefsForMesher();
+
+// Generation and meshing run on background threads (see workers.js).
+const pool = new WorkerPool({
+  init: { seed, extraOres: EXTRA_ORES.map(({ block, count, minY, maxY, size }) => ({ block, count, minY, maxY, size })), defs: meshDefs },
+});
+world.attachPool(pool);
+const playerChunk = () => [Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4];
+const keepDist = () => keepDistance(settings.renderDist); // chunks further away are unloaded
+world.wanted = (cx, cz) => {
+  const [pcx, pcz] = playerChunk();
+  return Math.hypot(cx - pcx, cz - pcz) <= keepDist();
+};
+// Main-thread time ranges spent on chunk loading, [start, end] (read by tests).
+const chunkWork = [];
+const logWork = (t0, t1) => {
+  chunkWork.push([t0, t1]);
+  if (chunkWork.length > 4000) chunkWork.splice(0, 2000);
+};
+world.onWork = logWork;
+
+let meshJobs = 0;          // mesh jobs in the pool
+const finishedMeshes = []; // { c, sy, version, mesh } waiting to be applied
+let streaming = true;      // off once quitting
+
+function buildSection(c, sy) {
+  const packed = packSection(world, c.cx, sy, c.cz);
+  const mesh = packed && buildSectionMesh(packed.P, packed.L, c.cx * CS, sy * SH, c.cz * CS, meshDefs);
+  renderer.setSectionMesh(c, sy, mesh);
+}
+
+// Sends a dirty section to the pool. Its result counts only if the section was
+// not dirtied again meanwhile and the chunk is still loaded.
+function queueSection(c, sy) {
+  const packed = packSection(world, c.cx, sy, c.cz);
+  if (!packed) { renderer.setSectionMesh(c, sy, null); return; }
+  const P = packed.P.slice(), L = packed.L.slice(); // packSection reuses its arrays
+  const version = c.versions[sy];
+  meshJobs++;
+  c.meshJobs++;
+  pool.run('mesh', { P, L, ox: c.cx * CS, oy: sy * SH, oz: c.cz * CS }, [P.buffer, L.buffer]).then(
+    (mesh) => { finishedMeshes.push({ c, sy, version, mesh }); },
+    (e) => {
+      if (e.name === 'Disposed') return;
+      console.warn('Meshing failed', e);
+      c.dirty = (c.dirty | 2 ** sy) >>> 0; // try again
+    },
+  ).finally(() => { meshJobs--; c.meshJobs--; });
+}
+
+// Builds or clears dirty section sy now (one at a time, or inline when the pool can't help).
+function rebuildSection(c, sy, inline) {
+  c.dirty = (c.dirty & ~(2 ** sy)) >>> 0;
+  // Sections above the highest non-air one have nothing to draw.
+  if (sy > c.blocks.top + 1) { if (c.meshes[sy]) renderer.setSectionMesh(c, sy, null); return; }
+  if (inline) buildSection(c, sy); else queueSection(c, sy);
+}
+
 let lastUnload = 0;
+// Streams chunks in range, nearest first: moves them toward LIT, sends dirty
+// sections to the pool and applies finished meshes, within the time budget.
+// Returns true when everything in range is up to date.
 function updateChunks(budgetMs) {
+  if (!streaming) return false;
   const t0 = performance.now();
-  const pcx = Math.floor(player.pos[0]) >> 4, pcz = Math.floor(player.pos[2]) >> 4;
-  for (const [dx, dz, d] of OFFSETS) {
-    if (d > settings.renderDist) break;
-    const cx = pcx + dx, cz = pcz + dz;
-    const c = world.getChunk(cx, cz);
-    if (c && c.mesh && !c.dirty) continue;
-    for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) world.ensure(cx + ox, cz + oz, LIT);
-    const ch = world.getChunk(cx, cz);
-    renderer.setChunkMesh(ch, buildMesh(world, cx, cz));
-    ch.dirty = false;
-    if (performance.now() - t0 > budgetMs) return false;
-  }
+  const over = () => performance.now() - t0 > budgetMs;
+  const [pcx, pcz] = playerChunk();
+  let worked = false; // anything beyond scanning (advance logs its own work)
   if (t0 - lastUnload > 1000) {
     lastUnload = t0;
+    world.compactEdited(t0);
     for (const [k, c] of world.chunks) {
-      if (Math.hypot(c.cx - pcx, c.cz - pcz) > settings.renderDist + 4) {
+      if (!world.wanted(c.cx, c.cz)) {
         renderer.freeChunk(c);
         world.chunks.delete(k);
+        worked = true;
       }
     }
   }
-  return true;
+  // Block edits near the player are meshed right away, so they never lag.
+  for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+    const c = world.getChunk(pcx + dx, pcz + dz);
+    if (!c || !c.edited) continue;
+    const bits = c.edited & c.dirty;
+    c.edited = 0;
+    if (c.state < LIT) continue;
+    for (let sy = NS - 1; sy >= 0; sy--) if (bits & 2 ** sy) { rebuildSection(c, sy, true); worked = true; }
+  }
+  while (finishedMeshes.length && !over()) {
+    const { c, sy, version, mesh } = finishedMeshes.shift();
+    if (world.chunks.get(c.key) !== c || c.versions[sy] !== version) continue;
+    renderer.setSectionMesh(c, sy, mesh);
+    worked = true;
+    if (!c.dirty && !c.meshJobs) c.meshed = true;
+  }
+  const inline = pool.inline;
+  const maxJobs = 2 * pool.size;
+  let done = !finishedMeshes.length;
+  scan: for (const [dx, dz, d] of OFFSETS) {
+    if (d > settings.renderDist) break;
+    const cx = pcx + dx, cz = pcz + dz;
+    const c = world.getChunk(cx, cz);
+    if (c && c.meshed && !c.dirty) continue;
+    done = false;
+    if (over()) break;
+    // A chunk's mesh reads its neighbours' blocks and light: all 9 must be lit.
+    let lit = true;
+    for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) {
+      if (!world.advance(cx + ox, cz + oz)) lit = false;
+      if (over()) break scan;
+    }
+    if (!lit) continue;
+    const ch = world.getChunk(cx, cz);
+    // Top down, so the surface appears first.
+    for (let sy = NS - 1; sy >= 0 && ch.dirty; sy--) {
+      if (!(ch.dirty & 2 ** sy)) continue;
+      if (!inline && meshJobs >= maxJobs) break;
+      rebuildSection(ch, sy, inline);
+      worked = true;
+      if (over()) break;
+    }
+    if (!ch.dirty && !ch.meshJobs) ch.meshed = true;
+  }
+  if (worked) logWork(t0, performance.now());
+  return done;
 }
 
 // ---------- UI ----------
@@ -403,6 +505,8 @@ $('play').addEventListener('click', () => { if (ready) lock(); });
 $('save-quit').addEventListener('click', () => {
   writeSave();
   saving = false;
+  streaming = false;
+  pool.dispose();
   location.href = location.pathname;
 });
 
@@ -701,7 +805,7 @@ function skyState() {
   };
 }
 
-const CLOUD_Y = 150, CLOUD_CELL = 12;
+const CLOUD_Y = SEA + 112, CLOUD_CELL = 12;
 let cloudData = null, cloudKey = '';
 function buildClouds(t) {
   const drift = t * 1.2;
@@ -770,7 +874,7 @@ function frame(now) {
   const allLoaded = updateChunks(state === 'playing' ? 5 : 14);
   if (!ready) {
     const c = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
-    if (allLoaded || (c && c.mesh && elapsed > 2)) {
+    if (allLoaded || (c && c.meshed && elapsed > 2)) {
       ready = true;
       emitModEvent('ready', {});
       $('play').textContent = save?.player ? 'Resume' : 'Play';
@@ -785,7 +889,7 @@ function frame(now) {
     timeOfDay = (timeOfDay + dt / DAY_LENGTH) % 1;
     const pc = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
     const active = state === 'playing';
-    if (pc && pc.mesh) {
+    if (pc && pc.meshed) {
       const prev = [player.pos[0], player.pos[2]];
       player.update(dt, {
         forward: active && (held('forward') || keys.has('ArrowUp')),
@@ -930,7 +1034,7 @@ connectGame({
 
 // Exposed for debugging and automated smoke tests.
 window.game = {
-  world, player, inv, entities, weather, ui, settings,
+  world, player, inv, entities, weather, ui, settings, renderer, pool, chunkWork,
   get state() { return state; }, get ready() { return ready; },
   get difficulty() { return difficulty; },
   setTime: (t) => { timeOfDay = t; },

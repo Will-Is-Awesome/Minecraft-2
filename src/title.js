@@ -33,7 +33,6 @@ const timeAgo = (t) => {
  */
 export function showTitle() {
   return new Promise((resolve) => {
-    worlds.migrate();
     const settings = loadSettings();
     applyUiScale(settings);
     const onResize = () => { if (settings.uiScale === 'auto') applyUiScale(settings); };
@@ -96,8 +95,9 @@ export function showTitle() {
       const list = $('world-list');
       list.replaceChildren();
       const all = worlds.listWorlds();
-      $('world-empty').hidden = all.length > 0;
-      list.hidden = all.length === 0;
+      const old = worlds.listOldWorlds();
+      $('world-empty').hidden = all.length + old.length > 0;
+      list.hidden = all.length + old.length === 0;
       for (const w of all) {
         const row = el('div', 'world-row');
         const info = el('div', 'world-text');
@@ -114,6 +114,13 @@ export function showTitle() {
         // Double-clicking a world plays it.
         info.addEventListener('dblclick', () => open(w.id));
         row.append(info, actions);
+        list.append(row);
+      }
+      for (const w of old) {
+        const row = el('div', 'world-row old');
+        const info = el('div', 'world-text');
+        info.append(el('b', 'world-title', w.name), el('span', 'world-meta', 'Made in 2.4 or earlier — play it with game 2.4'));
+        row.append(info);
         list.append(row);
       }
     }

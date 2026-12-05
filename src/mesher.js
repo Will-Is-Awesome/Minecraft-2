@@ -1,14 +1,17 @@
-// Turns chunk voxel data into vertex arrays with smooth lighting, ambient
-// occlusion, cross-shaped plants, torches and variable-height water.
+// Turns one 16-block section of a chunk into vertex arrays with smooth lighting,
+// ambient occlusion, cross-shaped plants, torches and variable-height water.
 // Vertex layout (9 floats): x y z  u v  shade  sky block  anim
-import { CS, WH, idx } from './consts.js';
+//
+// packSection copies a section and a one-block border into flat arrays (main
+// thread, reads the World). buildSectionMesh is pure: it reads only its
+// arguments, so a worker can run it with a structured clone of the block defs.
+import { CS, SH, WH, idx } from './consts.js';
 import { tileU, tileV } from './textures.js';
-import { BLOCKS, B, OPAQUE, OCCLUDES, LIGHT_OP, isWater, waterLevel } from './blocks.js';
+import { BLOCKS, B, OPAQUE, OCCLUDES, LIGHT_OP, BLOCK_ID_LIMIT, waterLevel } from './blocks.js';
 
-const PW = CS + 2;
-const PH = WH + 2;
-const P = new Uint16Array(PW * PW * PH); // block ids
-const L = new Uint8Array(PW * PW * PH);
+const PW = SH + 2; // 18: the section plus a border on each side
+const P = new Uint16Array(PW * PW * PW); // block ids
+const L = new Uint8Array(PW * PW * PW);  // sky << 4 | block light
 const pi = (x, y, z) => ((y + 1) * PW + (z + 1)) * PW + (x + 1);
 const DY = PW * PW, DZ = PW;
 export const STRIDE = 9;
@@ -83,81 +86,136 @@ function torch(out, t, wx, y, wz, sk, attach) {
 }
 const vert = (out, x, y, z, u, v, s, sk, bl, an) => out.push(x, y, z, u, v, s, sk, bl, an);
 
-export function buildMesh(world, cx, cz) {
-  const near = [];
-  for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) near.push(world.getChunk(cx + dx, cz + dz));
+// Shapes, as numbers so the defs clone cheaply.
+const SHAPE = { none: 0, cube: 1, cross: 2, torch: 3, wallTorch: 4, fluid: 5 };
+const NONE = 0, CROSS = 2, TORCH = 3, WALL_TORCH = 4, FLUID = 5;
 
-  let maxY = 0;
-  for (let pz = -1; pz <= CS; pz++) for (let px = -1; px <= CS; px++) {
-    const ncx = px < 0 ? 0 : px >= CS ? 2 : 1;
-    const ncz = pz < 0 ? 0 : pz >= CS ? 2 : 1;
-    const ch = near[ncz * 3 + ncx];
-    const lx = px - (ncx - 1) * CS, lz = pz - (ncz - 1) * CS;
-    P[pi(px, -1, pz)] = B.BEDROCK; L[pi(px, -1, pz)] = 0;
-    P[pi(px, WH, pz)] = B.AIR; L[pi(px, WH, pz)] = 0xf0;
-    for (let y = 0; y < WH; y++) {
-      const p = pi(px, y, pz);
-      if (ch) {
-        const i = idx(lx, y, lz);
-        const b = ch.data[i];
-        P[p] = b;
-        L[p] = ch.light[i];
-        if (b && y > maxY && px >= 0 && px < CS && pz >= 0 && pz < CS) maxY = y;
-      } else { P[p] = B.STONE; L[p] = 0; }
+/**
+ * A structured-cloneable snapshot of what the mesher reads from BLOCKS, indexed
+ * by block id. Call it after mods have registered their blocks.
+ */
+export function blockDefsForMesher() {
+  const n = BLOCK_ID_LIMIT;
+  const d = {
+    shape: new Uint8Array(n), top: new Uint16Array(n), side: new Uint16Array(n), bottom: new Uint16Array(n),
+    opaque: new Uint8Array(n), occludes: new Uint8Array(n), lightOp: new Uint8Array(n), cutout: new Uint8Array(n),
+    attachX: new Int8Array(n), attachZ: new Int8Array(n), level: new Uint8Array(n),
+  };
+  for (let id = 0; id < n; id++) {
+    const b = BLOCKS[id];
+    d.shape[id] = id === B.AIR ? NONE : SHAPE[b.shape] ?? SHAPE.cube;
+    d.top[id] = b.top || 0;
+    d.side[id] = b.side || 0;
+    d.bottom[id] = b.bottom || 0;
+    d.opaque[id] = OPAQUE[id];
+    d.occludes[id] = OCCLUDES[id];
+    d.lightOp[id] = LIGHT_OP[id];
+    d.cutout[id] = b.cutout ? 1 : 0;
+    if (b.attach) { d.attachX[id] = b.attach[0]; d.attachZ[id] = b.attach[1]; }
+    d.level[id] = waterLevel(id);
+  }
+  return d;
+}
+
+/**
+ * Copies section `sy` of chunk (cx, cz) and a one-block border from its 26
+ * neighbours into 18³ arrays (reused between calls). Missing chunks read as
+ * stone in the dark, below the world is bedrock, above it is sky-lit air.
+ * Returns null when the section is all air: it has nothing to draw.
+ */
+export function packSection(world, cx, sy, cz) {
+  const self = world.getChunk(cx, cz);
+  if (!self || self.blocks.uniform(sy) === B.AIR) return null;
+  const oy = sy * SH;
+  for (let ncz = 0; ncz < 3; ncz++) for (let ncx = 0; ncx < 3; ncx++) {
+    const ch = world.getChunk(cx + ncx - 1, cz + ncz - 1);
+    // The part of this neighbour inside the padded box, in section-local coordinates.
+    const x0 = ncx === 0 ? -1 : ncx === 1 ? 0 : CS, x1 = ncx === 0 ? -1 : ncx === 1 ? CS - 1 : CS;
+    const z0 = ncz === 0 ? -1 : ncz === 1 ? 0 : CS, z1 = ncz === 0 ? -1 : ncz === 1 ? CS - 1 : CS;
+    const sx = (ncx - 1) * CS, sz = (ncz - 1) * CS;
+    for (let y = -1; y <= SH; y++) {
+      const wy = oy + y;
+      let ub, ul; // a uniform value for this whole row of cells, or undefined
+      if (wy < 0) { ub = B.BEDROCK; ul = 0; } else if (wy >= WH) { ub = B.AIR; ul = 0xf0; } else if (!ch) { ub = B.STONE; ul = 0; } else {
+        const s = wy >> 4;
+        const b = ch.blocks.uniform(s), l = ch.lights.uniform(s);
+        if (b !== null && l !== null) { ub = b; ul = l; }
+      }
+      for (let z = z0; z <= z1; z++) {
+        let p = pi(x0, y, z);
+        if (ub !== undefined) {
+          for (let x = x0; x <= x1; x++, p++) { P[p] = ub; L[p] = ul; }
+          continue;
+        }
+        for (let x = x0; x <= x1; x++, p++) {
+          const i = idx(x - sx, wy, z - sz);
+          P[p] = ch.blocks.get(i);
+          L[p] = ch.lights.get(i);
+        }
+      }
     }
   }
+  return { P, L };
+}
 
+/**
+ * Builds the vertex arrays for one packed section. Pure: reads only its
+ * arguments. (ox, oy, oz) is the section's world origin; defs comes from
+ * blockDefsForMesher().
+ */
+export function buildSectionMesh(P, L, ox, oy, oz, defs) {
+  const { shape: SHP, opaque: OPQ, occludes: OCC, lightOp: LOP, cutout: CUT, level: LVL } = defs;
   const solid = [];
   const water = [];
-  const ox = cx * CS, oz = cz * CS;
   const sky = [0, 0, 0, 0], blk = [0, 0, 0, 0], shade = [0, 0, 0, 0], aos = [0, 0, 0, 0];
 
-  for (let y = 0; y <= Math.min(maxY, WH - 1); y++) for (let z = 0; z < CS; z++) for (let x = 0; x < CS; x++) {
+  for (let y = 0; y < SH; y++) for (let z = 0; z < CS; z++) for (let x = 0; x < CS; x++) {
     const p = pi(x, y, z);
     const id = P[p];
-    if (id === B.AIR) continue;
-    const def = BLOCKS[id];
-    const wx = ox + x, wz = oz + z;
+    const shape = SHP[id];
+    if (shape === NONE) continue;
+    const wx = ox + x, wy = oy + y, wz = oz + z;
 
-    if (def.shape === 'cross') {
+    if (shape === CROSS) {
       const l = L[p];
       const sk = (l >> 4) / 15, bl = (l & 15) / 15;
-      const t = def.side;
+      const t = defs.side[id];
       const quads = [[0.15, 0.15, 0.85, 0.85], [0.15, 0.85, 0.85, 0.15]];
       for (const [ax, az, bx, bz] of quads) {
         const c = [[ax, 1, az, 0, 0], [bx, 1, bz, 16, 0], [bx, 0, bz, 16, 16], [ax, 0, az, 0, 16]];
         for (const k of QUAD) {
           const q = c[k];
-          vert(solid, wx + q[0], y + q[1], wz + q[2], uvx(t, q[3] ? 16 - EPS : EPS), uvy(t, q[4] ? 16 - EPS : EPS), 0.95, sk, bl, q[1] ? 3 : 0);
+          vert(solid, wx + q[0], wy + q[1], wz + q[2], uvx(t, q[3] ? 16 - EPS : EPS), uvy(t, q[4] ? 16 - EPS : EPS), 0.95, sk, bl, q[1] ? 3 : 0);
         }
       }
       continue;
     }
 
-    if (def.shape === 'torch' || def.shape === 'wallTorch') {
+    if (shape === TORCH || shape === WALL_TORCH) {
       const l = L[p];
       const sk = (l >> 4) / 15;
-      torch(solid, def.side, wx, y, wz, sk, def.attach);
+      const attach = shape === WALL_TORCH ? [defs.attachX[id], defs.attachZ[id]] : null;
+      torch(solid, defs.side[id], wx, wy, wz, sk, attach);
       continue;
     }
 
-    if (def.shape === 'fluid') {
+    if (shape === FLUID) {
       const above = P[p + DY];
-      const lvl = waterLevel(id);
-      const hTop = isWater(above) ? 1 : lvl === 8 ? 0.875 : Math.max(0.12, (lvl / 8) * 0.875);
+      const lvl = LVL[id];
+      const hTop = LVL[above] ? 1 : lvl === 8 ? 0.875 : Math.max(0.12, (lvl / 8) * 0.875);
       for (let fi = 0; fi < 6; fi++) {
         const f = FACES[fi];
         const nb = P[p + f.nd];
-        let vis = !isWater(nb) && !OPAQUE[nb];
-        if (fi === 2 && hTop < 1 && !isWater(nb)) vis = true;
+        let vis = !LVL[nb] && !OPQ[nb];
+        if (fi === 2 && hTop < 1 && !LVL[nb]) vis = true;
         if (!vis) continue;
         const nl = L[p + f.nd] || L[p];
         const sk = (nl >> 4) / 15, bl = (nl & 15) / 15;
-        const t = def.top;
+        const t = defs.top[id];
         for (const k of QUAD) {
           const c = f.c[k];
           const vy = c[1] ? hTop : 0;
-          vert(water, wx + c[0], y + vy, wz + c[2],
+          vert(water, wx + c[0], wy + vy, wz + c[2],
             uvx(t, c[3] ? 16 - EPS : EPS), uvy(t, c[4] ? 16 - EPS : EPS), f.s, sk, bl, fi === 2 && c[1] && hTop < 1 ? 1 : 0);
         }
       }
@@ -165,22 +223,23 @@ export function buildMesh(world, cx, cz) {
     }
 
     // Cubes
-    const anim = def.cutout ? 2 : 0;
+    const cutout = CUT[id];
+    const anim = cutout ? 2 : 0;
     for (let fi = 0; fi < 6; fi++) {
       const f = FACES[fi];
       const nb = P[p + f.nd];
-      if (OPAQUE[nb] || (nb === id && !def.cutout)) continue;
-      const tile = fi === 2 ? def.top : fi === 3 ? def.bottom : def.side;
+      if (OPQ[nb] || (nb === id && !cutout)) continue;
+      const tile = fi === 2 ? defs.top[id] : fi === 3 ? defs.bottom[id] : defs.side[id];
       const pn = p + f.nd;
       for (let k = 0; k < 4; k++) {
         const o = f.ao[k];
         const a1 = p + o[0], a2 = p + o[1], a3 = p + o[2];
-        const s1 = OCCLUDES[P[a1]], s2 = OCCLUDES[P[a2]], cc = OCCLUDES[P[a3]];
+        const s1 = OCC[P[a1]], s2 = OCC[P[a2]], cc = OCC[P[a3]];
         const ao = s1 && s2 ? 0 : 3 - (s1 + s2 + cc);
         aos[k] = ao;
         // Smooth light: average the transparent cells touching this corner.
         let ss = 0, sb = 0, n = 0;
-        const add = (q) => { if (LIGHT_OP[P[q]] < 15) { const l = L[q]; ss += l >> 4; sb += l & 15; n++; } };
+        const add = (q) => { if (LOP[P[q]] < 15) { const l = L[q]; ss += l >> 4; sb += l & 15; n++; } };
         add(pn); add(a1); add(a2);
         if (!(s1 && s2)) add(a3);
         if (!n) { const l = L[pn]; ss = l >> 4; sb = l & 15; n = 1; }
@@ -192,7 +251,7 @@ export function buildMesh(world, cx, cz) {
       for (let q = 0; q < 6; q++) {
         const k = order[q];
         const c = f.c[k];
-        vert(solid, wx + c[0], y + c[1], wz + c[2],
+        vert(solid, wx + c[0], wy + c[1], wz + c[2],
           uvx(tile, c[3] ? 16 - EPS : EPS), uvy(tile, c[4] ? 16 - EPS : EPS), shade[k], sky[k], blk[k], anim);
       }
     }

@@ -1,26 +1,20 @@
-// Chunked voxel world: 3D density terrain, biomes, caves, decoration,
+// Chunked voxel world: chunks of generated terrain (see gen.js), decoration,
 // lighting hooks, flowing water, falling blocks and player edits.
-import { Noise, hash3, mulberry32 } from './noise.js';
+import { Noise, hash3 } from './noise.js';
 import {
   B, BLOCKS, SOLID, REPLACEABLE, isWater, waterLevel, flowId,
 } from './blocks.js';
-import { CS, WH, SEA, idx, ckey, GENERATED, POPULATED, LIT } from './consts.js';
+import { ColumnStore } from './sections.js';
+import { CS, WH, SEA, NS, ALL_SECTIONS, idx, ckey, GENERATED, POPULATED, LIT } from './consts.js';
 import { LightEngine } from './light.js';
+import { BIOME, BIOME_NAMES, climate, generateColumn } from './gen.js';
 
-export { CS, WH, SEA, idx, GENERATED, POPULATED, LIT };
+export { CS, WH, SEA, idx, GENERATED, POPULATED, LIT, BIOME, BIOME_NAMES };
 
 // Ore veins added by mods: { block, count, minY, maxY, size } (see modding.js).
 export const EXTRA_ORES = [];
 // Called for every newly populated chunk with a chunk-local editor (see modding.js).
 export const GEN_HOOKS = [];
-
-export const BIOME = { OCEAN: 0, PLAINS: 1, FOREST: 2, BIRCH: 3, TAIGA: 4, TUNDRA: 5, DESERT: 6, BADLANDS: 7, MOUNTAINS: 8 };
-export const BIOME_NAMES = ['Ocean', 'Plains', 'Forest', 'Birch Forest', 'Taiga', 'Tundra', 'Desert', 'Badlands', 'Mountains'];
-
-const smoothstep = (a, b, x) => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
 
 // Decoration chance tables per biome: [feature, chance per column]
 const DECOR = {
@@ -34,21 +28,36 @@ const DECOR = {
   [BIOME.MOUNTAINS]: [['pine', 0.008], ['grass', 0.03]],
   [BIOME.OCEAN]: [],
 };
-const CLAY_BANDS = [B.CLAY_ORANGE, B.CLAY_CREAM, B.CLAY_ORANGE, B.CLAY_BROWN, B.CLAY_ORANGE, B.CLAY_ORANGE, B.CLAY_CREAM, B.CLAY_BROWN];
+
+// A column is kept while within this many chunks of the player beyond the render
+// distance. Meshing a chunk needs its 3x3 lit, lighting a column its 3x3
+// populated, populating its 3x3 generated: columns up to 3 chunks away on each
+// axis, 3 * sqrt(2) = 4.24 chunks diagonally. Rounded up so nothing a visible
+// chunk needs is dropped and generated again.
+export const KEEP_MARGIN = 5;
+export const keepDistance = (renderDist) => renderDist + KEEP_MARGIN;
+
+const COMPACT_EVERY = 10000; // ms between compactions of one edited chunk
 
 export class Chunk {
   constructor(cx, cz) {
     this.cx = cx;
     this.cz = cz;
     this.key = ckey(cx, cz);
-    this.data = new Uint16Array(CS * CS * WH); // block ids (see blocks.js)
-    this.light = new Uint8Array(CS * CS * WH); // sky << 4 | block
+    this.blocks = new ColumnStore('block');    // block ids (see blocks.js)
+    this.lights = new ColumnStore('light', 0); // sky << 4 | block
     this.surf = new Int16Array(CS * CS);       // generated surface height
     this.ground = new Uint16Array(CS * CS);    // generated surface block
     this.biome = new Uint8Array(CS * CS);
     this.state = GENERATED;
-    this.dirty = true;
-    this.mesh = null;
+    this.meshes = new Array(NS).fill(null); // per section: renderer parts, or null
+    this.dirty = ALL_SECTIONS;               // bit s set: section s needs a rebuild
+    this.versions = new Uint32Array(NS);     // per section: bumped whenever it is dirtied
+    this.edited = 0;                         // dirty bits caused by block edits (meshed first)
+    this.meshed = false;                     // every section built at least once
+    this.meshJobs = 0;                       // mesh jobs in the worker pool
+    this.uncompacted = false;                // edited since the stores were last compacted
+    this.compactedAt = 0;                    // performance.now() of the last compaction
   }
 }
 
@@ -65,7 +74,15 @@ export class World {
     this.waterTimer = 0;
     this.fallTimer = 0;
     this.onBlockBroken = null; // (x,y,z,id) for drops when the simulation breaks blocks
+    this.pool = null;          // WorkerPool for generation; none: generate inline
+    this.generating = new Set(); // keys of columns being generated in the pool
+    this.genFailures = new Map(); // key -> failed pool jobs for that column
+    this.wanted = () => true;  // (cx, cz): is a column still worth keeping when it arrives?
+    this.onWork = null;        // (t0, t1): main-thread time spent on chunk loading work
+    this.editing = false;      // inside setBlock: dirtied sections count as edits
   }
+
+  attachPool(pool) { this.pool = pool; }
 
   serializeMods() {
     const o = {};
@@ -79,7 +96,7 @@ export class World {
     if (y < 0) return B.BEDROCK;
     if (y >= WH) return B.AIR;
     const c = this.chunks.get(ckey(x >> 4, z >> 4));
-    return c ? c.data[idx(x & 15, y, z & 15)] : B.AIR;
+    return c ? c.blocks.get(idx(x & 15, y, z & 15)) : B.AIR;
   }
 
   // Returns { sky, block } in 0..15
@@ -88,19 +105,43 @@ export class World {
     if (y < 0) return { sky: 0, block: 0 };
     const c = this.chunks.get(ckey(x >> 4, z >> 4));
     if (!c) return { sky: 15, block: 0 };
-    const l = c.light[idx(x & 15, y, z & 15)];
+    const l = c.lights.get(idx(x & 15, y, z & 15));
     return { sky: l >> 4, block: l & 15 };
   }
 
-  markDirty(c, lx, lz) {
-    if (c.mesh) c.dirty = true;
+  // A cell changed: rebuild its section, and the sections and chunks whose
+  // meshes read it as their border.
+  markDirty(c, lx, y, lz) {
+    const s = y >> 4, ly = y & 15;
+    let bits = 2 ** s;
+    if (ly === 0 && s > 0) bits += 2 ** (s - 1);
+    else if (ly === 15 && s < NS - 1) bits += 2 ** (s + 1);
+    this.dirtySections(c, bits);
     const xs = [0], zs = [0];
     if (lx === 0) xs.push(-1); else if (lx === CS - 1) xs.push(1);
     if (lz === 0) zs.push(-1); else if (lz === CS - 1) zs.push(1);
     for (const dx of xs) for (const dz of zs) {
       if (!dx && !dz) continue;
       const n = this.getChunk(c.cx + dx, c.cz + dz);
-      if (n && n.mesh) n.dirty = true;
+      if (n) this.dirtySections(n, bits);
+    }
+  }
+
+  dirtySections(c, bits) {
+    c.dirty = (c.dirty | bits) >>> 0;
+    if (this.editing) { c.edited = (c.edited | bits) >>> 0; c.uncompacted = true; }
+    for (let b = bits >>> 0; b;) { const s = 31 - Math.clz32(b); c.versions[s]++; b = (b ^ 2 ** s) >>> 0; }
+  }
+
+  // Re-encodes the sections of edited chunks, each chunk at most once every
+  // COMPACT_EVERY ms, so a burst of edits does not repack on every block.
+  compactEdited(now) {
+    for (const c of this.chunks.values()) {
+      if (!c.uncompacted || c.state < LIT || now - c.compactedAt < COMPACT_EVERY) continue;
+      c.blocks.compact();
+      c.lights.compact();
+      c.uncompacted = false;
+      c.compactedAt = now;
     }
   }
 
@@ -111,16 +152,18 @@ export class World {
     if (!c || c.state < LIT) return false;
     const lx = x & 15, lz = z & 15;
     const i = idx(lx, y, lz);
-    const old = c.data[i];
+    const old = c.blocks.get(i);
     if (old === id) return false;
-    c.data[i] = id;
+    c.blocks.set(i, id);
     const mk = c.cx + ',' + c.cz;
     let m = this.mods.get(mk);
     if (!m) { m = new Map(); this.mods.set(mk, m); }
     m.set(i, id);
-    this.light.onBlockChanged(x, y, z, old, id);
-    c.dirty = true;
-    this.markDirty(c, lx, lz);
+    this.editing = true;
+    try {
+      this.light.onBlockChanged(x, y, z, old, id);
+      this.markDirty(c, lx, y, lz);
+    } finally { this.editing = false; }
     this.scheduleAround(x, y, z);
     return true;
   }
@@ -139,171 +182,58 @@ export class World {
   }
 
   // ---------- Terrain ----------
-  climate(x, z) {
-    const n = this.noise;
-    const cont = n.fbm2(x * 0.0016 + 11, z * 0.0016 - 7, 4);
-    const temp = n.fbm2(x * 0.0007 - 400, z * 0.0007 + 250, 2);
-    const hum = n.fbm2(x * 0.0008 + 800, z * 0.0008 + 90, 2);
-    const det = n.fbm2(x * 0.012 + 500, z * 0.012 - 300, 3);
-    let ridge = 1 - Math.abs(n.noise2(x * 0.005 + 1000, z * 0.005 + 1000));
-    ridge *= ridge;
-    const m = smoothstep(0.1, 0.45, cont);
-    const mount = m * ridge;
-    let base = SEA + 1 + cont * 26 + det * 5 + mount * 58;
-    if (cont < -0.15) base += (cont + 0.15) * 30;
-    if (base > SEA + 45) base = SEA + 45 + (base - SEA - 45) * 0.6; // keep peaks under the height limit
-    const amp = 3 + mount * 18 + m * 4;
-    let biome;
-    if (base < SEA - 1) biome = BIOME.OCEAN;
-    else if (mount > 0.3) biome = BIOME.MOUNTAINS;
-    else if (temp > 0.28) biome = hum < -0.02 ? (n.noise2(x * 0.004, z * 0.004) > 0.2 ? BIOME.BADLANDS : BIOME.DESERT) : BIOME.PLAINS;
-    else if (temp < -0.3) biome = BIOME.TUNDRA;
-    else if (temp < -0.1) biome = BIOME.TAIGA;
-    else biome = hum > 0.15 ? BIOME.FOREST : hum > -0.05 ? BIOME.BIRCH : BIOME.PLAINS;
-    return { base, amp, biome, temp };
-  }
+  climate(x, z) { return climate(this.noise, x, z); }
 
   biomeAt(x, z) { return this.climate(x, z).biome; }
 
   generate(cx, cz) {
+    return this.addColumn(cx, cz, generateColumn(this.seed, cx, cz, EXTRA_ORES));
+  }
+
+  // Starts generating a column in the pool unless it exists or is on its way.
+  // Without a working pool it is generated now.
+  request(cx, cz) {
+    const key = ckey(cx, cz);
+    if (this.chunks.has(key) || this.generating.has(key)) return;
+    if (!this.pool || this.pool.inline) { this.generate(cx, cz); return; }
+    // Failed twice already (the second time while out of range): don't ask the pool again.
+    if (this.genFailures.get(key) >= 2) { this.genFailures.delete(key); this.generate(cx, cz); return; }
+    this.generating.add(key);
+    this.pool.run('gen', { cx, cz }).then((r) => {
+      this.generating.delete(key);
+      if (this.chunks.has(key) || !this.wanted(cx, cz)) return;
+      const t0 = performance.now();
+      this.addColumn(cx, cz, { blocks: ColumnStore.fromTransfer(r.blocks), surf: r.surf, ground: r.ground, biome: r.biome });
+      if (this.onWork) this.onWork(t0, performance.now());
+    }, (e) => {
+      this.generating.delete(key);
+      if (e.name === 'Disposed') return;
+      // A column whose job failed twice is generated here instead of being asked for every frame.
+      const fails = (this.genFailures.get(key) || 0) + 1;
+      this.genFailures.set(key, fails);
+      if (fails === 1) console.warn('Chunk generation failed', e);
+      else if (fails === 2 && !this.chunks.has(key) && this.wanted(cx, cz)) {
+        console.warn(`Chunk ${cx},${cz} failed twice in the worker pool; generating it on the main thread`);
+        this.generate(cx, cz);
+        this.genFailures.delete(key);
+      }
+    });
+  }
+
+  // A generated column becomes a chunk: player edits applied, neighbours' canopies added.
+  addColumn(cx, cz, col) {
     const c = new Chunk(cx, cz);
-    const d = c.data;
-    const n = this.noise;
-    const x0 = cx * CS, z0 = cz * CS;
-
-    // 3D detail noise on a coarse grid (4 x 8 x 4), trilinearly interpolated.
-    const NY = WH / 8 + 1;
-    const g3 = new Float32Array(5 * NY * 5);
-    for (let gz = 0; gz < 5; gz++) for (let gy = 0; gy < NY; gy++) for (let gx = 0; gx < 5; gx++) {
-      const wx = x0 + gx * 4, wy = gy * 8, wz = z0 + gz * 4;
-      g3[(gz * NY + gy) * 5 + gx] = n.noise3(wx * 0.018, wy * 0.035, wz * 0.018) + 0.5 * n.noise3(wx * 0.04 + 50, wy * 0.07, wz * 0.04 - 50);
-    }
-    // Cave noise on a 4 x 4 x 4 grid.
-    const CY = WH / 4 + 1;
-    const ca = new Float32Array(5 * CY * 5), cb = new Float32Array(5 * CY * 5);
-    for (let gz = 0; gz < 5; gz++) for (let gy = 0; gy < CY; gy++) for (let gx = 0; gx < 5; gx++) {
-      const wx = x0 + gx * 4, wy = gy * 4, wz = z0 + gz * 4;
-      const k = (gz * CY + gy) * 5 + gx;
-      ca[k] = n.noise3(wx * 0.04, wy * 0.06, wz * 0.04);
-      cb[k] = n.noise3(wx * 0.04 + 71.3, wy * 0.06 + 19.1, wz * 0.04 - 40.7);
-    }
-    const tri = (arr, ny, lx, y, lz, sy) => {
-      const gx = lx >> 2, fx = (lx & 3) / 4, gz = lz >> 2, fz = (lz & 3) / 4;
-      const gy = Math.floor(y / sy), fy = (y % sy) / sy;
-      const a = (xx, yy, zz) => arr[((gz + zz) * ny + gy + yy) * 5 + gx + xx];
-      const l00 = a(0, 0, 0) + (a(1, 0, 0) - a(0, 0, 0)) * fx;
-      const l01 = a(0, 0, 1) + (a(1, 0, 1) - a(0, 0, 1)) * fx;
-      const l10 = a(0, 1, 0) + (a(1, 1, 0) - a(0, 1, 0)) * fx;
-      const l11 = a(0, 1, 1) + (a(1, 1, 1) - a(0, 1, 1)) * fx;
-      const l0 = l00 + (l01 - l00) * fz, l1 = l10 + (l11 - l10) * fz;
-      return l0 + (l1 - l0) * fy;
-    };
-
-    const solid = new Uint8Array(WH);
-    for (let lz = 0; lz < CS; lz++) for (let lx = 0; lx < CS; lx++) {
-      const wx = x0 + lx, wz = z0 + lz;
-      const ci = lz * CS + lx;
-      const cl = this.climate(wx, wz);
-      const biome = cl.biome;
-      c.biome[ci] = biome;
-      const cold = biome === BIOME.TUNDRA;
-
-      // Density
-      for (let y = 0; y < WH; y++) {
-        const dens = cl.base - y + cl.amp * tri(g3, NY, lx, y, lz, 8) - Math.max(0, y - (WH - 28)) * 1.2;
-        solid[y] = dens > 0 ? 1 : 0;
-      }
-      // Surface pass
-      let depth = -1;
-      for (let y = WH - 1; y >= 0; y--) {
-        const i = idx(lx, y, lz);
-        if (!solid[y]) {
-          depth = -1;
-          d[i] = y <= SEA ? (cold && y === SEA ? B.ICE : B.WATER) : B.AIR;
-          continue;
-        }
-        depth++;
-        const underwater = y < SEA && (y + 1 > WH - 1 || !solid[y + 1]);
-        let top, filler, fillDepth = 3;
-        if (underwater) {
-          top = biome === BIOME.DESERT || biome === BIOME.BADLANDS ? B.SAND : y < SEA - 8 ? B.GRAVEL : B.SAND;
-          filler = B.SAND;
-        } else if (y <= SEA + 1 && y >= SEA - 2 && biome !== BIOME.TUNDRA && biome !== BIOME.MOUNTAINS) {
-          top = B.SAND; filler = B.SAND;
-        } else if (biome === BIOME.DESERT) {
-          top = B.SAND; filler = B.SAND; fillDepth = 4;
-        } else if (biome === BIOME.BADLANDS) {
-          top = B.RED_SAND; filler = CLAY_BANDS[(y + 1000) % CLAY_BANDS.length]; fillDepth = 14;
-        } else if (biome === BIOME.TUNDRA) {
-          top = B.SNOW; filler = B.DIRT;
-        } else if (biome === BIOME.MOUNTAINS) {
-          if (y > SEA + 60) { top = B.SNOW_BLOCK; filler = B.SNOW_BLOCK; fillDepth = 1; }
-          else if (y > SEA + 52) { top = B.SNOW; filler = B.DIRT; }
-          else if (y > SEA + 36) { top = B.STONE; filler = B.STONE; }
-          else { top = B.GRASS; filler = B.DIRT; }
-        } else if (biome === BIOME.TAIGA && y > SEA + 40) {
-          top = B.SNOW; filler = B.DIRT;
-        } else {
-          top = B.GRASS; filler = B.DIRT;
-        }
-        if (biome === BIOME.BADLANDS && depth > 0 && depth <= fillDepth) filler = CLAY_BANDS[(y + 1000) % CLAY_BANDS.length];
-        d[i] = depth === 0 ? top : depth <= fillDepth ? filler : B.STONE;
-      }
-      // Surface height (before caves)
-      let surf = 0;
-      for (let y = WH - 1; y >= 0; y--) if (solid[y]) { surf = y; break; }
-      // Caves
-      const land = surf > SEA + 2;
-      for (let y = 4; y <= surf; y++) {
-        if (!land && y > surf - 6) break;
-        const i = idx(lx, y, lz);
-        const b = d[i];
-        if (b === B.WATER || b === B.ICE) continue;
-        const a1 = tri(ca, CY, lx, y, lz, 4);
-        if (a1 * a1 > 0.011) continue;
-        const b1 = tri(cb, CY, lx, y, lz, 4);
-        if (a1 * a1 + b1 * b1 < 0.011) {
-          if (y + 1 < WH && isWater(d[idx(lx, y + 1, lz)])) continue;
-          d[i] = B.AIR;
-        }
-      }
-      // Bedrock
-      d[idx(lx, 0, lz)] = B.BEDROCK;
-      if (hash3(wx, 1, wz, this.seed) < 0.6) d[idx(lx, 1, lz)] = B.BEDROCK;
-      if (hash3(wx, 2, wz, this.seed) < 0.3) d[idx(lx, 2, lz)] = B.BEDROCK;
-      // Record the final surface for decoration.
-      let top = 0;
-      for (let y = WH - 1; y > 0; y--) {
-        const b = d[idx(lx, y, lz)];
-        if (b !== B.AIR && !isWater(b)) { top = y; break; }
-      }
-      c.surf[ci] = top;
-      c.ground[ci] = d[idx(lx, top, lz)];
-    }
-
-    // Ore veins
-    const rng = mulberry32((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ this.seed) >>> 0);
-    // `clamp` keeps every block of the vein inside ymin..ymax (mod ores); vanilla veins may wander.
-    const vein = (id, count, ymin, ymax, len, clamp = false) => {
-      for (let v = 0; v < count; v++) {
-        let x = Math.floor(rng() * 16), y = ymin + Math.floor(rng() * (ymax - ymin)), z = Math.floor(rng() * 16);
-        for (let k = 0; k < len; k++) {
-          if (x >= 0 && x < 16 && z >= 0 && z < 16 && y > 0 && y < WH && (!clamp || (y >= ymin && y <= ymax))) {
-            const i = idx(x, y, z);
-            if (d[i] === B.STONE) d[i] = id;
-          }
-          const r = Math.floor(rng() * 6);
-          if (r === 0) x++; else if (r === 1) x--; else if (r === 2) z++; else if (r === 3) z--; else if (r === 4) y++; else y--;
-        }
-      }
-    };
-    vein(B.COAL_ORE, 16, 6, 110, 7);
-    vein(B.ORE, 4, 4, 34, 4);
-    for (const o of EXTRA_ORES) vein(o.block, o.count, o.minY, o.maxY, o.size, true);
+    c.blocks = col.blocks;
+    c.surf = col.surf;
+    c.ground = col.ground;
+    c.biome = col.biome;
 
     // Player edits
     const m = this.mods.get(cx + ',' + cz);
-    if (m) for (const [i, id] of m) d[i] = id;
+    if (m && m.size) {
+      for (const [i, id] of m) c.blocks.set(i, id);
+      c.blocks.compact();
+    }
 
     this.chunks.set(c.key, c);
     // Canopies of already-populated neighbors that reach into this chunk.
@@ -323,8 +253,8 @@ export class World {
     const i = idx(wx & 15, y, wz & 15);
     const m = this.mods.get(c.cx + ',' + c.cz);
     if (m && m.has(i)) return;
-    const cur = c.data[i];
-    if (cur === B.AIR || (trunk && (REPLACEABLE[cur] && !isWater(cur) || BLOCKS[cur].cutout))) c.data[i] = id;
+    const cur = c.blocks.get(i);
+    if (cur === B.AIR || (trunk && (REPLACEABLE[cur] && !isWater(cur) || BLOCKS[cur].cutout))) c.blocks.set(i, id);
   }
 
   populate(c, only = null) {
@@ -401,17 +331,17 @@ export class World {
     const inside = (x, y, z) => (x >> 4) === c.cx && (z >> 4) === c.cz && y >= 0 && y < WH;
     const ctx = {
       cx: c.cx, cz: c.cz, x0: c.cx * CS, z0: c.cz * CS,
-      getBlock: (x, y, z) => (inside(x, y, z) ? c.data[idx(x & 15, y, z & 15)] : B.AIR),
+      getBlock: (x, y, z) => (inside(x, y, z) ? c.blocks.get(idx(x & 15, y, z & 15)) : B.AIR),
       setBlock: (x, y, z, id) => {
         if (!inside(x, y, z) || y === 0) return false;
         const i = idx(x & 15, y, z & 15);
         if (m && m.has(i)) return false;
-        c.data[i] = id;
+        c.blocks.set(i, id);
         return true;
       },
       topY: (x, z) => {
         if (!inside(x, 0, z)) return 0;
-        for (let y = WH - 1; y > 0; y--) if (SOLID[c.data[idx(x & 15, y, z & 15)]]) return y;
+        for (let y = (c.blocks.top + 1) * 16 - 1; y > 0; y--) if (SOLID[c.blocks.get(idx(x & 15, y, z & 15))]) return y;
         return 0;
       },
       biome: (x, z) => (inside(x, 0, z) ? c.biome[(z & 15) * CS + (x & 15)] : 0),
@@ -437,6 +367,46 @@ export class World {
     return c;
   }
 
+  // Moves a column toward LIT without blocking: requests missing columns,
+  // populates when a column and its 8 neighbours exist and lights when all 9
+  // are populated. Does at most one populate or light per call. True once LIT.
+  advance(cx, cz) {
+    const c = this.getChunk(cx, cz);
+    if (c && c.state >= LIT) return true;
+    let ready = true;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const n = this.getChunk(cx + dx, cz + dz);
+      if (n && n.state >= POPULATED) continue;
+      ready = false;
+      const t0 = performance.now();
+      if (this.tryPopulate(cx + dx, cz + dz)) {
+        if (this.onWork) this.onWork(t0, performance.now());
+        return false;
+      }
+    }
+    if (!ready) return false;
+    const t0 = performance.now();
+    this.light.initChunk(c);
+    if (this.onWork) this.onWork(t0, performance.now());
+    return true;
+  }
+
+  // Populates a column if it and its 8 neighbours exist, requesting the missing
+  // ones. Returns true if it was populated now.
+  tryPopulate(cx, cz) {
+    let all = true;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      if (this.getChunk(cx + dx, cz + dz)) continue;
+      // Keep the pool's queue short so the nearest columns come first.
+      if (this.pool && !this.pool.inline && this.generating.size >= 2 * this.pool.size) { all = false; continue; }
+      this.request(cx + dx, cz + dz);
+      if (!this.getChunk(cx + dx, cz + dz)) all = false;
+    }
+    if (!all) return false;
+    this.populate(this.getChunk(cx, cz));
+    return true;
+  }
+
   neighborsLit(cx, cz) {
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
       const c = this.getChunk(cx + dx, cz + dz);
@@ -446,9 +416,10 @@ export class World {
   }
 
   topSolidY(x, z) {
-    for (let y = WH - 1; y >= 0; y--) {
-      const b = this.getBlock(x, y, z);
-      if (SOLID[b]) return y;
+    const c = this.chunks.get(ckey(x >> 4, z >> 4));
+    if (!c) return 0;
+    for (let y = (c.blocks.top + 1) * 16 - 1; y >= 0; y--) {
+      if (SOLID[c.blocks.get(idx(x & 15, y, z & 15))]) return y;
     }
     return 0;
   }

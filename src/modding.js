@@ -19,13 +19,13 @@ export const MOD_API_VERSION = '1.2.0';
 const BLOCK_IDS = [{ first: 64, last: 255 }, HIGH_BLOCK_IDS];
 const ITEM_IDS = [{ first: 1024, last: 16383 }, { first: 65536, last: 2 ** 31 - 1 }];
 const TILES = { first: 112, last: MAX_TILE };
-const ID_KEY = 'blockhaven-mod-ids';
+const ID_KEY = 'blockhaven-mod-ids-v2';
 const KEY_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const TOOLS = ['pickaxe', 'axe', 'shovel', 'sword'];
 const SHAPES = ['cube', 'cross'];
 const SOUNDS = ['stone', 'dirt', 'grass', 'sand', 'wood', 'glass', 'snow'];
 const UI_SOUNDS = ['place', 'break', 'swing', 'hit', 'eat', 'burp', 'splash', 'thunder', 'hurt'];
-const STORE_KEY = 'blockhaven-mod-store';
+const STORE_KEY = 'blockhaven-mod-store2';
 
 // The running game (world, player, inventory, ...). main.js connects it once
 // the world exists; until then the world/player API throws a clear error.

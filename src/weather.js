@@ -1,4 +1,6 @@
 // Weather cycle: clear skies, rain/snow and thunderstorms with lightning.
+import { SEA } from './consts.js';
+
 export class Weather {
   constructor(saved) {
     this.type = saved?.type ?? 'clear';
@@ -42,7 +44,7 @@ export class Weather {
     const x = eye[0] + Math.sin(a) * r, z = eye[2] + Math.cos(a) * r;
     const segs = [];
     let px = x, pz = z;
-    for (let y = 150; y > 20; y -= 8) {
+    for (let y = SEA + 102; y > SEA - 28; y -= 8) {
       const nx = px + (Math.random() - 0.5) * 5, nz = pz + (Math.random() - 0.5) * 5;
       segs.push([px, y, pz, nx, y - 8, nz]);
       px = nx; pz = nz;

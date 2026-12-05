@@ -258,7 +258,7 @@ export class EntityManager {
       const a = Math.random() * Math.PI * 2, r = rmin + Math.random() * (rmax - rmin);
       return [Math.floor(p.pos[0] + Math.sin(a) * r), Math.floor(p.pos[2] + Math.cos(a) * r)];
     };
-    const ready = (x, z) => { const c = w.getChunk(x >> 4, z >> 4); return c && c.mesh; };
+    const ready = (x, z) => { const c = w.getChunk(x >> 4, z >> 4); return c && c.meshed; };
     if (passive < 10 && Math.random() < 0.4) {
       const [x, z] = pick(24, 56);
       if (ready(x, z)) {

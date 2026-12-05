@@ -1,12 +1,14 @@
 {
   "name": "blockhaven",
   "productName": "Blockhaven",
-  "version": "2.4.0",
+  "version": "2.5.0-snapshot.1",
   "description": "An endless voxel sandbox",
   "main": "desktop/main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
+    "test": "node --test \"tests/unit/**/*.test.mjs\"",
+    "test:e2e": "node tests/e2e/run.mjs",
     "build:win": "node desktop/build.mjs win32 x64",
     "build:mac": "node desktop/build.mjs darwin arm64 && node desktop/build.mjs darwin x64",
     "build:linux": "node desktop/build.mjs linux x64",

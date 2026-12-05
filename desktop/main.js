@@ -49,9 +49,9 @@ ipcMain.on('blockhaven:host-info', (event) => {
     modErrors: modsResult.errors,
   };
 });
-// World saves, one file per world in <userData>/worlds (see src/worlds.js). Synchronous, so a
+// World saves, one file per world in <userData>/worlds-v2 (see src/worlds.js; game 2.4's folder, worlds, is never touched). Synchronous, so a
 // save made as the window closes is on disk before the game quits.
-const WORLDS_DIR = path.join(app.getPath('userData'), 'worlds');
+const WORLDS_DIR = path.join(app.getPath('userData'), 'worlds-v2');
 const WORLD_ID = /^[a-z0-9-]{1,40}$/;
 const worldFile = (id) => (typeof id === 'string' && WORLD_ID.test(id) ? path.join(WORLDS_DIR, `${id}.json`) : null);
 ipcMain.on('blockhaven:world-read', (event, id) => {
