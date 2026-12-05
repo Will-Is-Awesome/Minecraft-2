@@ -5,7 +5,7 @@ import {
   B, BLOCKS, SOLID, REPLACEABLE, isWater, waterLevel, flowId,
 } from './blocks.js';
 import { ColumnStore } from './sections.js';
-import { CS, WH, SEA, idx, ckey, GENERATED, POPULATED, LIT } from './consts.js';
+import { CS, WH, SEA, NS, ALL_SECTIONS, idx, ckey, GENERATED, POPULATED, LIT } from './consts.js';
 import { LightEngine } from './light.js';
 import { BIOME, BIOME_NAMES, climate, generateColumn } from './gen.js';
 
@@ -40,8 +40,9 @@ export class Chunk {
     this.ground = new Uint16Array(CS * CS);    // generated surface block
     this.biome = new Uint8Array(CS * CS);
     this.state = GENERATED;
-    this.dirty = true;
-    this.mesh = null;
+    this.meshes = new Array(NS).fill(null); // per section: renderer parts, or null
+    this.dirty = ALL_SECTIONS;               // bit s set: section s needs a rebuild
+    this.meshed = false;                     // every section built at least once
   }
 }
 
@@ -85,15 +86,21 @@ export class World {
     return { sky: l >> 4, block: l & 15 };
   }
 
-  markDirty(c, lx, lz) {
-    if (c.mesh) c.dirty = true;
+  // A cell changed: rebuild its section, and the sections and chunks whose
+  // meshes read it as their border.
+  markDirty(c, lx, y, lz) {
+    const s = y >> 4, ly = y & 15;
+    let bits = 2 ** s;
+    if (ly === 0 && s > 0) bits += 2 ** (s - 1);
+    else if (ly === 15 && s < NS - 1) bits += 2 ** (s + 1);
+    c.dirty = (c.dirty | bits) >>> 0;
     const xs = [0], zs = [0];
     if (lx === 0) xs.push(-1); else if (lx === CS - 1) xs.push(1);
     if (lz === 0) zs.push(-1); else if (lz === CS - 1) zs.push(1);
     for (const dx of xs) for (const dz of zs) {
       if (!dx && !dz) continue;
       const n = this.getChunk(c.cx + dx, c.cz + dz);
-      if (n && n.mesh) n.dirty = true;
+      if (n) n.dirty = (n.dirty | bits) >>> 0;
     }
   }
 
@@ -112,8 +119,7 @@ export class World {
     if (!m) { m = new Map(); this.mods.set(mk, m); }
     m.set(i, id);
     this.light.onBlockChanged(x, y, z, old, id);
-    c.dirty = true;
-    this.markDirty(c, lx, lz);
+    this.markDirty(c, lx, y, lz);
     this.scheduleAround(x, y, z);
     return true;
   }

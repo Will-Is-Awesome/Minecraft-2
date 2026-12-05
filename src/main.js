@@ -1,6 +1,7 @@
 // Blockhaven — game loop, input, survival/creative rules, saving and UI glue.
 import { World, CS, WH, SEA, LIT, BIOME, BIOME_NAMES } from './world.js';
-import { buildMesh } from './mesher.js';
+import { packSection, buildSectionMesh, blockDefsForMesher } from './mesher.js';
+import { SH, NS } from './consts.js';
 import { Renderer, perspective, viewMatrix } from './renderer.js';
 import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isTorch, isBlockId } from './blocks.js';
 import { ITEMS, Inventory, itemDef, isFood, I } from './items.js';
@@ -154,7 +155,18 @@ const MAX_DIST = SETTINGS.find((s) => s.key === 'renderDist').max;
 for (let dz = -MAX_DIST; dz <= MAX_DIST; dz++) for (let dx = -MAX_DIST; dx <= MAX_DIST; dx++) OFFSETS.push([dx, dz, Math.hypot(dx, dz)]);
 OFFSETS.sort((a, b) => a[2] - b[2]);
 
+// What the mesher needs from BLOCKS. Mods have registered their blocks by now (boot.js).
+const meshDefs = blockDefsForMesher();
+
+function buildSection(c, sy) {
+  const packed = packSection(world, c.cx, sy, c.cz);
+  const mesh = packed && buildSectionMesh(packed.P, packed.L, c.cx * CS, sy * SH, c.cz * CS, meshDefs);
+  renderer.setSectionMesh(c, sy, mesh);
+}
+
 let lastUnload = 0;
+// Builds the dirty sections of chunks in range, nearest chunks first, until the
+// time budget runs out. Returns true when everything in range is up to date.
 function updateChunks(budgetMs) {
   const t0 = performance.now();
   const pcx = Math.floor(player.pos[0]) >> 4, pcz = Math.floor(player.pos[2]) >> 4;
@@ -162,11 +174,22 @@ function updateChunks(budgetMs) {
     if (d > settings.renderDist) break;
     const cx = pcx + dx, cz = pcz + dz;
     const c = world.getChunk(cx, cz);
-    if (c && c.mesh && !c.dirty) continue;
+    if (c && c.meshed && !c.dirty) continue;
     for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) world.ensure(cx + ox, cz + oz, LIT);
     const ch = world.getChunk(cx, cz);
-    renderer.setChunkMesh(ch, buildMesh(world, cx, cz));
-    ch.dirty = false;
+    // Top down; sections above the highest non-air one have nothing to draw.
+    for (let sy = NS - 1; sy >= 0 && ch.dirty; sy--) {
+      const bit = 2 ** sy;
+      if (!(ch.dirty & bit)) continue;
+      ch.dirty = (ch.dirty & ~bit) >>> 0;
+      if (sy > ch.blocks.top + 1) {
+        if (ch.meshes[sy]) renderer.setSectionMesh(ch, sy, null);
+        continue;
+      }
+      buildSection(ch, sy);
+      if (performance.now() - t0 > budgetMs) break;
+    }
+    if (!ch.dirty) ch.meshed = true;
     if (performance.now() - t0 > budgetMs) return false;
   }
   if (t0 - lastUnload > 1000) {
@@ -770,7 +793,7 @@ function frame(now) {
   const allLoaded = updateChunks(state === 'playing' ? 5 : 14);
   if (!ready) {
     const c = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
-    if (allLoaded || (c && c.mesh && elapsed > 2)) {
+    if (allLoaded || (c && c.meshed && elapsed > 2)) {
       ready = true;
       emitModEvent('ready', {});
       $('play').textContent = save?.player ? 'Resume' : 'Play';
@@ -785,7 +808,7 @@ function frame(now) {
     timeOfDay = (timeOfDay + dt / DAY_LENGTH) % 1;
     const pc = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
     const active = state === 'playing';
-    if (pc && pc.mesh) {
+    if (pc && pc.meshed) {
       const prev = [player.pos[0], player.pos[2]];
       player.update(dt, {
         forward: active && (held('forward') || keys.has('ArrowUp')),
@@ -930,7 +953,7 @@ connectGame({
 
 // Exposed for debugging and automated smoke tests.
 window.game = {
-  world, player, inv, entities, weather, ui, settings,
+  world, player, inv, entities, weather, ui, settings, renderer,
   get state() { return state; }, get ready() { return ready; },
   get difficulty() { return difficulty; },
   setTime: (t) => { timeOfDay = t; },

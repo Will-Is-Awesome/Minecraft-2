@@ -4,6 +4,7 @@ export const WH = 512;         // world height
 export const SEA = 192;        // sea level
 export const SH = 16;          // section height
 export const NS = WH / SH;     // sections per column
+export const ALL_SECTIONS = 2 ** NS - 1; // every bit of a chunk's dirty-section mask
 export const idx = (x, y, z) => (y * CS + z) * CS + x;
 export const ckey = (cx, cz) => (cx + 0x8000) * 0x10000 + (cz + 0x8000);
 

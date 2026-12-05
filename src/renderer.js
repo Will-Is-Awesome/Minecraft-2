@@ -229,16 +229,17 @@ export class Renderer {
     this.gl.deleteVertexArray(part.vao);
   }
 
-  setChunkMesh(chunk, meshData) {
-    this.freeChunk(chunk);
-    chunk.mesh = { solid: this.makePart(meshData.solid), water: this.makePart(meshData.water) };
+  // Replaces the mesh of section sy; null (or empty arrays) leaves it with none.
+  setSectionMesh(chunk, sy, meshData) {
+    const old = chunk.meshes[sy];
+    if (old) { this.freePart(old.solid); this.freePart(old.water); }
+    const solid = meshData ? this.makePart(meshData.solid) : null;
+    const water = meshData ? this.makePart(meshData.water) : null;
+    chunk.meshes[sy] = solid || water ? { solid, water } : null;
   }
 
   freeChunk(chunk) {
-    if (!chunk.mesh) return;
-    this.freePart(chunk.mesh.solid);
-    this.freePart(chunk.mesh.water);
-    chunk.mesh = null;
+    for (let sy = 0; sy < chunk.meshes.length; sy++) if (chunk.meshes[sy]) this.setSectionMesh(chunk, sy, null);
   }
 
   resize() {
@@ -290,14 +291,18 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     const waters = [];
     for (const c of s.chunks) {
-      if (!c.mesh) continue;
-      if (c.mesh.solid) {
-        gl.bindVertexArray(c.mesh.solid.vao);
-        gl.drawArrays(gl.TRIANGLES, 0, c.mesh.solid.count);
-      }
-      if (c.mesh.water) {
-        const dx = c.cx * 16 + 8 - s.eye[0], dz = c.cz * 16 + 8 - s.eye[2];
-        waters.push([dx * dx + dz * dz, c.mesh.water]);
+      const meshes = c.meshes;
+      for (let sy = 0; sy < meshes.length; sy++) {
+        const m = meshes[sy];
+        if (!m) continue;
+        if (m.solid) {
+          gl.bindVertexArray(m.solid.vao);
+          gl.drawArrays(gl.TRIANGLES, 0, m.solid.count);
+        }
+        if (m.water) {
+          const dx = c.cx * 16 + 8 - s.eye[0], dy = sy * 16 + 8 - s.eye[1], dz = c.cz * 16 + 8 - s.eye[2];
+          waters.push([dx * dx + dy * dy + dz * dz, m.water]);
+        }
       }
     }
 

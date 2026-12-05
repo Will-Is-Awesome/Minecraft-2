@@ -1,7 +1,7 @@
 // Flood-fill lighting: sky light (15 from above, falls without loss) and block
 // light (torches, lamps). Each chunk stores sky<<4 | block per cell.
 import { LIGHT_OP, EMIT } from './blocks.js';
-import { CS, WH, SH, NS, idx, ckey, POPULATED, LIT } from './consts.js';
+import { CS, WH, SH, NS, ALL_SECTIONS, idx, ckey, POPULATED, LIT } from './consts.js';
 import { ColumnStore } from './sections.js';
 
 const DIRS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
@@ -26,8 +26,9 @@ export class LightEngine {
     return this.world.chunks.get(ckey(x >> 4, z >> 4));
   }
 
-  touch(c, lx, lz) {
-    this.world.markDirty(c, lx, lz);
+  // A cell's light changed: only meshes that read that cell need rebuilding.
+  touch(c, lx, y, lz) {
+    this.world.markDirty(c, lx, y, lz);
   }
 
   // Spread light outward from every queued cell.
@@ -56,7 +57,7 @@ export class LightEngine {
         if (nl > cur) {
           nc.lights.set(ni, (nc.lights.get(ni) & ~mask) | (nl << sh));
           q.push(nx, ny, nz);
-          this.touch(nc, nx & 15, nz & 15);
+          this.touch(nc, nx & 15, ny, nz & 15);
         }
       }
     }
@@ -81,7 +82,7 @@ export class LightEngine {
         if (cur < l || (sh === SKY && d === DOWN && l === 15 && cur === 15)) {
           nc.lights.set(ni, nc.lights.get(ni) & ~mask);
           rq.push(nx, ny, nz, cur);
-          this.touch(nc, nx & 15, nz & 15);
+          this.touch(nc, nx & 15, ny, nz & 15);
           if (sh === BLK && EMIT[nc.blocks.get(ni)]) {
             nc.lights.set(ni, nc.lights.get(ni) | EMIT[nc.blocks.get(ni)]);
             addQ.push(nx, ny, nz);
@@ -194,6 +195,6 @@ export class LightEngine {
     c.state = LIT;
     this.propagate(skyQ, SKY);
     this.propagate(blkQ, BLK);
-    c.dirty = true;
+    c.dirty = ALL_SECTIONS;
   }
 }
