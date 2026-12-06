@@ -7,7 +7,8 @@
 // arguments, so a worker can run it with a structured clone of the block defs.
 import { CS, SH, WH, idx } from './consts.js';
 import { tileU, tileV } from './textures.js';
-import { BLOCKS, B, OPAQUE, OCCLUDES, LIGHT_OP, EMIT, BLOCK_ID_LIMIT, waterLevel, lavaLevel } from './blocks.js';
+import { BLOCKS, B, OPAQUE, OCCLUDES, LIGHT_OP, EMIT, BLOCK_ID_LIMIT, waterLevel, lavaLevel, wallTorchTilt } from './blocks.js';
+import { fromFrameInto } from './tilt.js';
 import { shapeBoxes, shapeFaces, coverMask, OPPOSITE } from './shapes.js';
 
 const ZERO_EMIT = new Uint8Array(BLOCK_ID_LIMIT);
@@ -71,36 +72,26 @@ const QUAD_FLIP = [1, 2, 3, 1, 3, 0];
 const uvx = tileU, uvy = tileV;
 
 // A torch: a 2×10 pixel stick with the flame on top. A wall torch (attach = [dx, dz], towards
-// the block holding it) leans away from that block, its foot against it.
-const TORCH_LEAN = 0.4; // radians
+// the block holding it) leans away from that block, its foot in it: the standing torch moved by
+// wallTorchTilt (blocks.js), the same tilt its aim box has.
+const torchV = [0, 0, 0]; // scratch for a turned torch vertex
 function torch(out, t, wx, y, wz, sk, attach) {
   const x0 = 7 / 16, x1 = 9 / 16, h = 10 / 16;
-  const cos = Math.cos(TORCH_LEAN), sin = Math.sin(TORCH_LEAN);
+  const tilt = attach ? wallTorchTilt(attach) : null;
   for (let fi = 0; fi < 6; fi++) {
     if (fi === 3 && !attach) continue; // a standing torch's foot is on the ground
     const f = FACES[fi];
     for (const k of QUAD) {
       const c = f.c[k];
-      let vx = c[0] ? x1 : x0, vz = c[2] ? x1 : x0, vy = c[1] ? h : 0;
+      const p = torchV;
+      p[0] = c[0] ? x1 : x0; p[1] = c[1] ? h : 0; p[2] = c[2] ? x1 : x0;
       // Texture: the top shows the flame, the bottom the stick's end, the sides the whole torch.
       const u = uvx(t, c[3] ? 9 - EPS : 7 + EPS);
       const v = fi === 2 ? uvy(t, c[4] ? 8 - EPS : 6 + EPS)
         : fi === 3 ? uvy(t, c[4] ? 16 - EPS : 14 + EPS)
           : uvy(t, c[4] ? 16 - EPS : 6 + EPS);
-      if (attach) {
-        // Rotate in the upright plane facing away from the wall, then move the foot to the wall.
-        const ox = -attach[0], oz = -attach[1];
-        const dx = vx - 0.5, dz = vz - 0.5;
-        const sOut = dx * ox + dz * oz;          // away from the wall
-        const side = dx * -oz + dz * ox;         // along the wall
-        const s2 = sOut * cos + vy * sin;
-        const y2 = -sOut * sin + vy * cos;
-        const s3 = s2 - 0.5 + 1.5 / 16;
-        vx = 0.5 + ox * s3 - oz * side;
-        vz = 0.5 + oz * s3 + ox * side;
-        vy = y2 + 3.5 / 16;
-      }
-      vert(out, wx + vx, y + vy, wz + vz, u, v, f.s, sk, 1, 0);
+      if (tilt) fromFrameInto(p, tilt, p[0], p[1], p[2]);
+      vert(out, wx + p[0], y + p[1], wz + p[2], u, v, f.s, sk, 1, 0);
     }
   }
 }
@@ -108,6 +99,8 @@ const vert = (out, x, y, z, u, v, s, sk, bl, an, r = 1, g = 1, b = 1) => out.pus
 
 // Shapes, as numbers so the defs clone cheaply.
 const SHAPE = { none: 0, cube: 1, cross: 2, torch: 3, wallTorch: 4, fluid: 5, slab: 6, stairs: 6 };
+// The face (FACES order: +x, -x, +y, -y, +z, -z) a block facing n, e, s or w has its front on.
+const FRONT_FACE = { e: 0, w: 1, s: 4, n: 5 };
 const NONE = 0, CROSS = 2, TORCH = 3, WALL_TORCH = 4, FLUID = 5, BOXED = 6;
 
 // Each face's texture axes: u and v follow position along axis ua / va, rising (1) or falling (0)
@@ -135,6 +128,8 @@ export function blockDefsForMesher() {
     // cover[id] has bit fi when the block covers its side fi completely; hides[id] when that
     // side hides a neighbour's face (the shape's material is opaque).
     shapeSet: new Uint16Array(n), shapes: [], cover: new Uint8Array(n), hides: new Uint8Array(n),
+    // Cubes with a front (furnace, chest): its tile, drawn on face frontFace[id] - 1 (0: none).
+    front: new Uint16Array(n), frontFace: new Uint8Array(n),
   };
   const sets = new Map();
   for (let id = 0; id < n; id++) {
@@ -143,6 +138,7 @@ export function blockDefsForMesher() {
     d.top[id] = b.top || 0;
     d.side[id] = b.side || 0;
     d.bottom[id] = b.bottom || 0;
+    if (b.front !== undefined && FRONT_FACE[b.facing] !== undefined) { d.front[id] = b.front; d.frontFace[id] = FRONT_FACE[b.facing] + 1; }
     d.opaque[id] = OPAQUE[id];
     d.occludes[id] = OCCLUDES[id];
     d.lightOp[id] = LIGHT_OP[id];
@@ -235,6 +231,7 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
   // A glowing block's own faces are lit at least by its own light, whatever lies beside them.
   const EMT = defs.emit || ZERO_EMIT;
   const LAV = defs.lava || ZERO_EMIT;
+  const FF = defs.frontFace || ZERO_EMIT, FRN = defs.front || ZERO_SET;
   const SET = defs.shapeSet || ZERO_SET, SHAPES = defs.shapes || [], COV = defs.cover || ZERO_EMIT, HID = defs.hides || ZERO_EMIT;
   // The light a slab or stair cell's faces get: the brightest of its neighbours in the padded grid.
   const partLight = (q) => {
@@ -382,7 +379,7 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
       const nb = P[p + f.nd];
       if (OPQ[nb] || (nb === id && !cutout) || (HID[nb] && (COV[nb] >> OPPOSITE[fi]) & 1)) continue;
       if (fi === 2 && LAV[nb] && OPQ[id]) continue; // under lava, which hides it completely
-      const tile = fi === 2 ? defs.top[id] : fi === 3 ? defs.bottom[id] : defs.side[id];
+      const tile = fi === FF[id] - 1 ? FRN[id] : fi === 2 ? defs.top[id] : fi === 3 ? defs.bottom[id] : defs.side[id];
       const pn = p + f.nd;
       const tinted = TA && (tk === 2 || fi === 2); // grass: the top face only
       for (let k = 0; k < 4; k++) {

@@ -6,7 +6,8 @@
 //   - entrypoints.main:    an ES module exporting `default` or `init`, called with the API
 // Full documentation: the Minecraft-2-Modding-Support repository (docs/api.md).
 import { B, BLOCKS, FLOW_BASE, defineBlock, refreshBlockTables, isBlockId, MOD_HIGH_BLOCK_IDS, VANILLA_TILES } from './blocks.js';
-import { I, ITEMS, RECIPES, CREATIVE_ITEMS } from './items.js';
+import { I, ITEMS, CREATIVE_ITEMS } from './items.js';
+import { RECIPES } from './recipes.js';
 import { EXTRA_ORES, GEN_HOOKS } from './world.js';
 import { BIOME_KEYS } from './biomes.js';
 import { blockDrops } from './blocks.js';

@@ -115,6 +115,102 @@ try {
     return bad;
   }, blockIds);
   check(`all ${blockIds.length} mod blocks can be placed and read back`, notPlaced.length === 0, notPlaced.slice(0, 5).join(', '));
+
+  // ---------- Mod recipes and the crafting grids (section 4) ----------
+  // Every mod recipe is shapeless. Laid out in a 3×3 grid it is matched by matchGrid, or (when an
+  // earlier recipe has the same layout) made by picking it in the recipe book; a bulk recipe (more
+  // than nine items) crafts straight from the book at a crafting table.
+  const modRecipes = await g.page.evaluate(async () => {
+    const { RECIPES, matchGrid, isBulk, recipeSize } = await import('/src/recipes.js');
+    const { CraftGrid } = await import('/src/screens.js');
+    const { Inventory, itemDef } = await import('/src/items.js');
+    const first = (ing) => (typeof ing === 'number' ? ing : ing.any[0]);
+    return RECIPES.map((r, index) => ({ r, index })).filter(({ r }) => r.mod).map(({ r, index }) => {
+      const n = recipeSize(r).cells;
+      const out = { index, mod: r.mod, name: itemDef(r.out[0]).name, outId: r.out[0], count: r.out[1], n, size: isBulk(r) ? 'bulk' : n <= 4 ? '2×2' : '3×3', grid: null, book: false };
+      if (isBulk(r)) return out;
+      const cells = new Array(9).fill(null);
+      let i = 0;
+      for (const [ing, k] of r.in) for (let j = 0; j < k; j++) cells[i++] = first(ing);
+      const m = matchGrid(cells, 3);
+      out.grid = m === r ? 'self' : m ? `${m.mod || 'game'} ${itemDef(m.out[0]).name}` : 'none';
+      const inv = new Inventory();
+      for (const [ing, k] of r.in) inv.add(first(ing), k);
+      const grid = new CraftGrid(3);
+      if (grid.fill(r, inv) && grid.result()?.recipe === r) {
+        const st = grid.take();
+        out.book = st.id === r.out[0] && st.count === r.out[1] && grid.isEmpty();
+      }
+      return out;
+    });
+  });
+  console.log(`  mod recipes (${modRecipes.length}), by mod:`);
+  for (const id of order) {
+    const list = modRecipes.filter((m) => m.mod === id);
+    const line = list.map((m) => `${m.name}${m.count > 1 ? ' ×' + m.count : ''} [${m.n} items, ${m.size}${m.grid && m.grid !== 'self' ? ', hand layout makes ' + m.grid : ''}]`).join('; ');
+    console.log(`    ${id}: ${list.length ? `${list.length} recipe(s), ${list.some((m) => m.size === 'bulk') ? 'some bulk' : 'none bulk'}: ${line}` : 'no recipes'}`);
+  }
+  const unmatched = modRecipes.filter((m) => m.size !== 'bulk' && m.grid !== 'self' && !m.book);
+  check(`every mod recipe that fits a grid is matched by matchGrid or made from the book (${modRecipes.filter((m) => m.grid === 'self').length} by layout, `
+    + `${modRecipes.filter((m) => m.size !== 'bulk' && m.grid !== 'self').length} from the book)`, modRecipes.length > 0 && unmatched.length === 0,
+  unmatched.slice(0, 5).map((m) => `${m.mod} ${m.name}: ${m.grid}`).join('; '));
+  check('every mod recipe laid out from the book makes its output', modRecipes.every((m) => m.size === 'bulk' || m.book),
+    modRecipes.filter((m) => m.size !== 'bulk' && !m.book).slice(0, 5).map((m) => `${m.mod} ${m.name}`).join('; '));
+
+  // At a crafting table, through its screen: each bulk recipe from the book, and a 3×3 mod
+  // recipe clicked in the book and taken from the output slot.
+  const table = await g.page.evaluate(async () => {
+    const { B } = await import('/src/blocks.js');
+    const { world, player } = window.game;
+    player.mode = 'survival';
+    const p = [Math.floor(player.pos[0]) + 1, Math.floor(player.pos[1]), Math.floor(player.pos[2])];
+    world.setBlock(...p, B.CRAFTING_TABLE);
+    return p;
+  });
+  const giveFor = (index) => g.page.evaluate(async (index) => {
+    const { RECIPES } = await import('/src/recipes.js');
+    const { inv, ui } = window.game;
+    inv.slots.fill(null);
+    ui.tableGrid.cells.fill(null);
+    for (const [ing, k] of RECIPES[index].in) inv.add(typeof ing === 'number' ? ing : ing.any[0], k);
+  }, index);
+  const openTable = async () => {
+    await g.page.evaluate((p) => { document.getElementById('menu').hidden = true; window.game.openBlock(...p); }, table);
+    await g.page.waitForFunction(() => window.game.ui.screen === 'table', null, { timeout: 10000 });
+  };
+  const bulk = modRecipes.filter((m) => m.size === 'bulk');
+  const bulkBad = [];
+  for (const m of bulk) {
+    await giveFor(m.index);
+    await openTable();
+    const ok = await g.page.evaluate(async (m) => {
+      const { RECIPES } = await import('/src/recipes.js');
+      const { ui, inv } = window.game;
+      return ui.tableBook.craft(RECIPES[m.index]) && inv.countOf(m.outId) === m.count;
+    }, m);
+    if (!ok) bulkBad.push(`${m.mod} ${m.name}`);
+  }
+  check(`every bulk mod recipe (${bulk.length}) crafts from the book at a table`, bulkBad.length === 0, bulkBad.join('; '));
+  const outIds = modRecipes.map((m) => m.outId);
+  const pick = await g.page.evaluate(async (cands) => {
+    const { RECIPES } = await import('/src/recipes.js');
+    // A 3×3 recipe whose output no other recipe makes, so its book row is the only one.
+    return cands.find((m) => RECIPES.filter((r) => r.out[0] === m.outId).length === 1) || null;
+  }, modRecipes.filter((m) => m.size === '3×3' && m.grid === 'self' && outIds.filter((o) => o === m.outId).length === 1));
+  if (pick) {
+    await giveFor(pick.index);
+    await openTable();
+    await g.page.click(`#bs-recipes .recipe[data-out="${pick.outId}"]`);
+    const laid = await g.page.evaluate(() => window.game.ui.tableGrid.cells.filter(Boolean).length);
+    await g.page.click('#bs-out .slot');
+    const free = await g.page.evaluate(() => window.game.inv.slots.findIndex((s, i) => i >= 9 && !s));
+    await g.page.click(`#bs-inv .slot:nth-child(${free - 8})`);
+    const got = await g.page.evaluate((m) => ({ out: window.game.inv.countOf(m.outId), left: window.game.inv.slots.filter((s) => s && s.id !== m.outId).length, grid: window.game.ui.tableGrid.isEmpty() }), pick);
+    check(`a mod recipe crafts end to end through the table screen (${pick.mod}: ${pick.name}, ${pick.n} items)`,
+      laid === pick.n && got.out === pick.count && got.left === 0 && got.grid, JSON.stringify({ laid, got }));
+    await g.page.keyboard.press('KeyE');
+    await g.page.waitForFunction(() => window.game.ui.screen === null, null, { timeout: 10000 });
+  } else check('a 3×3 mod recipe with a unique output exists to craft at the table', false);
   check('no page errors', g.errors.length === 0, g.errors.slice(0, 4).join(' | '));
 } finally { await g.close(); }
 // A test mod asks api.world.biome() (and chunkGenerated's c.biome()) in Single Biome worlds.
@@ -125,6 +221,8 @@ try {
     `export default function (api) {
   window.__probe = { fromChunk: new Set(), at: (x, z) => api.world.biome(x, z) };
   api.events.on('chunkGenerated', (c) => window.__probe.fromChunk.add(c.biome(c.x0 + 8, c.z0 + 8)));
+  // An old-style bulk recipe: twelve items, more than a 3×3 grid holds.
+  api.recipes.add({ output: ['cave_crystal', 1], inputs: [['dirt', 10], ['stone', 2]] });
 }\n`);
   const probeHost = (base) => ({ mods: [{ id: 'probe', name: 'Probe', version: '1.0.0', base: `${base}_mods/probe/`, entrypoints: { main: 'main.js' } }], playerName: 'Tester', gameVersion: VERSION });
   let n = 5000;
@@ -140,6 +238,31 @@ try {
       });
       check(`Single Biome ${key}: api.world.biome at the spawn is '${key}'`, r.at === key, r.at);
       check(`Single Biome ${key}: chunkGenerated sees only '${key}'`, r.chunks.length > 0 && r.chunks.every((k) => k === key), r.chunks.join(','));
+      if (key === 'desert') {
+        // The probe's bulk recipe: locked in the inventory's book, crafted from the table's book.
+        const page = pg.page;
+        const c = await page.evaluate(async () => {
+          const { B } = await import('/src/blocks.js');
+          const { world, player, inv } = window.game;
+          player.mode = 'survival';
+          inv.slots.fill(null);
+          inv.add(B.DIRT, 10); inv.add(B.STONE, 2);
+          const p = [Math.floor(player.pos[0]) + 1, Math.floor(player.pos[1]), Math.floor(player.pos[2])];
+          world.setBlock(...p, B.CRAFTING_TABLE);
+          window.game.ui.openScreen('inventory');
+          const row = document.querySelector(`#recipes .recipe[data-out="${B.CAVE_CRYSTAL}"]`);
+          const locked = !!row && row.disabled && row.textContent.includes('needs a crafting table');
+          window.game.ui.closeScreen();
+          document.getElementById('menu').hidden = true;
+          window.game.openBlock(...p);
+          return { locked, id: B.CAVE_CRYSTAL, dirt: B.DIRT, stone: B.STONE };
+        });
+        await page.waitForFunction(() => window.game.ui.screen === 'table', null, { timeout: 10000 });
+        await page.click(`#bs-recipes .recipe[data-out="${c.id}"]`);
+        const got = await page.evaluate((c) => [c.id, c.dirt, c.stone].map((id) => window.game.inv.countOf(id)), c);
+        check('a bulk mod recipe (12 items) is locked in the inventory and crafts from the table\'s book',
+          c.locked && JSON.stringify(got) === JSON.stringify([1, 0, 0]), JSON.stringify({ locked: c.locked, got }));
+      }
       check(`Single Biome ${key}: no page errors`, pg.errors.length === 0, pg.errors.slice(0, 3).join(' | '));
     } finally { await pg.close(); }
   }

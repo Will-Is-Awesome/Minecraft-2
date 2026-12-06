@@ -4,6 +4,8 @@ import { buildSectionMesh, blockDefsForMesher, packSection, STRIDE } from '../..
 import { B, BLOCKS } from '../../src/blocks.js';
 import { ColumnStore } from '../../src/sections.js';
 import { NS, WH, idx } from '../../src/consts.js';
+import { shapeBoxes } from '../../src/shapes.js';
+import { ATLAS_TILES } from '../../src/textures.js';
 
 const N = 18;
 const pi = (x, y, z) => ((y + 1) * N + (z + 1)) * N + (x + 1); // x, y, z in -1..16
@@ -320,7 +322,6 @@ test('top-corner tints blend the four columns around each corner, in z as well a
 });
 
 // ---------- slabs and stairs ----------
-import { shapeBoxes } from '../../src/shapes.js';
 
 // The faces of a mesh, one per 6 vertices: the axis it is flat along, its plane, its rectangle
 // on the other two axes, and its vertices.
@@ -494,4 +495,31 @@ test('a wall lined with slabs at its foot is lit like the slabs, not dark; a bar
   assert.ok(lined && bare);
   for (const v of lined.vs) assert.ok(v[6] > 0.5, `sky ${v[6]} at y ${v[1]}`);
   for (const v of bare.vs) assert.equal(v[6], 1, `bare wall sky ${v[6]} at y ${v[1]}`);
+});
+
+// ---------- blocks with a front (section 4) ----------
+
+test('a furnace or chest draws its front tile on the side it faces, the side tile elsewhere', () => {
+  // The tile a face samples, from the middle of its uv range.
+  const tileOf = (face) => {
+    const u = face.vs.reduce((a, v) => a + v[3], 0) / 6, v = face.vs.reduce((a, x) => a + x[4], 0) / 6;
+    return Math.floor(v * ATLAS_TILES) * ATLAS_TILES + Math.floor(u * ATLAS_TILES);
+  };
+  // Faces in the mesher's order (+x, -x, +y, -y, +z, -z) and where each lies for a block at 7, 7, 7.
+  const where = [[0, 8], [0, 7], [1, 8], [1, 7], [2, 8], [2, 7]];
+  const frontFace = { e: 0, w: 1, s: 4, n: 5 };
+  for (const key of ['FURNACE', 'FURNACE_LIT', 'CHEST']) {
+    for (const f of ['n', 'e', 's', 'w']) {
+      const id = B[`${key}_${f.toUpperCase()}`], b = BLOCKS[id];
+      const { P, L } = box();
+      P[pi(7, 7, 7)] = id;
+      const faces = facesOf(buildSectionMesh(P, L, 0, 0, 0, defs).solid);
+      assert.equal(faces.length, 6);
+      where.forEach(([axis, plane], fi) => {
+        const face = faces.find((x) => x.axis === axis && x.plane === plane);
+        const want = fi === frontFace[f] ? b.front : fi === 2 ? b.top : fi === 3 ? b.bottom : b.side;
+        assert.equal(tileOf(face), want, `${key}_${f} face ${fi}`);
+      });
+    }
+  }
 });

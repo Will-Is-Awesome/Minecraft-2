@@ -1896,6 +1896,125 @@ export function buildAtlas() {
     for (let k = 0; k < 6; k++) { const x = ri(N), y = ri(N); set(x, y, [255, 128, 40]); tint(x + 1, y, [200, 70, 20], 0.5); }
   });
 
+  // ---------- crafting table, furnace and chest (section 4) ----------
+  const DARK_WOOD = shade(P.planks, 0.62);
+  // A frame of dark wood `w` px wide round the tile's edge, bevelled (lit from the top left).
+  const woodFrame = (w) => each((x, y, px, py) => {
+    const e = edgeOf(x, y);
+    if (e >= w) return;
+    let f = 0.45 + (fbm(px, py, 8, 2, 31) - 0.5) * 0.3 + rnd() * 0.1;
+    if (e === 0) f -= 0.25; else if (e === w - 1) f = x === e || y === e ? f + 0.15 : f - 0.2;
+    set(x, y, grain(ramp(DARK_WOOD, f), 4));
+  });
+  const ironPx = (x, y, f) => put(x, y, grain(ramp(MP.iron, f), 4));
+  // Crafting table: a frame round an oak top ruled into a 3 by 3 grid; sides with legs and hanging
+  // tools; a braced underside.
+  tile(T.CRAFTING_TABLE_TOP, (s) => {
+    planks(s, P.planks);
+    woodFrame(3);
+    each((x, y) => {
+      const e = edgeOf(x, y);
+      if (e < 3) return;
+      if (x === 11 || x === 20 || y === 11 || y === 20) set(x, y, grain(ramp(DARK_WOOD, 0.1 + rnd() * 0.15), 3));
+      else if (x === 12 || x === 21 || y === 12 || y === 21) scale(x, y, 1.1);
+    });
+  });
+  tile(T.CRAFTING_TABLE_SIDE, (s) => {
+    planks(s, P.planks);
+    each((x, y, px, py) => {
+      const rim = y < 5, leg = x < 4 || x > 27;
+      if (!rim && !leg) { scale(x, y, 0.82); return; }
+      let f = 0.45 + (fbm(px, py, 8, 2, s + 4) - 0.5) * 0.3 + rnd() * 0.1;
+      if (y === 0 || (leg && !rim && (x === 0 || x === 28))) f += 0.15;
+      if (y === 4 || (leg && !rim && (x === 3 || x === 31))) f -= 0.25;
+      set(x, y, grain(ramp(DARK_WOOD, f), 4));
+    });
+    for (let y = 5; y < N; y++) scale(4, y, 0.7);           // shadow under the rim and beside the legs
+    for (let x = 4; x < 28; x++) scale(x, 5, 0.7);
+    // A saw: a grey blade with teeth under a wooden handle.
+    for (let y = 8; y < 26; y++) for (let x = 8; x < 13; x++) {
+      if (x === 8 && y % 2 === 0) continue;
+      ironPx(x, y, x === 12 ? 0.85 : 0.45 + (y - 8) * 0.01);
+    }
+    for (let y = 6; y < 10; y++) for (let x = 9; x < 14; x++) put(x, y, grain(ramp(P.handle, x === 9 ? 0.2 : 0.6), 4));
+    // A hammer: a handle with an iron head.
+    for (let y = 10; y < 27; y++) { put(20, y, grain(ramp(DARK_WOOD, 0.75), 4)); put(21, y, grain(ramp(DARK_WOOD, 0.2), 4)); }
+    for (let y = 7; y < 11; y++) for (let x = 16; x < 26; x++) ironPx(x, y, y === 7 ? 0.9 : y === 10 ? 0.2 : 0.55);
+  });
+  tile(T.CRAFTING_TABLE_BOTTOM, (s) => {
+    planks(s, shade(P.planks, 0.78));
+    woodFrame(2);
+    each((x, y, px, py) => {          // two braces crossing the middle
+      const d = Math.min(Math.abs(x - y), Math.abs(x + y - (N - 1)));
+      if (edgeOf(x, y) < 2 || d > 1) return;
+      set(x, y, grain(ramp(DARK_WOOD, 0.5 + (d === 0 ? 0.1 : -0.15) + (fbm(px, py, 8, 2, s) - 0.5) * 0.3), 4));
+    });
+  });
+  // Furnace: dressed stone blocks with a bevelled frame; the front has a dark mouth with a grate
+  // (glowing with fire when lit) and a vent above it.
+  const furnaceSide = (s) => {
+    bricks(s, P.stone, { h: 8, w: 16 });
+    each((x, y, px, py) => {
+      const e = edgeOf(x, y);
+      if (e > 1) return;
+      let f = 0.4 + (fbm(px, py, 8, 2, s) - 0.5) * 0.2 + rnd() * 0.08;
+      f += e === 0 ? (x === 0 || y === 0 ? 0.15 : -0.3) : (x === 1 || y === 1 ? 0.25 : -0.05);
+      set(x, y, grain(ramp(P.stone, f), 4));
+    });
+  };
+  const furnaceFront = (s, lit) => {
+    furnaceSide(s);
+    const SOOT = [[10, 9, 9], [20, 18, 18], [32, 30, 29]];
+    const FIRE = [[120, 30, 8], [196, 70, 14], [240, 128, 28], [255, 190, 70], [255, 236, 160]];
+    // The vent: a narrow slot.
+    for (let y = 8; y < 11; y++) for (let x = 9; x < 23; x++) set(x, y, grain(ramp(SOOT, rnd()), 2));
+    for (let x = 9; x < 23; x++) { scale(x, 11, 1.2); scale(x, 7, 0.7); }
+    // The mouth, with a stone lintel above it.
+    for (let x = 6; x < 26; x++) { set(x, 14, grain(ramp(P.stone, 0.85), 3)); set(x, 15, grain(ramp(P.stone, 0.25), 3)); }
+    each((x, y, px, py) => {
+      if (x < 7 || x > 24 || y < 16 || y > 27) return;
+      const depth = Math.min(x - 7, 24 - x, y - 16);
+      if (!lit) { set(x, y, grain(ramp(SOOT, clamp(0.2 + depth * 0.05 + rnd() * 0.3)), 2)); return; }
+      const flame = fbm(px, py * 0.6, 4, 2, s + 6) + (y - 16) / 12 * 0.6 - Math.abs(px - 16) / 20;
+      set(x, y, grain(ramp(FIRE, clamp(flame * 0.9 + rnd() * 0.1)), 4));
+    });
+    // The grate: iron bars across the mouth, and its sill.
+    for (let y = 16; y < 28; y++) for (const x of [11, 16, 21]) ironPx(x, y, lit ? 0.25 : 0.35);
+    for (let x = 6; x < 26; x++) { ironPx(x, 22, lit ? 0.3 : 0.4); set(x, 28, grain(ramp(P.stone, 0.75), 3)); }
+    if (lit) for (let y = 16; y < 28; y++) for (const x of [7, 24]) tint(x, y, [255, 150, 50], 0.35);
+  };
+  tile(T.FURNACE_FRONT, (s) => furnaceFront(s, false));
+  tile(T.FURNACE_FRONT_LIT, (s) => furnaceFront(s, true));
+  tile(T.FURNACE_SIDE, (s) => furnaceSide(s));
+  tile(T.FURNACE_TOP, (s) => polished(s, P.stone, { inset: 4 }));
+  // Chest: oak boards in a dark wooden frame, banded with iron; the front has the lid's seam and a latch.
+  const CHEST_WOOD = shade(P.planks, 1.04);
+  const chestBody = (s, seam) => {
+    planks(s, CHEST_WOOD, { vertical: false });
+    woodFrame(2);
+    each((x, y) => {
+      const corner = (x < 4 || x > 27) && (y < 4 || y > 27);
+      if (corner) ironPx(x, y, edgeOf(x, y) === 0 ? 0.25 : 0.6 + rnd() * 0.1);
+    });
+    if (seam !== undefined) {
+      for (let x = 0; x < N; x++) { set(x, seam, grain(ramp(DARK_WOOD, 0.05), 3)); set(x, seam + 1, grain(ramp(DARK_WOOD, 0.6), 3)); }
+    }
+  };
+  tile(T.CHEST_FRONT, (s) => {
+    chestBody(s, 11);
+    // The latch: an iron plate across the seam with a keyhole.
+    for (let y = 8; y < 17; y++) for (let x = 13; x < 19; x++) {
+      const e = Math.min(x - 13, 18 - x, y - 8, 16 - y);
+      ironPx(x, y, e === 0 ? (x === 13 || y === 8 ? 0.8 : 0.15) : 0.55);
+    }
+    put(15, 13, [24, 22, 22]); put(16, 13, [24, 22, 22]); put(15, 14, [40, 36, 34]);
+  });
+  tile(T.CHEST_SIDE, (s) => chestBody(s, 11));
+  tile(T.CHEST_TOP, (s) => {
+    chestBody(s);
+    for (let y = 2; y < N - 2; y++) for (const x of [9, 22]) { ironPx(x, y, 0.55); ironPx(x + 1, y, 0.3); }   // straps
+  });
+
 
   // Tiles supplied by mods: 32x32 RGBA pixel arrays keyed by tile index.
   for (const [i, px] of EXTRA_TILES) {
@@ -1965,8 +2084,8 @@ export function itemIcon(atlas, id, size = 64) {
       g.setTransform(a, b, cc, dd, e, f);
       g.drawImage(tileCanvas(atlas, tile, shade, tint), 0, 0);
     };
-    // Grass tints its top only; leaves tint every face.
-    face(def.side, 0.74, k, k / 2, 0, k, 0, s / 4, def.tint === 'leaf' ? 'leaf' : undefined);
+    // Grass tints its top only; leaves tint every face. A furnace or chest shows its front on the left.
+    face(def.front ?? def.side, 0.74, k, k / 2, 0, k, 0, s / 4, def.tint === 'leaf' ? 'leaf' : undefined);
     face(def.side, 0.56, k, -k / 2, 0, k, s / 2, s / 2, def.tint === 'leaf' ? 'leaf' : undefined);
     face(def.top, 1.0, k, -k / 2, k, k / 2, 0, s / 4, def.tint);
   } else if (isBlockId(id) && (BLOCKS[id].shape === 'slab' || BLOCKS[id].shape === 'stairs')) {

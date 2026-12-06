@@ -87,17 +87,30 @@ const plant = (name, tile, opts = {}) => def(name, tile, tile, tile, {
 export const BLOCKS = new Array(BLOCK_ID_LIMIT).fill(AIR_DEF);
 
 // The box you aim at and see outlined, for blocks smaller than a full cube:
-// [[minX, minY, minZ], [maxX, maxY, maxZ]] within the block, or null for the whole cube.
+// [[minX, minY, minZ], [maxX, maxY, maxZ]] within the block, or null for the whole cube. A box
+// that leans (a wall torch) carries a tilt as a third element, [[min], [max], tilt], with min and
+// max in its own frame: see tilt.js. A tilt is for aiming, the outline and the crack overlay only;
+// collision reads the boxes of solid blocks, which never lean.
 const px = (n) => n / 16;
-const TORCH_BOX = [[px(6), 0, px(6)], [px(10), px(10.5), px(10)]];
+const TORCH_BOX = [[px(6.5), 0, px(6.5)], [px(9.5), px(10.5), px(9.5)]]; // the 2 x 10 px stick plus half a pixel
 const PLANT_BOX = [[0.15, 0, 0.15], [0.85, 0.85, 0.85]];
-const wallTorchBox = ([dx, dz]) => {
-  // Against the wall, 6 px deep, 5 px wide, from 3 to 13 px up (it leans out from the wall).
-  const lo = 0, hi = px(6), a = px(5.5), b = px(10.5);
-  const span = (d) => (d > 0 ? [1 - hi, 1 - lo] : d < 0 ? [lo, hi] : [a, b]);
-  const [x0, x1] = span(dx), [z0, z1] = span(dz);
-  return [[x0, px(3), z0], [x1, px(13), z1]];
-};
+// A wall torch is the standing torch (stick 7..9 px across, 0..10 px tall) leaning TORCH_LEAN
+// radians away from the block holding it, the centre of its foot WALL_TORCH_FOOT_DEPTH behind the
+// wall plane (so its far edge sits just inside the wall) and WALL_TORCH_FOOT_Y up. The mesh
+// (mesher.js) and the box both come from wallTorchTilt.
+export const TORCH_LEAN = 0.4;
+export const WALL_TORCH_FOOT_DEPTH = px(1);
+export const WALL_TORCH_FOOT_Y = px(3.5);
+/** The tilt (tilt.js) taking a standing torch to a wall torch; attach = [dx, dz] points to the wall. */
+export function wallTorchTilt([dx, dz]) {
+  const s = -0.5 - WALL_TORCH_FOOT_DEPTH; // the foot from the cell centre, away from the wall
+  return {
+    axis: dx ? 'z' : 'x', angle: dx ? dx * TORCH_LEAN : -dz * TORCH_LEAN,
+    pivot: [0.5, 0, 0.5], at: [0.5 - dx * s, WALL_TORCH_FOOT_Y, 0.5 - dz * s],
+  };
+}
+// The stick plus half a pixel all round (its foot end lies inside the wall, which hides it).
+const wallTorchBox = (attach) => [[px(6.5), px(-0.5), px(6.5)], [px(9.5), px(10.5), px(9.5)], wallTorchTilt(attach)];
 /** The one box of a torch or plant (what you aim at), or null for any other block. */
 export function blockBox(id) {
   const def = BLOCKS[id];
@@ -453,6 +466,50 @@ export const lavaLevel = (id) => (id === LAVA_ID ? 4 : id > LAVA_ID && id <= LAV
 export const lavaFlowId = (level) => LAVA_ID + level;
 /** Water or lava. */
 export const isFluid = (id) => isWater(id) || isLava(id);
+
+// ---------- blocks that face a way (section 4) ----------
+/**
+ * Register KEY_N, KEY_E, KEY_S and KEY_W (in that order), named by the side their front is on;
+ * B[KEY] is the N form. defFor(facing) gives each form's def, with its `front` tile (drawn on
+ * that side; top, side and bottom elsewhere). Each def gets `facing`, `facings` ({ n, e, s, w }
+ * ids) and `base` (the N id). E, S and W are not in the creative palette and drop the N form,
+ * unless defFor says what they drop.
+ */
+export function addFacing(key, defFor) {
+  const ids = {};
+  for (const f of FACINGS) {
+    const d = defFor(f);
+    ids[f] = addBlock(`${key}_${f.toUpperCase()}`,
+      { ...d, facing: f, ...(f === 'n' ? {} : { drop: d.drop === undefined ? ids.n : d.drop, creative: false }) });
+  }
+  B[key] = ids.n;
+  for (const f of FACINGS) Object.assign(BLOCKS[ids[f]], { facings: ids, base: ids.n });
+}
+
+// 8. Crafting and storage: the Crafting Table, the Furnace (unlit and lit) and the Chest.
+{
+  const top = newTile('CRAFTING_TABLE_TOP'), side = newTile('CRAFTING_TABLE_SIDE'), bottom = newTile('CRAFTING_TABLE_BOTTOM');
+  addBlock('CRAFTING_TABLE', def('Crafting Table', top, side, bottom,
+    { hardness: BLOCKS[B.PLANKS].hardness, tool: 'axe', sound: 'wood', category: 'utility', use: 'table' }));
+}
+{
+  const front = newTile('FURNACE_FRONT'), frontLit = newTile('FURNACE_FRONT_LIT'), side = newTile('FURNACE_SIDE'), top = newTile('FURNACE_TOP');
+  const furnace = { hardness: BLOCKS[B.COBBLE].hardness, tool: 'pickaxe', tier: 1, sound: 'stone', category: 'utility', use: 'furnace', data: 'furnace' };
+  addFacing('FURNACE', () => def('Furnace', top, side, top, { ...furnace, front }));
+  addFacing('FURNACE_LIT', () => def('Furnace', top, side, top, { ...furnace, front: frontLit, emit: 13, drop: B.FURNACE, creative: false }));
+}
+{
+  const front = newTile('CHEST_FRONT'), side = newTile('CHEST_SIDE'), top = newTile('CHEST_TOP');
+  addFacing('CHEST', () => def('Chest', top, side, top,
+    { hardness: BLOCKS[B.PLANKS].hardness, tool: 'axe', sound: 'wood', category: 'utility', use: 'chest', data: 'chest', front }));
+}
+const FURNACE_FACING = new Map();
+for (const f of FACINGS) { FURNACE_FACING.set(BLOCKS[B.FURNACE].facings[f], f); FURNACE_FACING.set(BLOCKS[B.FURNACE_LIT].facings[f], f); }
+/** The furnace with the same facing as furnace id, lit or not (any other id is returned as it is). */
+export function litFurnace(id, lit) {
+  const f = FURNACE_FACING.get(id);
+  return f === undefined ? id : BLOCKS[lit ? B.FURNACE_LIT : B.FURNACE].facings[f];
+}
 
 refreshBlockTables();
 
