@@ -8,6 +8,7 @@ export class Player extends Body {
   constructor(world) {
     super(world, 0.3, 1.8);
     this.pos = [0.5, 80, 0.5];
+    this.stepHeight = 0.5; // walks up slabs and stairs without jumping
     this.yaw = 0;
     this.pitch = 0;
     this.fly = false;

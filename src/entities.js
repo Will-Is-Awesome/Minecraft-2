@@ -60,6 +60,7 @@ export class Mob extends Body {
     this.type = type;
     this.def = t;
     this.pos = [x, y, z];
+    this.stepHeight = 0.5; // walks up slabs and stairs
     this.health = t.health;
     this.yaw = Math.random() * Math.PI * 2;
     this.walk = 0;

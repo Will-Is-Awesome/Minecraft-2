@@ -1,5 +1,5 @@
 // Shared AABB physics for the player and creatures, plus raycasting helpers.
-import { BLOCKS, B, SOLID, isWater, blockBox } from './blocks.js';
+import { BLOCKS, B, SOLID, BOXES, isWater } from './blocks.js';
 
 const SKIN = 0.0005;
 
@@ -15,23 +15,42 @@ export class Body {
     this.inWater = false;
     this.fallDist = 0;
     this.landedFall = 0;
+    this.stepHeight = 0; // how high a step it walks up without jumping (player and creatures: 0.5)
   }
 
-  collides() {
+  // Calls fn(x0, y0, z0, x1, y1, z1) for each solid box the body overlaps (a whole cell, or a
+  // slab's or stair's own boxes) until fn returns true. Returns whether it did.
+  eachBox(fn) {
     const [px, py, pz] = this.pos;
     const h = this.half;
-    const x0 = Math.floor(px - h), x1 = Math.floor(px + h - 1e-7);
-    const y0 = Math.floor(py), y1 = Math.floor(py + this.height - 1e-7);
-    const z0 = Math.floor(pz - h), z1 = Math.floor(pz + h - 1e-7);
+    const bx0 = px - h, bx1 = px + h, by0 = py, by1 = py + this.height, bz0 = pz - h, bz1 = pz + h;
+    const x0 = Math.floor(bx0), x1 = Math.floor(bx1 - 1e-7);
+    const y0 = Math.floor(by0), y1 = Math.floor(by1 - 1e-7);
+    const z0 = Math.floor(bz0), z1 = Math.floor(bz1 - 1e-7);
     for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
-      if (SOLID[this.world.getBlock(x, y, z)]) return true;
+      const id = this.world.getBlock(x, y, z);
+      if (!SOLID[id]) continue;
+      const boxes = BOXES[id];
+      if (!boxes) { if (fn(x, y, z, x + 1, y + 1, z + 1)) return true; continue; }
+      for (const [lo, hi] of boxes) {
+        const ax = x + lo[0], ay = y + lo[1], az = z + lo[2], cx = x + hi[0], cy = y + hi[1], cz = z + hi[2];
+        if (cx > bx0 && ax < bx1 && cy > by0 && ay < by1 && cz > bz0 && az < bz1 && fn(ax, ay, az, cx, cy, cz)) return true;
+      }
     }
     return false;
   }
 
-  overlapsBlock(x, y, z) {
+  collides() {
+    return this.eachBox(() => true);
+  }
+
+  // Would a block with these boxes (null: the whole cell) at (x, y, z) overlap the body?
+  overlapsBlock(x, y, z, boxes = null) {
     const [px, py, pz] = this.pos, h = this.half;
-    return px + h > x && px - h < x + 1 && py + this.height > y && py < y + 1 && pz + h > z && pz - h < z + 1;
+    for (const [lo, hi] of boxes || [[[0, 0, 0], [1, 1, 1]]]) {
+      if (px + h > x + lo[0] && px - h < x + hi[0] && py + this.height > y + lo[1] && py < y + hi[1] && pz + h > z + lo[2] && pz - h < z + hi[2]) return true;
+    }
+    return false;
   }
 
   // Which blocks the body is touching (for cactus damage etc).
@@ -45,16 +64,62 @@ export class Body {
     return false;
   }
 
+  // Moves along axis a; on hitting something, stops against the nearest box in the way.
   moveAxis(a, delta) {
     if (delta === 0) return false;
+    if (this.collides()) return this.moveStuck(a, delta);
+    const ext = a === 1 ? this.height : this.half;
+    const lo0 = a === 1 ? this.pos[1] : this.pos[a] - this.half; // the body's low side before the move
+    const hi0 = lo0 + (a === 1 ? this.height : 2 * this.half);
+    const start = this.pos[a];
     this.pos[a] += delta;
-    if (!this.collides()) return false;
+    let stop = delta > 0 ? Infinity : -Infinity;
+    this.eachBox((x0, y0, z0, x1, y1, z1) => {
+      const bmin = a === 0 ? x0 : a === 1 ? y0 : z0, bmax = a === 0 ? x1 : a === 1 ? y1 : z1;
+      if (delta > 0 && bmin >= hi0 - 1e-7) stop = Math.min(stop, bmin);
+      else if (delta < 0 && bmax <= lo0 + 1e-7) stop = Math.max(stop, bmax);
+      return false;
+    });
+    if (stop === Infinity || stop === -Infinity) return false;
+    if (a === 1) this.pos[1] = delta > 0 ? stop - this.height - SKIN : stop + SKIN;
+    else this.pos[a] = delta > 0 ? stop - ext - SKIN : stop + ext + SKIN;
+    if (this.collides()) this.pos[a] = start;
+    this.vel[a] = 0;
+    return true;
+  }
+
+  // Inside a block already (sand fell on it, say): snap to whole cells as before slabs existed,
+  // which lifts a falling body out on top, else stay put.
+  moveStuck(a, delta) {
+    this.pos[a] += delta;
     const pos = this.pos[a];
     if (a === 1) this.pos[1] = delta > 0 ? Math.floor(pos + this.height) - this.height - SKIN : Math.floor(pos) + 1 + SKIN;
     else this.pos[a] = delta > 0 ? Math.floor(pos + this.half) - this.half - SKIN : Math.floor(pos - this.half) + 1 + this.half + SKIN;
     if (this.collides()) this.pos[a] = pos - delta;
     this.vel[a] = 0;
     return true;
+  }
+
+  // A horizontal move that steps up onto a low obstacle (up to stepHeight, with room above)
+  // instead of stopping, when the body is on the ground.
+  moveFlat(a, delta, grounded) {
+    const p = this.pos, start = [p[0], p[1], p[2]], v = this.vel[a], vy = this.vel[1];
+    if (!this.moveAxis(a, delta)) return false;
+    if (!grounded || !this.stepHeight) return true;
+    const blocked = [p[0], p[1], p[2]];
+    p[0] = start[0]; p[1] = start[1]; p[2] = start[2];
+    this.moveAxis(1, this.stepHeight);
+    const hit = this.moveAxis(a, delta);
+    if (Math.abs(p[a] - start[a]) <= Math.abs(blocked[a] - start[a]) + 1e-6) {
+      // Stepping gets no further: stay where the plain move stopped.
+      p[0] = blocked[0]; p[1] = blocked[1]; p[2] = blocked[2];
+      this.vel[1] = vy; this.vel[a] = 0;
+      return true;
+    }
+    this.moveAxis(1, -this.stepHeight - SKIN);
+    this.vel[1] = vy;
+    if (!hit) this.vel[a] = v;
+    return hit;
   }
 
   updateWater() {
@@ -78,8 +143,9 @@ export class Body {
     this.landedFall = 0;
     for (let i = 0; i < steps; i++) {
       if (this.moveAxis(1, dy / steps) && dy < 0) this.onGround = true;
-      if (this.moveAxis(0, dx / steps)) this.hitWall = true;
-      if (this.moveAxis(2, dz / steps)) this.hitWall = true;
+      const grounded = this.onGround || (wasGround && dy <= 0);
+      if (this.moveFlat(0, dx / steps, grounded)) this.hitWall = true;
+      if (this.moveFlat(2, dz / steps, grounded)) this.hitWall = true;
     }
     if (this.inWater) this.fallDist = 0;
     else if (!this.onGround && dy < 0) this.fallDist -= dy;
@@ -88,7 +154,9 @@ export class Body {
   }
 }
 
-// Voxel DDA raycast against targetable blocks (anything but air and water).
+// Voxel DDA raycast against targetable blocks (anything but air and water). Returns
+// { hit: [x, y, z], normal, id, t, point } (point: where the ray meets the block), plus `box`
+// for a block smaller than a cube (the box hit), or null.
 export function raycast(world, origin, dir, maxDist) {
   let x = Math.floor(origin[0]), y = Math.floor(origin[1]), z = Math.floor(origin[2]);
   const sx = Math.sign(dir[0]), sy = Math.sign(dir[1]), sz = Math.sign(dir[2]);
@@ -103,12 +171,17 @@ export function raycast(world, origin, dir, maxDist) {
   while (t <= maxDist) {
     const id = world.getBlock(x, y, z);
     if (id !== B.AIR && !isWater(id) && BLOCKS[id].hardness !== undefined) {
-      const box = blockBox(id);
-      if (!box) return { hit: [x, y, z], normal, id, t };
-      // A smaller block (torch, plant): the ray has to hit its own box, else it goes past.
-      const min = [x + box[0][0], y + box[0][1], z + box[0][2]], max = [x + box[1][0], y + box[1][1], z + box[1][2]];
-      const bt = rayBox(origin, dir, min, max);
-      if (bt !== null && bt <= maxDist) return { hit: [x, y, z], normal: boxNormal(origin, dir, bt, min, max), id, t: bt, box };
+      const boxes = BOXES[id];
+      if (!boxes) return { hit: [x, y, z], normal, id, t, point: at(origin, dir, t) };
+      // A smaller block (slab, stairs, torch, plant): the ray has to hit one of its boxes, else it
+      // goes past. The nearest box hit is the one outlined.
+      let best = null;
+      for (const box of boxes) {
+        const min = [x + box[0][0], y + box[0][1], z + box[0][2]], max = [x + box[1][0], y + box[1][1], z + box[1][2]];
+        const bt = rayBox(origin, dir, min, max);
+        if (bt !== null && bt <= maxDist && (!best || bt < best.t)) best = { hit: [x, y, z], normal: boxNormal(origin, dir, bt, min, max), id, t: bt, box };
+      }
+      if (best) { best.point = at(origin, dir, best.t); return best; }
     }
     if (tmx < tmy && tmx < tmz) { x += sx; t = tmx; tmx += tdx; normal = [-sx, 0, 0]; }
     else if (tmy < tmz) { y += sy; t = tmy; tmy += tdy; normal = [0, -sy, 0]; }
@@ -116,6 +189,8 @@ export function raycast(world, origin, dir, maxDist) {
   }
   return null;
 }
+
+const at = (o, d, t) => [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
 
 // Which face of the box a ray entering at distance t comes through.
 function boxNormal(o, d, t, min, max) {

@@ -318,3 +318,160 @@ test('top-corner tints blend the four columns around each corner, in z as well a
   assert.equal(seen, 24);
   assert.ok(vs.some((v) => v.pos[0] === 8 && v.pos[2] === 8));
 });
+
+// ---------- slabs and stairs ----------
+import { shapeBoxes } from '../../src/shapes.js';
+
+// The faces of a mesh, one per 6 vertices: the axis it is flat along, its plane, its rectangle
+// on the other two axes, and its vertices.
+function facesOf(arr) {
+  const out = [];
+  for (let i = 0; i < arr.length; i += 6 * STRIDE) {
+    const vs = [];
+    for (let k = 0; k < 6; k++) vs.push(Array.from(arr.subarray(i + k * STRIDE, i + (k + 1) * STRIDE)));
+    const lo = [0, 1, 2].map((a) => Math.min(...vs.map((v) => v[a]))), hi = [0, 1, 2].map((a) => Math.max(...vs.map((v) => v[a])));
+    const axis = [0, 1, 2].find((a) => hi[a] - lo[a] < 1e-9);
+    const [u, w] = [0, 1, 2].filter((a) => a !== axis);
+    out.push({ axis, plane: lo[axis], lo, hi, u, w, area: (hi[u] - lo[u]) * (hi[w] - lo[w]), vs });
+  }
+  return out;
+}
+const boxArea = ([a, b]) => 2 * ((b[0] - a[0]) * (b[1] - a[1]) + (b[1] - a[1]) * (b[2] - a[2]) + (b[0] - a[0]) * (b[2] - a[2]));
+
+test('a lone bottom slab draws six faces in the lower half of its cell', () => {
+  const { P, L } = box();
+  P[pi(7, 7, 7)] = B.STONE_SLAB;
+  L[pi(7, 7, 7)] = 0;
+  const m = buildSectionMesh(P, L, 0, 16, 0, defs);
+  assert.equal(m.solid.length, 36 * STRIDE);
+  for (let i = 0; i < m.solid.length; i += STRIDE) {
+    const y = m.solid[i + 1];
+    assert.ok(y >= 23 && y <= 23.5, `y ${y}`);
+  }
+  // A half-height side shows half the tile: its v range is half the top face's.
+  const f = facesOf(m.solid);
+  const vSpan = (face) => Math.max(...face.vs.map((v) => v[4])) - Math.min(...face.vs.map((v) => v[4]));
+  const top = f.find((x) => x.axis === 1 && x.plane === 23.5), side = f.find((x) => x.axis === 0);
+  assert.ok(Math.abs(vSpan(side) * 2 - vSpan(top)) < 1e-4, `${vSpan(side)} vs ${vSpan(top)}`);
+});
+
+test('a lone stair draws its outline once: no overlaps, the area of the union of its boxes', () => {
+  for (const facing of ['n', 'e', 's', 'w']) {
+    const { P, L } = box();
+    P[pi(7, 7, 7)] = B[`STONE_STAIRS_${facing.toUpperCase()}`];
+    L[pi(7, 7, 7)] = 0;
+    const faces = facesOf(buildSectionMesh(P, L, 0, 0, 0, defs).solid);
+    for (let i = 0; i < faces.length; i++) for (let j = i + 1; j < faces.length; j++) {
+      const a = faces[i], b = faces[j];
+      if (a.axis !== b.axis || Math.abs(a.plane - b.plane) > 1e-9) continue;
+      const ou = Math.min(a.hi[a.u], b.hi[a.u]) - Math.max(a.lo[a.u], b.lo[a.u]);
+      const ow = Math.min(a.hi[a.w], b.hi[a.w]) - Math.max(a.lo[a.w], b.lo[a.w]);
+      assert.ok(ou <= 1e-9 || ow <= 1e-9, `${facing}: faces ${i} and ${j} overlap`);
+    }
+    const [lower, upper] = shapeBoxes({ shape: 'stairs', facing });
+    // The face they share: the top box's underside lies on the bottom box's top.
+    const shared = (upper[1][0] - upper[0][0]) * (upper[1][2] - upper[0][2]);
+    const want = boxArea(lower) + boxArea(upper) - 2 * shared;
+    const got = faces.reduce((s, f) => s + f.area, 0);
+    assert.ok(Math.abs(got - want) < 1e-6, `${facing}: area ${got}, want ${want}`);
+  }
+});
+
+test('a slab on a cube hides the faces between them; beside or under a top slab the cube keeps its face', () => {
+  {
+    const { P, L } = box();
+    P[pi(7, 7, 7)] = B.STONE;
+    P[pi(7, 8, 7)] = B.STONE_SLAB;
+    const f = facesOf(buildSectionMesh(P, L, 0, 0, 0, defs).solid);
+    assert.equal(f.filter((x) => x.axis === 1 && x.plane === 8).length, 0, 'nothing drawn between the cube and the slab');
+    assert.equal(f.length, 5 + 5);
+  }
+  {
+    const { P, L } = box();
+    P[pi(7, 7, 7)] = B.STONE;
+    P[pi(8, 7, 7)] = B.STONE_SLAB;
+    const f = facesOf(buildSectionMesh(P, L, 0, 0, 0, defs).solid);
+    const between = f.filter((x) => x.axis === 0 && x.plane === 8);
+    assert.equal(between.length, 1, 'only the cube\'s side, the slab\'s side against the cube is hidden');
+    assert.equal(between[0].lo[1], 7);
+    assert.equal(between[0].hi[1], 8);
+  }
+  {
+    const { P, L } = box();
+    P[pi(7, 7, 7)] = B.STONE;
+    P[pi(7, 8, 7)] = B.STONE_SLAB_TOP;
+    const f = facesOf(buildSectionMesh(P, L, 0, 0, 0, defs).solid);
+    assert.equal(f.filter((x) => x.axis === 1 && x.plane === 8).length, 1, 'the cube\'s top');
+    assert.equal(f.filter((x) => x.axis === 1 && x.plane === 8.5).length, 1, 'the top slab\'s underside');
+  }
+  {
+    // A cube behind a stair's back and under its bottom hides both faces.
+    const { P, L } = box();
+    P[pi(7, 7, 7)] = B.STONE_STAIRS_N;
+    P[pi(7, 7, 6)] = B.STONE;
+    const f = facesOf(buildSectionMesh(P, L, 0, 0, 0, defs).solid);
+    assert.equal(f.filter((x) => x.axis === 2 && x.plane === 7).length, 0);
+  }
+  {
+    // Two bottom slabs side by side draw nothing between them.
+    const { P, L } = box();
+    P[pi(7, 7, 7)] = B.STONE_SLAB;
+    P[pi(8, 7, 7)] = B.PLANKS_SLAB;
+    const f = facesOf(buildSectionMesh(P, L, 0, 0, 0, defs).solid);
+    assert.equal(f.filter((x) => x.axis === 0 && x.plane === 8).length, 0);
+  }
+});
+
+test('slab tops: a top slab takes the light above it, a bottom slab the brightest cell around it', () => {
+  const topFace = (m, y) => facesOf(m.solid).find((x) => x.axis === 1 && x.plane === y && x.vs[0][5] === 1);
+  {
+    // Under open sky, the slab's own (dark) cell does not darken its top.
+    const { P, L } = box();
+    P[pi(7, 7, 7)] = B.STONE_SLAB;
+    L[pi(7, 7, 7)] = 0;
+    const f = topFace(buildSectionMesh(P, L, 0, 0, 0, defs), 7.5);
+    assert.ok(f, 'top face drawn');
+    for (const v of f.vs) assert.equal(v[6], 1, `sky ${v[6]}`);
+  }
+  {
+    const { P, L } = box();
+    L.fill(0);
+    P[pi(7, 7, 7)] = B.STONE_SLAB;
+    L[pi(8, 7, 7)] = 0xc3; // the brightest neighbour: east
+    L[pi(7, 8, 7)] = 0x51;
+    const f = topFace(buildSectionMesh(P, L, 0, 0, 0, defs), 7.5);
+    for (const v of f.vs) { assert.ok(Math.abs(v[6] - 12 / 15) < 1e-6, `sky ${v[6]}`); assert.ok(Math.abs(v[7] - 3 / 15) < 1e-6, `block ${v[7]}`); }
+  }
+  {
+    const { P, L } = box();
+    P[pi(7, 7, 7)] = B.STONE_SLAB_TOP;
+    L[pi(7, 7, 7)] = 0;
+    L[pi(7, 8, 7)] = 0x90;
+    const f = topFace(buildSectionMesh(P, L, 0, 0, 0, defs), 8);
+    for (const v of f.vs) assert.ok(Math.abs(v[6] - 9 / 15) < 1e-6, `sky ${v[6]}`);
+  }
+});
+
+test('the worker job and the inline build agree on stairs and slabs', async () => {
+  const { runJob } = await import('../../src/workers.js');
+  const { packSectionMesh } = await import('../../src/meshpack.js');
+  const a = stubChunk();
+  const kinds = [B.STONE_STAIRS_N, B.STONE_STAIRS_E, B.PLANKS_STAIRS_S, B.PLANKS_STAIRS_W, B.STONE_SLAB, B.PLANKS_SLAB_TOP, B.GRASS];
+  for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+    a.blocks.set(idx(x, 64, z), B.GRASS);
+    a.blocks.set(idx(x, 65, z), kinds[(x * 3 + z) % kinds.length]);
+  }
+  for (let i = 0; i < 4096; i++) a.lights.set(i + 4 * 4096, 0xf0);
+  const packed = packSection(stubWorld(new Map([['0,0', a]])), 0, 4, 0);
+  const inline = buildSectionMesh(packed.P, packed.L, 0, 64, 0, defs, packed.G, packed.F);
+  const job = runJob({ defs: structuredClone(defs) }, { type: 'mesh', P: packed.P.slice(), L: packed.L.slice(), G: packed.G.slice(), F: packed.F.slice(), ox: 0, oy: 64, oz: 0 });
+  const want = packSectionMesh(inline);
+  assert.ok(inline.solid.length > 0);
+  assert.equal(job.reply.solid.length, want.solid.length);
+  assert.ok(Buffer.from(job.reply.solid).equals(Buffer.from(want.solid)));
+  // Packed values stay in range: every float the packer clamps is within 0..1.
+  for (let i = 0; i < inline.solid.length; i += STRIDE) for (const k of [3, 4, 5, 6, 7, 9, 10, 11]) {
+    const v = inline.solid[i + k];
+    assert.ok(v >= 0 && v <= 1, `field ${k} = ${v}`);
+  }
+});

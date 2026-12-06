@@ -110,10 +110,11 @@ test('blocks and items carry a category; the creative palette lists them in regi
   assert.equal(ITEMS[I.COAL].category, 'materials');
   const list = creativeItems().filter((e) => !(BLOCKS[e.id]?.mod || ITEMS[e.id]?.mod));
   const ids = list.map((e) => e.id);
-  // Same entries as before this change, in the same order.
+  // The entries from before section 3, in the same order, with the blocks added since in id order.
   const before = [
     ...Array.from({ length: 34 }, (_, i) => i).filter((id) => id !== B.AIR && id !== B.BEDROCK),
     ...NATURAL_BLOCKS,
+    B.STONE_SLAB, B.STONE_STAIRS_N, B.PLANKS_SLAB, B.PLANKS_STAIRS_N,
     ...Object.values(I_AT_F37),
   ];
   assert.deepEqual(ids, before);

@@ -1,4 +1,5 @@
 // Block and texture-tile registry.
+import { shapeBoxes, coverMask, FACINGS } from './shapes.js';
 
 export const B = {
   AIR: 0, GRASS: 1, DIRT: 2, STONE: 3, SAND: 4, WATER: 5, LOG: 6, LEAVES: 7,
@@ -83,6 +84,89 @@ const plant = (name, tile, opts = {}) => def(name, tile, tile, tile, {
 });
 
 export const BLOCKS = new Array(BLOCK_ID_LIMIT).fill(AIR_DEF);
+
+// The box you aim at and see outlined, for blocks smaller than a full cube:
+// [[minX, minY, minZ], [maxX, maxY, maxZ]] within the block, or null for the whole cube.
+const px = (n) => n / 16;
+const TORCH_BOX = [[px(6), 0, px(6)], [px(10), px(10.5), px(10)]];
+const PLANT_BOX = [[0.15, 0, 0.15], [0.85, 0.85, 0.85]];
+const wallTorchBox = ([dx, dz]) => {
+  // Against the wall, 6 px deep, 5 px wide, from 3 to 13 px up (it leans out from the wall).
+  const lo = 0, hi = px(6), a = px(5.5), b = px(10.5);
+  const span = (d) => (d > 0 ? [1 - hi, 1 - lo] : d < 0 ? [lo, hi] : [a, b]);
+  const [x0, x1] = span(dx), [z0, z1] = span(dz);
+  return [[x0, px(3), z0], [x1, px(13), z1]];
+};
+/** The one box of a torch or plant (what you aim at), or null for any other block. */
+export function blockBox(id) {
+  const def = BLOCKS[id];
+  if (def.shape === 'torch') return TORCH_BOX;
+  if (def.shape === 'wallTorch') return (def.box ||= wallTorchBox(def.attach));
+  if (def.shape === 'cross') return PLANT_BOX;
+  return null;
+}
+/**
+ * The boxes of any block: a slab's or stair's (shapes.js), a torch's or plant's one box, or
+ * null for a full cube. The same block always gives the same array.
+ */
+export const blockBoxes = (id) => BOXES[id];
+
+// Fast lookup tables. They are declared before any block is registered, so addBlock may be
+// called anywhere below.
+export const OPAQUE = new Uint8Array(BLOCK_ID_LIMIT);      // hides neighbor faces
+export const OCCLUDES = new Uint8Array(BLOCK_ID_LIMIT);    // casts ambient occlusion
+export const LIGHT_OP = new Uint8Array(BLOCK_ID_LIMIT);    // light attenuation (15 = blocks light)
+export const EMIT = new Uint8Array(BLOCK_ID_LIMIT);
+export const SOLID = new Uint8Array(BLOCK_ID_LIMIT);
+export const REPLACEABLE = new Uint8Array(BLOCK_ID_LIMIT);
+export const BOXES = new Array(BLOCK_ID_LIMIT).fill(null); // blockBoxes(id)
+// Sides a partial block (slab, stairs) covers completely, as bits 1 << face (mesher.js FACES order:
+// +x, -x, +y, -y, +z, -z); 63 for an opaque cube. A side covered completely holds up a torch.
+export const COVER = new Uint8Array(BLOCK_ID_LIMIT);
+const ONE_BOX = new WeakMap(); // a torch's or plant's box -> [box], so blockBoxes keeps returning the same array
+// What ores and caves treat as rock.
+export const STONE_FAMILY = new Uint8Array(BLOCK_ID_LIMIT);
+const STONES = [B.STONE, B.SLATE, B.DEEPSTONE, B.GRANITE, B.LIMESTONE, B.BASALT, B.MARBLE];
+// Rebuilt after mods register blocks (see modding.js).
+function refreshBlock(i) {
+  const b = BLOCKS[i];
+  OPAQUE[i] = b.opaque && b.shape === 'cube' ? 1 : 0;
+  OCCLUDES[i] = (b.opaque || b.cutout) && b.shape === 'cube' ? 1 : 0;
+  LIGHT_OP[i] = b.lightOp;
+  EMIT[i] = b.emit;
+  SOLID[i] = b.solid ? 1 : 0;
+  REPLACEABLE[i] = b.replaceable ? 1 : 0;
+  const shaped = shapeBoxes(b), one = shaped ? null : blockBox(i);
+  if (one && !ONE_BOX.has(one)) ONE_BOX.set(one, [one]);
+  BOXES[i] = shaped || (one ? ONE_BOX.get(one) : null);
+  COVER[i] = shaped ? coverMask(shaped) : OPAQUE[i] ? 63 : 0;
+}
+export function refreshBlockTables() {
+  for (let i = 0; i < BLOCK_ID_LIMIT; i++) refreshBlock(i);
+  STONE_FAMILY.fill(0);
+  for (const id of STONES) STONE_FAMILY[id] = 1;
+}
+/** The B key of each of the game's own block ids (BLOCK_KEYS[B.STONE] === 'STONE'). */
+export const BLOCK_KEYS = [];
+for (const [k, id] of Object.entries(B)) BLOCK_KEYS[id] = k;
+// The next id addBlock hands out: after the natural blocks, in the game's part of the high ids.
+let nextHigh = VANILLA_HIGH.first + NATURAL.length;
+/**
+ * Register one of the game's own blocks at the next free id in VANILLA_HIGH and record it as
+ * B[key]. Ids are saved in worlds, so blocks must always be added in the same order, at the end.
+ * `def` is a full block def (from defineBlock); it should say its `category`.
+ */
+export function addBlock(key, def) {
+  if (key in B) throw new Error(`Block ${key} already exists`);
+  if (nextHigh > VANILLA_HIGH.last) throw new Error('No block ids left in VANILLA_HIGH');
+  const id = nextHigh++;
+  B[key] = id;
+  BLOCK_KEYS[id] = key;
+  BLOCKS[id] = def;
+  refreshBlock(id);
+  return id;
+}
+
 BLOCKS[B.GRASS] = def('Grass', T.GRASS_TOP, T.GRASS_SIDE, T.DIRT, { hardness: 0.6, tool: 'shovel', drop: B.DIRT, sound: 'grass', tint: 'grass' });
 BLOCKS[B.DIRT] = def('Dirt', T.DIRT, T.DIRT, T.DIRT, { hardness: 0.5, tool: 'shovel', sound: 'dirt' });
 BLOCKS[B.STONE] = def('Stone', T.STONE, T.STONE, T.STONE, { hardness: 1.5, tool: 'pickaxe', tier: 1, drop: B.COBBLE });
@@ -200,74 +284,49 @@ for (const [category, keys] of Object.entries(CATEGORIES)) for (const k of keys)
 
 /** The wall torch held up by the block in direction [dx, dz] (one of the four sides). */
 export const wallTorchFacing = (dx, dz) => (dx > 0 ? B.WALL_TORCH_E : dx < 0 ? B.WALL_TORCH_W : dz > 0 ? B.WALL_TORCH_S : B.WALL_TORCH_N);
-// The box you aim at and see outlined, for blocks smaller than a full cube:
-// [[minX, minY, minZ], [maxX, maxY, maxZ]] within the block, or null for the whole cube.
-const px = (n) => n / 16;
-const TORCH_BOX = [[px(6), 0, px(6)], [px(10), px(10.5), px(10)]];
-const PLANT_BOX = [[0.15, 0, 0.15], [0.85, 0.85, 0.85]];
-const wallTorchBox = ([dx, dz]) => {
-  // Against the wall, 6 px deep, 5 px wide, from 3 to 13 px up (it leans out from the wall).
-  const lo = 0, hi = px(6), a = px(5.5), b = px(10.5);
-  const span = (d) => (d > 0 ? [1 - hi, 1 - lo] : d < 0 ? [lo, hi] : [a, b]);
-  const [x0, x1] = span(dx), [z0, z1] = span(dz);
-  return [[x0, px(3), z0], [x1, px(13), z1]];
-};
-export function blockBox(id) {
-  const def = BLOCKS[id];
-  if (def.shape === 'torch') return TORCH_BOX;
-  if (def.shape === 'wallTorch') return (def.box ||= wallTorchBox(def.attach));
-  if (def.shape === 'cross') return PLANT_BOX;
-  return null;
-}
 export const isTorch = (id) => id === B.TORCH || BLOCKS[id].shape === 'wallTorch';
 for (let l = 1; l <= 7; l++) BLOCKS[flowId(l)] = { ...BLOCKS[B.WATER] };
 
-/** The B key of each of the game's own block ids (BLOCK_KEYS[B.STONE] === 'STONE'). */
-export const BLOCK_KEYS = [];
-for (const [k, id] of Object.entries(B)) BLOCK_KEYS[id] = k;
-// The next id addBlock hands out: after the natural blocks, in the game's part of the high ids.
-let nextHigh = VANILLA_HIGH.first + NATURAL.length;
+// ---------- slabs and stairs ----------
+// A slab or stair made of a full block: its tiles, hardness, tool, tier, sound, tint and palette tab.
+function partOf(baseKey, name, opts) {
+  const baseId = B[baseKey], b = BLOCKS[baseId];
+  if (baseId === undefined || b.shape !== 'cube') throw new Error(`${baseKey} is not a full block`);
+  return {
+    ...AIR_DEF, name: `${b.name} ${name}`, top: b.top, side: b.side, bottom: b.bottom, hardness: b.hardness, tool: b.tool,
+    tier: b.tier, sound: b.sound, category: b.category, tint: b.tint,
+    opaque: false, solid: true, lightOp: 15, replaceable: false, drop: undefined, base: baseId, ...opts,
+  };
+}
 /**
- * Register one of the game's own blocks at the next free id in VANILLA_HIGH and record it as
- * B[key]. Ids are saved in worlds, so blocks must always be added in the same order, at the end.
- * `def` is a full block def (from defineBlock); it should say its `category`.
+ * Register <BASE>_SLAB (bottom half) and <BASE>_SLAB_TOP. The top slab drops the bottom one and
+ * is not in the creative palette: a slab item becomes either when placed. Returns the bottom slab's id.
  */
-export function addBlock(key, def) {
-  if (key in B) throw new Error(`Block ${key} already exists`);
-  if (nextHigh > VANILLA_HIGH.last) throw new Error('No block ids left in VANILLA_HIGH');
-  const id = nextHigh++;
-  B[key] = id;
-  BLOCK_KEYS[id] = key;
-  BLOCKS[id] = def;
-  refreshBlock(id);
-  return id;
+export function addSlab(baseKey) {
+  const bottom = addBlock(`${baseKey}_SLAB`, partOf(baseKey, 'Slab', { shape: 'slab', half: 'bottom' }));
+  const top = addBlock(`${baseKey}_SLAB_TOP`, partOf(baseKey, 'Slab', { shape: 'slab', half: 'top', drop: bottom, creative: false }));
+  BLOCKS[bottom].slabs = BLOCKS[top].slabs = { bottom, top };
+  return bottom;
 }
+/**
+ * Register <BASE>_STAIRS_N/E/S/W, named by the side their high step is on. E, S and W drop the
+ * N stairs and are not in the creative palette. Returns the N stairs' id.
+ */
+export function addStairs(baseKey) {
+  const ids = {};
+  for (const f of FACINGS) {
+    ids[f] = addBlock(`${baseKey}_STAIRS_${f.toUpperCase()}`,
+      partOf(baseKey, 'Stairs', { shape: 'stairs', facing: f, ...(f === 'n' ? {} : { drop: ids.n, creative: false }) }));
+  }
+  for (const f of FACINGS) BLOCKS[ids[f]].stairs = ids;
+  return ids.n;
+}
+// Ids are saved in worlds: these keep their order, and new ones go after them.
+addSlab('STONE');
+addStairs('STONE');
+addSlab('PLANKS');
+addStairs('PLANKS');
 
-// Fast lookup tables.
-export const OPAQUE = new Uint8Array(BLOCK_ID_LIMIT);      // hides neighbor faces
-export const OCCLUDES = new Uint8Array(BLOCK_ID_LIMIT);    // casts ambient occlusion
-export const LIGHT_OP = new Uint8Array(BLOCK_ID_LIMIT);    // light attenuation (15 = blocks light)
-export const EMIT = new Uint8Array(BLOCK_ID_LIMIT);
-export const SOLID = new Uint8Array(BLOCK_ID_LIMIT);
-export const REPLACEABLE = new Uint8Array(BLOCK_ID_LIMIT);
-// What ores and caves treat as rock.
-export const STONE_FAMILY = new Uint8Array(BLOCK_ID_LIMIT);
-const STONES = [B.STONE, B.SLATE, B.DEEPSTONE, B.GRANITE, B.LIMESTONE, B.BASALT, B.MARBLE];
-// Rebuilt after mods register blocks (see modding.js).
-function refreshBlock(i) {
-  const b = BLOCKS[i];
-  OPAQUE[i] = b.opaque && b.shape === 'cube' ? 1 : 0;
-  OCCLUDES[i] = (b.opaque || b.cutout) && b.shape === 'cube' ? 1 : 0;
-  LIGHT_OP[i] = b.lightOp;
-  EMIT[i] = b.emit;
-  SOLID[i] = b.solid ? 1 : 0;
-  REPLACEABLE[i] = b.replaceable ? 1 : 0;
-}
-export function refreshBlockTables() {
-  for (let i = 0; i < BLOCK_ID_LIMIT; i++) refreshBlock(i);
-  STONE_FAMILY.fill(0);
-  for (const id of STONES) STONE_FAMILY[id] = 1;
-}
 refreshBlockTables();
 
 // Template for new cube blocks (used by mods).

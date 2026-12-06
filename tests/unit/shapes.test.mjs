@@ -1,0 +1,178 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { shapeBoxes, shapeFaces, coverMask, facingFromLook } from '../../src/shapes.js';
+import { B, BLOCKS, OPAQUE, SOLID, LIGHT_OP, blockBox, blockBoxes, blockDrops } from '../../src/blocks.js';
+import { creativeItems } from '../../src/items.js';
+
+const plain = (boxes) => JSON.parse(JSON.stringify(boxes));
+
+test('slab boxes', () => {
+  assert.deepEqual(plain(shapeBoxes({ shape: 'slab', half: 'bottom' })), [[[0, 0, 0], [1, 0.5, 1]]]);
+  assert.deepEqual(plain(shapeBoxes({ shape: 'slab', half: 'top' })), [[[0, 0.5, 0], [1, 1, 1]]]);
+  assert.equal(shapeBoxes({ shape: 'cube' }), null);
+  assert.equal(shapeBoxes({ shape: 'cross' }), null);
+});
+
+test('stair boxes: the bottom half and a top box toward the facing', () => {
+  const want = {
+    n: [[0, 0.5, 0], [1, 1, 0.5]], e: [[0.5, 0.5, 0], [1, 1, 1]],
+    s: [[0, 0.5, 0.5], [1, 1, 1]], w: [[0, 0.5, 0], [0.5, 1, 1]],
+  };
+  for (const [facing, top] of Object.entries(want)) {
+    assert.deepEqual(plain(shapeBoxes({ shape: 'stairs', facing })), [[[0, 0, 0], [1, 0.5, 1]], top], facing);
+  }
+});
+
+test('the four stair facings are quarter turns of one another', () => {
+  // A quarter turn clockwise seen from above (north to east): (x, z) -> (1 - z, x).
+  const turn = ([lo, hi]) => {
+    const a = [1 - lo[2], lo[0]], b = [1 - hi[2], hi[0]];
+    return [[Math.min(a[0], b[0]), lo[1], Math.min(a[1], b[1])], [Math.max(a[0], b[0]), hi[1], Math.max(a[1], b[1])]];
+  };
+  const order = ['n', 'e', 's', 'w'];
+  order.forEach((f, i) => {
+    const next = order[(i + 1) % 4];
+    assert.deepEqual(plain(shapeBoxes({ shape: 'stairs', facing: f }).map(turn)), plain(shapeBoxes({ shape: 'stairs', facing: next })), `${f} -> ${next}`);
+  });
+});
+
+test('the same def always gives the same box list', () => {
+  assert.equal(shapeBoxes({ shape: 'slab', half: 'top' }), shapeBoxes({ shape: 'slab', half: 'top' }));
+  assert.equal(blockBoxes(B.STONE_STAIRS_E), blockBoxes(B.STONE_STAIRS_E));
+});
+
+test('stair faces: no face drawn where the two boxes meet', () => {
+  const faces = shapeFaces(shapeBoxes({ shape: 'stairs', facing: 'n' }));
+  // The top box's underside is all against the bottom box; the bottom box's top is half covered.
+  const up = faces.filter((f) => f[0] === 2), down = faces.filter((f) => f[0] === 3);
+  assert.deepEqual(down.map((f) => f.slice(1)), [[0, 0, 0, 1, 0, 1, 1]]);
+  assert.deepEqual(up.map((f) => f.slice(1)).sort(), [[0, 0.5, 0.5, 1, 0.5, 1, 0], [0, 1, 0, 1, 1, 0.5, 1]].sort());
+});
+
+test('which block sides a shape covers completely', () => {
+  const bits = (...fis) => fis.reduce((m, f) => m | (1 << f), 0);
+  assert.equal(coverMask(shapeBoxes({ shape: 'slab', half: 'bottom' })), bits(3));
+  assert.equal(coverMask(shapeBoxes({ shape: 'slab', half: 'top' })), bits(2));
+  // North stairs: the bottom and the back (north, -z) are whole.
+  assert.equal(coverMask(shapeBoxes({ shape: 'stairs', facing: 'n' })), bits(3, 5));
+  assert.equal(coverMask(shapeBoxes({ shape: 'stairs', facing: 'e' })), bits(3, 0));
+});
+
+test('stairs face away from the player', () => {
+  assert.equal(facingFromLook(0, -1), 'n');
+  assert.equal(facingFromLook(1, 0.2), 'e');
+  assert.equal(facingFromLook(-0.1, 0.9), 's');
+  assert.equal(facingFromLook(-0.8, 0.3), 'w');
+});
+
+test('slab and stair blocks: names, ids, fields, drops and the palette', () => {
+  const ids = ['STONE_SLAB', 'STONE_SLAB_TOP', 'STONE_STAIRS_N', 'STONE_STAIRS_E', 'STONE_STAIRS_S', 'STONE_STAIRS_W',
+    'PLANKS_SLAB', 'PLANKS_SLAB_TOP', 'PLANKS_STAIRS_N', 'PLANKS_STAIRS_E', 'PLANKS_STAIRS_S', 'PLANKS_STAIRS_W'].map((k) => B[k]);
+  ids.forEach((id, i) => assert.equal(id, ids[0] + i, 'registered in order'));
+  assert.equal(BLOCKS[B.STONE_SLAB].name, 'Stone Slab');
+  assert.equal(BLOCKS[B.STONE_SLAB_TOP].name, 'Stone Slab');
+  assert.equal(BLOCKS[B.PLANKS_STAIRS_W].name, 'Planks Stairs');
+  for (const [base, keys] of [[B.STONE, ['STONE_SLAB', 'STONE_SLAB_TOP', 'STONE_STAIRS_N', 'STONE_STAIRS_E', 'STONE_STAIRS_S', 'STONE_STAIRS_W']],
+    [B.PLANKS, ['PLANKS_SLAB', 'PLANKS_SLAB_TOP', 'PLANKS_STAIRS_N', 'PLANKS_STAIRS_E', 'PLANKS_STAIRS_S', 'PLANKS_STAIRS_W']]]) {
+    for (const k of keys) {
+      const d = BLOCKS[B[k]], b = BLOCKS[base];
+      assert.equal(d.base, base, k);
+      for (const f of ['top', 'side', 'bottom', 'hardness', 'tool', 'tier', 'sound', 'category']) assert.equal(d[f], b[f], `${k}.${f}`);
+      assert.equal(d.opaque, false);
+      assert.equal(d.solid, true);
+      assert.equal(d.lightOp, 15);
+      assert.equal(OPAQUE[B[k]], 0, `${k} does not hide neighbour faces as a cube would`);
+      assert.equal(SOLID[B[k]], 1);
+      assert.equal(LIGHT_OP[B[k]], 15);
+    }
+  }
+  assert.equal(BLOCKS[B.STONE_SLAB].shape, 'slab');
+  assert.equal(BLOCKS[B.STONE_SLAB].half, 'bottom');
+  assert.equal(BLOCKS[B.STONE_SLAB_TOP].half, 'top');
+  assert.equal(BLOCKS[B.STONE_STAIRS_S].shape, 'stairs');
+  assert.equal(BLOCKS[B.STONE_STAIRS_S].facing, 's');
+  // The hidden variants drop the item a player holds.
+  assert.deepEqual(blockDrops(B.STONE_SLAB_TOP), [[B.STONE_SLAB, 1]]);
+  assert.deepEqual(blockDrops(B.STONE_SLAB), [[B.STONE_SLAB, 1]]);
+  for (const k of ['E', 'S', 'W']) assert.deepEqual(blockDrops(B[`PLANKS_STAIRS_${k}`]), [[B.PLANKS_STAIRS_N, 1]]);
+  assert.deepEqual(blockDrops(B.PLANKS_STAIRS_N), [[B.PLANKS_STAIRS_N, 1]]);
+  const pal = creativeItems().map((e) => e.id);
+  for (const k of ['STONE_SLAB', 'STONE_STAIRS_N', 'PLANKS_SLAB', 'PLANKS_STAIRS_N']) assert.ok(pal.includes(B[k]), k);
+  for (const k of ['STONE_SLAB_TOP', 'STONE_STAIRS_E', 'STONE_STAIRS_S', 'STONE_STAIRS_W', 'PLANKS_SLAB_TOP', 'PLANKS_STAIRS_E']) assert.ok(!pal.includes(B[k]), k);
+});
+
+test('blockBox keeps one box for torches and plants; blockBoxes lists any block', () => {
+  assert.ok(Array.isArray(blockBox(B.TORCH)) && blockBox(B.TORCH).length === 2);
+  assert.equal(blockBox(B.STONE), null);
+  assert.equal(blockBoxes(B.STONE), null);
+  assert.deepEqual(blockBoxes(B.TORCH), [blockBox(B.TORCH)]);
+  assert.deepEqual(blockBoxes(B.TALL_GRASS), [blockBox(B.TALL_GRASS)]);
+  assert.deepEqual(plain(blockBoxes(B.STONE_SLAB_TOP)), [[[0, 0.5, 0], [1, 1, 1]]]);
+  assert.equal(blockBoxes(B.PLANKS_STAIRS_W).length, 2);
+});
+
+// ---------- collision and aiming ----------
+import { Body, raycast } from '../../src/physics.js';
+
+// A flat stone floor (y < 10) plus the given blocks: { 'x,y,z': id }.
+function flatWorld(extra = {}) {
+  return { getBlock: (x, y, z) => extra[`${x},${y},${z}`] ?? (y < 10 ? B.STONE : B.AIR) };
+}
+function walk(world, body, vx, vz, seconds) {
+  for (let t = 0; t < seconds; t += 0.02) {
+    body.vel[0] = vx; body.vel[2] = vz;
+    body.vel[1] -= 28 * 0.02;
+    body.move(0.02);
+  }
+}
+
+test('a body rests on a bottom slab and under a top slab', () => {
+  const w = flatWorld({ '0,10,0': B.STONE_SLAB, '0,12,0': B.STONE_SLAB_TOP });
+  const b = new Body(w, 0.3, 0.6);
+  b.pos = [0.5, 11, 0.5];
+  walk(w, b, 0, 0, 1);
+  assert.ok(Math.abs(b.pos[1] - 10.5) < 0.01 && b.onGround, `y ${b.pos[1]}`);
+  // Jumping from there, the head stops under the top slab's lower side at 12.5.
+  b.vel[1] = 10;
+  b.move(0.1);
+  assert.ok(b.pos[1] + 0.6 <= 12.5 + 1e-6, `head ${b.pos[1] + 0.6}`);
+});
+
+test('walking into a half-high step climbs it; a full block stops the body', () => {
+  const slabs = Object.fromEntries([3, 4, 5, 6, 7, 8, 9].map((x) => [`${x},10,0`, B.STONE_SLAB]));
+  const w = flatWorld({ ...slabs, '3,10,2': B.STONE });
+  const a = new Body(w, 0.3, 1.8);
+  a.stepHeight = 0.5;
+  a.pos = [0.5, 10, 0.5];
+  walk(w, a, 4, 0, 1.5);
+  assert.ok(a.pos[0] > 3.5 && Math.abs(a.pos[1] - 10.5) < 0.01, `stepped onto the slab: ${a.pos}`);
+  const b = new Body(w, 0.3, 1.8);
+  b.stepHeight = 0.5;
+  b.pos = [0.5, 10, 2.5];
+  walk(w, b, 4, 0, 1.5);
+  assert.ok(b.pos[0] < 3 && Math.abs(b.pos[1] - 10) < 0.01 && b.hitWall, `stopped at the block: ${b.pos}`);
+  // Without a step height (items), the slab stops it too.
+  const c = new Body(w, 0.3, 1.8);
+  c.pos = [0.5, 10, 0.5];
+  walk(w, c, 4, 0, 1.5);
+  assert.ok(c.pos[0] < 3, `${c.pos}`);
+});
+
+test('the ray cast hits the nearest box of a stair and reports it', () => {
+  const w = flatWorld({ '0,10,0': B.STONE_STAIRS_N });
+  // From the south, level with the upper half: past the low front step, onto the high back box.
+  const hi = raycast(w, [0.5, 10.75, 3], [0, 0, -1], 6);
+  assert.deepEqual(hi.hit, [0, 10, 0]);
+  assert.deepEqual(hi.normal, [0, 0, 1]);
+  assert.equal(hi.box, blockBoxes(B.STONE_STAIRS_N)[1]);
+  assert.ok(Math.abs(hi.point[2] - 0.5) < 1e-9);
+  // Level with the lower half: the bottom box's front.
+  const lo = raycast(w, [0.5, 10.25, 3], [0, 0, -1], 6);
+  assert.equal(lo.box, blockBoxes(B.STONE_STAIRS_N)[0]);
+  assert.ok(Math.abs(lo.point[2] - 1) < 1e-9);
+  // Over a bottom slab, the ray passes the empty upper half and hits what is behind.
+  const w2 = flatWorld({ '0,10,0': B.STONE_SLAB, '0,10,-1': B.STONE });
+  const past = raycast(w2, [0.5, 10.75, 3], [0, 0, -1], 6);
+  assert.deepEqual(past.hit, [0, 10, -1]);
+  assert.equal(past.box, undefined);
+});
