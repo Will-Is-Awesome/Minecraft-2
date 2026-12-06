@@ -2,7 +2,7 @@
 // farmland, a hungry player plants carrots on farmland and eats them elsewhere, a ripe crop drops
 // wheat and seeds, a jump tramples farmland and pops its crop, bread is crafted at a table, a potato
 // bakes, soup eaten with a full inventory leaves its bowl at the feet, and stages and farmland
-// survive a save and reload.
+// survive a save and reload; worlds saved by snapshots 1 to 4 open.
 import { startGame, check, summary, shot as shotOf } from './lib.mjs';
 
 const g = await startGame({ query: '?seed=e2e-farming&mode=survival' });
@@ -275,6 +275,106 @@ check('the save has a growth field', await page.evaluate(async () => {
   const s = worlds.readSave(worlds.currentWorldId());
   return s && typeof s.growth === 'object' && s.growth !== null;
 }));
+
+// useHeld always answers with a boolean, also when there is nothing to act on.
+check('useHeld returns a boolean', await page.evaluate(() => [window.game.useHeld(null), window.game.useHeld()].every((v) => typeof v === 'boolean')));
+
+// ---------- worlds from older snapshots ----------
+// A save as snapshot 4 wrote it: tiles (a furnace mid-burn and a chest), seen, grid and cursor, but
+// no armor or growth field; the inventory has a stone hoe and an edit holds a sapling. Built the
+// way crafting.mjs builds its snapshot 3 save: play a world, save and quit, then edit the save.
+// Then the same world with only the fields snapshots 1 to 3 wrote.
+await page.goto(g.base + '?seed=e2e-s4world&mode=survival');
+await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
+const old = await page.evaluate(async () => {
+  const { B } = await import('/src/blocks.js');
+  const { world, player, weather, entities } = window.game;
+  weather.type = 'clear'; weather.amount = 0;
+  entities.mobs.length = 0;
+  const x0 = Math.floor(player.pos[0]), z0 = Math.floor(player.pos[2]), y0 = Math.floor(player.pos[1]) + 1;
+  for (let dx = -4; dx <= 4; dx++) for (let dz = -4; dz <= 4; dz++) {
+    for (let y = y0 - 3; y < y0 - 1; y++) world.setBlock(x0 + dx, y, z0 + dz, B.DIRT);
+    world.setBlock(x0 + dx, y0 - 1, z0 + dz, B.GRASS);
+    for (let y = y0; y < y0 + 5; y++) world.setBlock(x0 + dx, y, z0 + dz, B.AIR);
+  }
+  const sapling = [x0 - 2, y0, z0 - 2], furnace = [x0 + 2, y0, z0 - 2], chest = [x0 + 3, y0, z0 - 2], soil = [x0 + 1, y0 - 1, z0 + 2];
+  world.setBlock(...sapling, B.OAK_SAPLING);
+  world.setBlock(...furnace, B.FURNACE);
+  world.setBlock(...chest, B.CHEST);
+  player.pos = [x0 + 0.5, y0 + 0.01, z0 + 0.5]; player.vel = [0, 0, 0];
+  return { sapling, furnace, chest, soil };
+});
+await page.evaluate(() => document.getElementById('save-quit').click());
+await page.waitForSelector('#t-single:not([disabled])', { timeout: 60000 });
+const s4 = await page.evaluate(async ([ids, old]) => {
+  const { I } = await import('/src/items.js');
+  const worlds = await import('/src/worlds.js');
+  const id = worlds.currentWorldId();
+  const save = worlds.readSave(id);
+  delete save.armor; delete save.growth; delete save.spill;
+  save.inv = new Array(36).fill(null);
+  save.inv[0] = { id: ids.HOE_STONE, count: 1, dur: 100 };
+  save.selected = 0;
+  save.seen = [ids.HOE_STONE, I.COAL, I.RAW_IRON, I.STICK];
+  save.grid = [{ id: I.STICK, count: 2 }, null, null, null];
+  save.cursor = { id: I.COAL, count: 3 };
+  save.tiles = {
+    [old.furnace.join()]: { type: 'furnace', input: { id: I.RAW_IRON, count: 4 }, fuel: { id: I.COAL, count: 2 }, output: { id: I.IRON_INGOT, count: 1 }, burn: 40, burnMax: 64, cook: 3 },
+    [old.chest.join()]: { type: 'chest', slots: [{ id: I.WHEAT_SEEDS, count: 7 }, ...new Array(26).fill(null)] },
+  };
+  worlds.writeSave(id, save);
+  return { id, keys: Object.keys(save).sort(), save: JSON.stringify(save), ironIngot: I.IRON_INGOT, stick: I.STICK, coal: I.COAL, seeds: I.WHEAT_SEEDS };
+}, [ids, old]);
+const errsAt = errors.length;
+await page.goto(g.base + '?seed=e2e-s4world&mode=survival');
+await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
+const opened = await page.evaluate(async ([old, s4]) => {
+  const { B, BLOCKS } = await import('/src/blocks.js');
+  const { world, inv } = window.game;
+  const f = world.data.get(...old.furnace), c = world.data.get(...old.chest);
+  const soilBefore = world.getBlock(...old.soil);
+  const tilled = window.game.useHeld({ hit: old.soil, normal: [0, 1, 0], id: soilBefore, point: [old.soil[0] + 0.5, old.soil[1] + 1, old.soil[2] + 0.5] });
+  return {
+    sapling: world.getBlock(...old.sapling) === B.OAK_SAPLING,
+    tilled: tilled === true && world.getBlock(...old.soil) === B.FARMLAND,
+    furnace: Boolean(f) && f.input?.count === 4 && f.fuel?.count === 2 && f.output?.id === s4.ironIngot && f.burn > 0 && BLOCKS[world.getBlock(...old.furnace)].data === 'furnace',
+    chest: Boolean(c) && c.slots[0]?.id === s4.seeds && c.slots[0].count === 7,
+    armor: inv.armor.every((a) => a === null),
+    // The cursor's stack goes back into the inventory; the grid keeps what it held.
+    back: inv.countOf(s4.coal) === 3 && window.game.ui.grid.cells.some((c) => c && c.id === s4.stick && c.count === 2),
+  };
+}, [old, s4]);
+check('a snapshot 4 save (no armor or growth) opens: the hoe tills, the sapling is there, furnace and chest keep what they held, no errors',
+  !s4.keys.includes('armor') && !s4.keys.includes('growth') && opened.sapling && opened.tilled && opened.furnace && opened.chest && opened.armor && opened.back
+  && errors.length === errsAt, JSON.stringify({ opened, errors: errors.slice(errsAt, errsAt + 3) }));
+// Snapshots 1 to 3 wrote fewer fields: the same world with only those.
+const FIELDS = {
+  1: ['format', 'seed', 'spawn', 'mode', 'inv', 'selected', 'time', 'weather', 'player', 'mods'],
+  2: ['format', 'seed', 'spawn', 'mode', 'difficulty', 'inv', 'selected', 'time', 'weather', 'player', 'mods'],
+  3: ['format', 'seed', 'spawn', 'mode', 'difficulty', 'inv', 'selected', 'time', 'weather', 'player', 'mods'],
+};
+for (const n of [1, 2, 3]) {
+  await page.evaluate(() => document.getElementById('save-quit').click());
+  await page.waitForSelector('#t-single:not([disabled])', { timeout: 60000 });
+  await page.evaluate(async ([s4, keep, n]) => {
+    const worlds = await import('/src/worlds.js');
+    const full = JSON.parse(s4.save);
+    const save = Object.fromEntries(keep.filter((k) => k in full).map((k) => [k, full[k]]));
+    worlds.writeSave(s4.id, save);
+    // Snapshot 1 worlds have no world type in their list entry.
+    if (n === 1) worlds.updateWorld(s4.id, { gen: undefined });
+  }, [s4, FIELDS[n], n]);
+  const e0 = errors.length;
+  await page.goto(g.base + '?seed=e2e-s4world&mode=survival');
+  await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
+  const r = await page.evaluate(async ([old, hoe]) => {
+    const { B } = await import('/src/blocks.js');
+    const { world, inv } = window.game;
+    return { sapling: world.getBlock(...old.sapling) === B.OAK_SAPLING, hoe: inv.countOf(hoe) === 1, furnace: world.getBlock(...old.furnace) === B.FURNACE };
+  }, [old, ids.HOE_STONE]);
+  check(`a snapshot ${n} save opens with its edits and inventory, no errors`, r.sapling && r.hoe && r.furnace && errors.length === e0,
+    JSON.stringify({ r, errors: errors.slice(e0, e0 + 3) }));
+}
 
 check('no errors logged', errors.length === 0, errors.join(' | '));
 await g.close();
