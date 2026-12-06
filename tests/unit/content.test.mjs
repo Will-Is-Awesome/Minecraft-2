@@ -310,13 +310,20 @@ function decoratedBlocks() {
   return [...out];
 }
 
-// Close `have` over crafting and smelting (any fuel smelts anything, and coal comes from coal ore).
-// Returns true when something new was added.
+// Close `have` over crafting, smelting (any fuel smelts anything, and coal comes from coal ore) and
+// planting: an item that plants a crop gives what every stage of the crop drops (the pumpkin vine's
+// last stage grows into the Pumpkin block). Returns true when something new was added.
 function closeOverRecipes(have) {
   const ids = (ing) => (typeof ing === 'number' ? [ing] : ing.any);
   let any = false;
   for (let grew = true; grew;) {
     grew = false;
+    for (const it of Object.values(ITEMS)) {
+      if (it.plants === undefined || !have.has(it.id)) continue;
+      for (let id = it.plants; id !== null && id !== undefined; id = BLOCKS[id].crop ? BLOCKS[id].crop.next : null) {
+        for (const rnd of [() => 0, () => 0.999]) for (const [d] of blockDrops(id, rnd)) if (!have.has(d)) { have.add(d); grew = true; }
+      }
+    }
     for (const r of RECIPES) {
       if (have.has(r.out[0]) || !r.in.every(([ing]) => ids(ing).some((id) => have.has(id)))) continue;
       have.add(r.out[0]); grew = true;
@@ -558,7 +565,7 @@ test('the crafting table, furnace and chest blocks', () => {
   for (const id of [B.FURNACE_N, B.FURNACE_LIT_N, B.CHEST_N]) assert.ok(BLOCKS[id].front !== BLOCKS[id].side, BLOCKS[id].name);
   assert.notEqual(BLOCKS[B.FURNACE_LIT_N].front, BLOCKS[B.FURNACE_N].front);
   // The creative palette gains exactly these three.
-  const added = creativeItems().map((e) => e.id).filter((id) => id > B.EMBERGLASS && id < 65536 && !ITEMS[id]);
+  const added = creativeItems().map((e) => e.id).filter((id) => id > B.EMBERGLASS && id <= B.CHEST_W && !ITEMS[id]);
   assert.deepEqual(added, [B.CRAFTING_TABLE, B.FURNACE, B.CHEST]);
 });
 
@@ -579,6 +586,29 @@ test('every survival thing is still obtainable', () => {
   });
   for (const it of Object.values(ITEMS)) if (!it.mod && it.creative !== false && !have.has(it.id)) missing.push(`I.${Object.keys(I).find((k) => I[k] === it.id)}`);
   // Water is a fluid; Emberglass forms where water meets lava; nothing drops Hide yet, so no Leather.
-  assert.deepEqual(missing, ['B.WATER', 'B.EMBERGLASS', 'I.HIDE', 'I.LEATHER']);
+  // Pumpkin Seeds come only from pumpkin vines (grown from the seeds) until the Pumpkin Seeds recipe
+  // of section 5 task 2.
+  assert.deepEqual(missing, ['B.WATER', 'B.EMBERGLASS', 'I.HIDE', 'I.LEATHER', 'I.PUMPKIN_SEEDS']);
   for (const id of [B.CRAFTING_TABLE, B.FURNACE, B.CHEST]) assert.ok(have.has(id), BLOCKS[id].name);
+  // Wild crops give the first seeds; planting them gives the rest.
+  for (const k of ['WHEAT_SEEDS', 'WHEAT', 'CARROT', 'POTATO', 'TOMATO_SEEDS', 'TOMATO', 'FLAX_SEEDS', 'FLAX_FIBRE']) assert.ok(have.has(I[k]), k);
+  assert.ok(have.has(B.PUMPKIN), 'Pumpkin');
+});
+
+// ---------- farming (section 5, task 1) ----------
+
+test('farming: the creative palette gains the Pumpkin, the five wild crops and the nine items', () => {
+  const vanilla = creativeItems().filter((e) => !(BLOCKS[e.id]?.mod || ITEMS[e.id]?.mod)).map((e) => e.id);
+  const blocks = vanilla.filter((id) => id > B.CHEST_W && id < 65536 && !ITEMS[id]);
+  assert.deepEqual(blocks, [B.PUMPKIN, B.WILD_WHEAT, B.WILD_CARROT, B.WILD_POTATO, B.WILD_TOMATO, B.WILD_FLAX]);
+  const items = vanilla.filter((id) => ITEMS[id] && id > I.HOE_SKY);
+  assert.deepEqual(items, ['WHEAT_SEEDS', 'WHEAT', 'CARROT', 'POTATO', 'TOMATO_SEEDS', 'TOMATO', 'FLAX_SEEDS', 'FLAX_FIBRE', 'PUMPKIN_SEEDS'].map((k) => I[k]));
+  // Farmland and every crop stage are hidden.
+  for (const k of ['FARMLAND', 'FARMLAND_WET', 'WHEAT_CROP_0', 'WHEAT_CROP_3', 'PUMPKIN_VINE_2']) assert.equal(BLOCKS[B[k]].creative, false, k);
+  assert.deepEqual([ITEMS[I.CARROT].food, ITEMS[I.CARROT].sat, ITEMS[I.POTATO].food, ITEMS[I.POTATO].sat, ITEMS[I.TOMATO].food, ITEMS[I.TOMATO].sat],
+    [2, 1.2, 1, 0.6, 2, 1.2]);
+  assert.equal(ITEMS[I.WHEAT_SEEDS].plants, B.WHEAT_CROP_0);
+  assert.equal(ITEMS[I.CARROT].plants, B.CARROT_CROP_0);
+  assert.equal(ITEMS[I.PUMPKIN_SEEDS].plants, B.PUMPKIN_VINE_0);
+  assert.equal(ITEMS[I.WHEAT].plants, undefined);
 });

@@ -3,7 +3,9 @@
 import { Noise, hash3 } from './noise.js';
 import {
   B, BLOCKS, SOLID, REPLACEABLE, isWater, waterLevel, flowId, isLava, lavaLevel, lavaFlowId, solidFace, faceOf, isFluid, hangsFrom,
+  SAPLING_BLOCKS,
 } from './blocks.js';
+import { isFarmland } from './farming.js'; // also sets the farmland and crop blocks' onRandomTick
 import { WOODS } from './content.js';
 import { ColumnStore } from './sections.js';
 import { CS, WH, SEA, NS, ALL_SECTIONS, idx, ckey, GENERATED, POPULATED, LIT } from './consts.js';
@@ -47,6 +49,7 @@ export const RANDOM_TICK = 0.05, RANDOM_PICKS = 3, RANDOM_REACH = 6;
 export const SAPLING_LIGHT = 9, SAPLING_CHANCE = 0.7, SAPLING_STAGES = 3;
 const SAPLING_SOIL = new Set([B.GRASS, B.DIRT, B.COARSE_DIRT, B.MUD, B.MOSS]);
 const SAND_KINDS = new Set([B.SAND, B.RED_SAND, B.BLACK_SAND]);
+const SAPLING_IDS = new Set(SAPLING_BLOCKS);
 // What a growing tree may replace: air and plants (saplings among them), never fluids.
 const growsInto = (id) => id === B.AIR || (REPLACEABLE[id] === 1 && !isFluid(id) && BLOCKS[id].shape === 'cross');
 for (const w of WOODS) {
@@ -111,7 +114,7 @@ export class World {
     this.lavaTimer = 0;
     this.fallTimer = 0;
     this.randomTimer = 0;
-    this.saplingStages = new Map(); // "x,y,z" -> hidden growth stage of a sapling (not saved)
+    this.saplingStages = new Map(); // "x,y,z" -> hidden growth stage of a sapling (saved: see serializeGrowth)
     this.onBlockBroken = null; // (x,y,z,id) for drops when the simulation breaks blocks
     this.pool = null;          // WorkerPool for generation; none: generate inline
     this.generating = new Set(); // keys of columns being generated in the pool
@@ -127,6 +130,26 @@ export class World {
     const o = {};
     for (const [k, m] of this.mods) if (m.size) o[k] = [...m];
     return o;
+  }
+
+  /** The saplings' hidden growth stages, { "x,y,z": stage }, saved as save.growth. */
+  serializeGrowth() { return Object.fromEntries(this.saplingStages); }
+
+  /**
+   * Sapling stages from a save (save.growth; older saves have none). An entry is kept only where
+   * the saved edits hold a sapling and the stage is a whole number from 1 to SAPLING_STAGES - 1.
+   */
+  loadGrowth(saved) {
+    if (!saved || typeof saved !== 'object') return;
+    for (const [k, stage] of Object.entries(saved)) {
+      if (!Number.isInteger(stage) || stage < 1 || stage > SAPLING_STAGES - 1) continue;
+      const p = k.split(',').map(Number);
+      if (p.length !== 3 || !p.every(Number.isInteger)) continue;
+      const [x, y, z] = p;
+      if (y < 0 || y >= WH) continue;
+      const id = this.mods.get((x >> 4) + ',' + (z >> 4))?.get(idx(x & 15, y, z & 15));
+      if (SAPLING_IDS.has(id)) this.saplingStages.set(x + ',' + y + ',' + z, stage);
+    }
   }
 
   getChunk(cx, cz) { return this.chunks.get(ckey(cx, cz)); }
@@ -703,7 +726,7 @@ export class World {
       if (!this.getChunk(x >> 4, z >> 4)) return;
       this.setBlock(x, y, z, B.AIR);
       this.setBlock(x, y - 1, z, id);
-    } else if ((def.support && !solidFace(below, 2)) || (def.hang && !hangsFrom(this.getBlock(x, y + 1, z)))
+    } else if ((def.support && !solidFace(below, 2)) || (def.crop && !isFarmland(below)) || (def.hang && !hangsFrom(this.getBlock(x, y + 1, z)))
       || (def.attach && !solidFace(this.getBlock(x + def.attach[0], y, z + def.attach[1]), faceOf([-def.attach[0], 0, -def.attach[1]])))) {
       this.setBlock(x, y, z, B.AIR);
       if (this.onBlockBroken) this.onBlockBroken(x, y, z, id);

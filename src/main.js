@@ -8,6 +8,7 @@ import { Renderer, perspective, viewMatrix } from './renderer.js';
 import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, isFluid, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isTorch, isBlockId, blockBoxes, solidFace, faceOf, hangsFrom } from './blocks.js';
 import { facingFromLook } from './shapes.js';
 import { ITEMS, Inventory, itemDef, isFood, I, canHarvest as canHarvestWith, loadStack } from './items.js';
+import { tillAt, trample, isFarmland } from './farming.js';
 import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
 import { Player, safeFromLava } from './player.js';
 import { raycast } from './physics.js';
@@ -79,6 +80,7 @@ const pending = save ? null : worldEntry; // a new world: its mode and difficult
 // The world's generation settings, saved with its list entry (snapshot 1 entries hold { type: 'standard' }).
 const genSettings = normalizeGen(worldEntry.gen, SURFACE_BIOME_KEYS);
 const world = new World(seed, save?.mods, genSettings, save?.tiles); // save.tiles: furnace and chest contents
+world.loadGrowth(save?.growth); // saplings' growth stages; older saves have none
 const player = new Player(world);
 player.mode = params.get('mode') || save?.mode || pending?.mode || 'survival';
 const DIFFICULTIES = {
@@ -159,6 +161,7 @@ function writeSave() {
       },
       mods: world.serializeMods(),
       tiles: world.data.serialize(),
+      growth: world.serializeGrowth(),
     });
     worlds.updateWorld(worldId, { mode: player.mode, difficulty, lastPlayed: Date.now() });
     saveError = '';
@@ -370,6 +373,9 @@ player.onDeath = () => {
 };
 player.onLand = (fall) => {
   if (fall > 1.2) audio.play('step', { mat: BLOCKS[player.groundBlock()].sound, vol: 1.5 });
+  // A jump (or any fall of more than 1.1 blocks) onto farmland tramples it back to dirt.
+  const [px, py, pz] = player.pos;
+  trample(world, Math.floor(px), Math.floor(py - 0.05), Math.floor(pz), fall);
 };
 weather.onThunder = (delay, dist) => setTimeout(() => audio.play('thunder', { vol: Math.max(0.4, 1.2 - dist / 150), crack: dist < 60 ? 1 : 0.3 }), delay * 1000);
 
@@ -813,11 +819,44 @@ function fireUseItem() {
   return prevented;
 }
 
+/** What a stack places: a block's own id, or the crop stage an item plants (its `plants`), else null. */
+function placeableId(stack) {
+  if (!stack) return null;
+  if (isBlockId(stack.id)) return stack.id;
+  return ITEMS[stack.id]?.plants ?? null;
+}
+// Would the held stack plant its crop against the block hit (on farmland)?
+function plantsAt(b, s) {
+  const id = s && !isBlockId(s.id) ? ITEMS[s.id]?.plants : undefined;
+  if (id === undefined || !b) return false;
+  const pl = placement(b, id);
+  return Boolean(pl) && isFarmland(world.getBlock(pl.p[0], pl.p[1] - 1, pl.p[2]));
+}
+// One right-click action on the block hit (a raycast result): a hoe tills grass or dirt; anything
+// else places the held block or plants the held seed. Returns whether it did something.
+function useOn(b) {
+  if (!b) return false;
+  if (heldTool()?.type === 'hoe') {
+    // Aiming at a plant (tall grass) tills the ground under it; the plant goes.
+    const [x, y, z] = b.hit, under = REPLACEABLE[b.id] && !isFluid(b.id) ? 1 : 0;
+    if (!tillAt(world, x, y - under, z)) return false;
+    useTool();
+    audio.play('dig', { mat: 'dirt', pos: b.hit });
+    return true;
+  }
+  const id = placeableId(inv.slots[selected]);
+  if (id === null || !placeBlock(b, id)) return false;
+  if (player.survival) { inv.takeOne(selected); ui.renderHotbar(); }
+  return true;
+}
+
 let eatTimer = 0;
 function updateUse(dt, hit) {
   mouse.placeCd -= dt;
   const s = inv.slots[selected];
-  const eating = mouse.right && !mouse.useBlocked && s && isFood(s.id) && player.survival && player.hunger < 20;
+  // A hungry player holding food that plants (a carrot) plants it on farmland, and eats it elsewhere.
+  const eating = mouse.right && !mouse.useBlocked && s && isFood(s.id) && player.survival && player.hunger < 20
+    && !(hit && plantsAt(hit.block, s));
   if (eating) {
     eatTimer += dt;
     if (Math.floor((eatTimer - dt) / 0.27) !== Math.floor(eatTimer / 0.27)) audio.play('eat');
@@ -836,7 +875,7 @@ function updateUse(dt, hit) {
   if (opensScreen(hit.block)) return; // a held right-click does not build onto a table, furnace or chest
 
   mouse.placeCd = 0.22;
-  if (s && isBlockId(s.id) && placeBlock(hit.block, s.id) && player.survival) { inv.takeOne(selected); ui.renderHotbar(); }
+  useOn(hit.block);
 }
 
 // Where and as what a held block goes when placed against the block hit (a raycast result):
@@ -900,6 +939,7 @@ function placeBlock(b, id) {
     if (def.shape === 'cross' && ![B.GRASS, B.DIRT, B.SNOW, B.SAND, B.RED_SAND, B.COARSE_DIRT, B.MUD, B.MOSS, B.BLACK_SAND].includes(below)) return false;
   }
   if (def.hang && !hangsFrom(world.getBlock(p[0], p[1] + 1, p[2]))) return false;
+  if (def.crop && !isFarmland(world.getBlock(p[0], p[1] - 1, p[2]))) return false; // crops are planted on farmland only
   if (!world.setBlock(...p, pl.id)) return false;
   emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id });
   audio.play('place', { mat: def.sound, pos: p });
@@ -1198,6 +1238,14 @@ window.game = {
   get state() { return state; }, get ready() { return ready; },
   get difficulty() { return difficulty; },
   setTime: (t) => { timeOfDay = t; },
-  breakBlock, placeAtSpawn, spawnAt, placeBlock, pickBlock, lookHit,
+  breakBlock, placeAtSpawn, spawnAt, placeBlock, pickBlock, lookHit, placeableId,
   openBlock: (x, y, z) => openBlock(x, y, z),
+  // One right-click press on a look hit (lookHit()'s result, or a raycast result; default: where the
+  // player looks): mods' useItem first, then open a block's screen, till, place or plant. For tests.
+  useHeld: (hit = lookHit()) => {
+    const b = hit && (hit.block || (Array.isArray(hit.hit) ? hit : null));
+    if (fireUseItem()) return false;
+    if (b && opensScreen(b)) return openBlock(...b.hit);
+    return useOn(b);
+  },
 };

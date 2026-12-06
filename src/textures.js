@@ -6,7 +6,7 @@ import { mulberry32 } from './noise.js';
 import { T, BLOCKS, BOXES, isBlockId } from './blocks.js';
 import { I, ITEMS, TOOL_TIERS } from './items.js';
 import { BIOMES, BIOME } from './biomes.js';
-import { STONES, WOODS, COLOURS, ORES, STORAGE, TOOL_TYPES, planksKey, toolKey } from './content.js';
+import { STONES, WOODS, COLOURS, ORES, STORAGE, TOOL_TYPES, CROPS, planksKey, toolKey } from './content.js';
 
 export const TILE = 32;
 // The atlas is ATLAS_TILES x ATLAS_TILES tiles: 4096 in all, room for plenty of mods.
@@ -2013,6 +2013,227 @@ export function buildAtlas() {
   tile(T.CHEST_TOP, (s) => {
     chestBody(s);
     for (let y = 2; y < N - 2; y++) for (const x of [9, 22]) { ironPx(x, y, 0.55); ironPx(x + 1, y, 0.3); }   // straps
+  });
+
+  // ---------- farming (section 5) ----------
+  // Farmland: dirt raked into four ridges and furrows running across the tile; the wet one darker
+  // and cooler, with a sheen of water in the furrows.
+  const farmland = (s, wet) => {
+    each((x, y, px, py) => {
+      const r = (y + 2) & 7;                           // 0..7 across one ridge
+      const ridge = Math.sin((r + 0.5) / 8 * Math.PI); // 0 in the furrow, 1 on the crest
+      let c = ramp(P.dirt, clamp(0.18 + ridge * 0.55 + (fbm(px, py, 8, 2, s) - 0.5) * 0.35 + rnd() * 0.12));
+      if (r === 7 || r === 0) c = mul3(c, 0.74);       // the furrow's floor in shadow
+      else if (r === 3) c = mul3(c, 1.08);             // light on the crest
+      if (wet) {
+        c = mix3(mul3(c, 0.58), [34, 30, 34], 0.18);
+        if ((r === 7 || r === 0) && fbm(px, py, 4, 2, s + 3) > 0.52) c = mix3(c, [70, 84, 104], 0.35);
+      }
+      set(x, y, grain(c, 4));
+    });
+    for (let k = 0; k < 14; k++) {                     // clods and pebbles on the crests
+      const x = ri(N), y = ((ri(4) * 8) + 1) & 31;
+      set(x, y, grain(mul3(ramp(P.dirt, 0.85), wet ? 0.6 : 1), 6)); scale(x, y + 1, 0.8);
+    }
+  };
+  tile(T.FARMLAND, (s) => farmland(s, false));
+  tile(T.FARMLAND_WET, (s) => farmland(s, true));
+
+  // Crops: four stages each, from a sprout to the ripe plant, every stage taller than the last.
+  const LEAF = [[38, 70, 26], [52, 94, 34], [70, 118, 44], [94, 142, 60], [124, 166, 82]];
+  const STRAW = [[118, 90, 36], [156, 122, 50], [196, 160, 72], [222, 192, 100], [240, 218, 140]];
+  const HEIGHTS = [8, 14, 21, 28];
+  // A stalk from (x, bottom) up h px, leaning; calls at(x, y, t) at each step (t: 0 at the foot, 1 at the tip).
+  const stalk = (x, h, lean, pal, f0, at) => {
+    for (let k = 0; k < h; k++) {
+      const t = k / Math.max(1, h - 1), xx = Math.round(x + lean * t * t * h * 0.12), y = N - 1 - k;
+      put(xx, y, grain(ramp(pal, f0 + t * 0.3 + rnd() * 0.08), 4));
+      if (at) at(xx, y, t);
+    }
+  };
+  const blade = (x0, y0, dir, len, pal, f0, droop = 0.25) => {
+    let x = x0, y = y0, dy = -1;
+    for (let i = 0; i < len; i++) {
+      put(Math.round(x), Math.round(y), grain(ramp(pal, f0 + (i / len) * 0.3 + rnd() * 0.08), 4));
+      x += dir; y += dy; dy += droop;
+      if (dy > 0.6) dy = 0.6;
+    }
+  };
+  const blob = (cx, cy, r, pal, f0) => {
+    for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+      const d = Math.hypot(x, y);
+      if (d > r + 0.3) continue;
+      put(Math.round(cx + x), Math.round(cy + y), grain(ramp(pal, clamp(f0 + (-x - y) / (r * 3) - d / (r * 6))), 4));
+    }
+  };
+  const CROP_DRAW = {
+    WHEAT: (stage, h) => {
+      const ripe = stage === 3;
+      const pal = ripe ? STRAW : stage === 2 ? LEAF.map((c, i) => mix3(c, STRAW[i], 0.3)) : LEAF;
+      for (let k = 0; k < 7; k++) {
+        const x = 4 + k * 4 + ri(2), hh = h - ri(4);
+        stalk(x, hh, (rnd() - 0.5) * 2, pal, 0.2, null);
+        if (stage >= 2) {                                // the ear: a plump head of grains
+          const top = N - hh;
+          for (let i = 0; i < 6; i++) {
+            const y = top + i, f = 0.55 - i * 0.04 + rnd() * 0.1;
+            put(x - 1 + (i & 1), y, grain(ramp(pal, f), 5)); put(x + (i & 1), y, grain(ramp(pal, f + 0.15), 5));
+          }
+          if (ripe) for (let i = 0; i < 3; i++) put(x + (i % 2 ? 1 : -1), top - 1 - i, grain(ramp(STRAW, 0.9), 3));   // awns
+        } else blade(x, N - 1 - Math.floor(hh / 2), k % 2 ? 1 : -1, 3 + stage * 2, pal, 0.3);
+      }
+    },
+    CARROT: (stage, h) => {
+      // Feathery leaves in a fan; the ripe carrot's orange shoulder shows at the soil.
+      for (let k = 0; k < 5 + stage * 2; k++) {
+        const x = 8 + rnd() * 16, a = (rnd() - 0.5) * 3, hh = h - ri(5);
+        stalk(x, hh, a, LEAF, 0.25, (xx, y, t) => {
+          if (t > 0.35 && rnd() < 0.55) { put(xx - 1, y, grain(ramp(LEAF, 0.6 + rnd() * 0.2), 4)); put(xx + 1, y - 1, grain(ramp(LEAF, 0.5), 4)); }
+        });
+      }
+      if (stage === 3) {
+        const ORANGE = [[150, 60, 14], [196, 88, 22], [228, 122, 36], [244, 158, 70]];
+        for (const cx of [11, 20]) for (let y = 27; y < N; y++) for (let x = -2; x <= 2; x++) if (Math.abs(x) <= 2 - (y - 27) * 0.3) put(cx + x, y, grain(ramp(ORANGE, 0.5 - x * 0.12), 4));
+      }
+    },
+    POTATO: (stage, h) => {
+      // A bushy plant of round leaves; the ripe one in flower.
+      const n = 3 + stage * 3;
+      for (let k = 0; k < n; k++) {
+        const x = 9 + rnd() * 14, hh = Math.max(4, h - ri(7));
+        stalk(x, hh, (rnd() - 0.5) * 3, LEAF, 0.15, null);
+        blob(x + (rnd() - 0.5) * 3, N - hh + 1, 2 + (stage > 1 ? 1 : 0), LEAF, 0.45 + rnd() * 0.1);
+      }
+      if (stage === 3) for (let k = 0; k < 5; k++) {
+        const x = 8 + ri(16), y = N - h + ri(6);
+        for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]) put(x + dx, y + dy, grain(dx || dy ? [214, 206, 226] : [232, 196, 60], 4));
+      }
+    },
+    TOMATO: (stage, h) => {
+      // A climbing vine round a stake; green fruit, red when ripe.
+      for (let y = N - h; y < N; y++) { put(15, y, grain(ramp(P.wood, 0.55), 4)); put(16, y, grain(ramp(P.wood, 0.3), 4)); }
+      for (let side = -1; side <= 1; side += 2) {
+        stalk(15.5 + side * 2, h - 2, side * 2, LEAF, 0.2, (xx, y, t) => {
+          if (rnd() < 0.3) blade(xx, y, side, 3 + stage, LEAF, 0.4, 0.4);
+        });
+      }
+      if (stage >= 2) {
+        const RED = [[120, 20, 18], [176, 36, 28], [214, 62, 44], [238, 112, 90]];
+        const GREEN = [[60, 100, 30], [88, 132, 42], [122, 160, 60], [160, 190, 96]];
+        for (const [x, y] of [[10, N - h + 8], [21, N - h + 11], [12, N - h + 16], [20, N - h + 4]]) blob(x, y, 2, stage === 3 ? RED : GREEN, 0.5);
+      }
+    },
+    FLAX: (stage, h) => {
+      // Many slender straight stems with narrow leaves; pale blue flowers when ripe.
+      for (let k = 0; k < 9; k++) {
+        const x = 3 + k * 3.2 + rnd(), hh = h - ri(4);
+        stalk(x, hh, (rnd() - 0.5) * 1.2, LEAF, 0.3, (xx, y, t) => { if (t > 0.2 && rnd() < 0.18) put(xx + (rnd() < 0.5 ? -1 : 1), y, grain(ramp(LEAF, 0.55), 4)); });
+        if (stage === 3) {
+          const y = N - hh, BLUE = [[70, 96, 170], [104, 132, 206], [150, 176, 232], [200, 216, 246]];
+          for (const [dx, dy] of [[0, -1], [-1, 0], [1, 0], [0, 1]]) put(Math.round(x) + dx, y + dy, grain(ramp(BLUE, 0.5 + rnd() * 0.3), 4));
+          put(Math.round(x), y, [236, 222, 140]);
+        } else if (stage === 2) put(Math.round(x), N - hh - 1, grain(ramp(LEAF, 0.85), 3));     // buds
+      }
+    },
+  };
+  for (const c of CROPS) {
+    if (c.key === 'PUMPKIN') continue;
+    for (let stage = 0; stage < c.stages; stage++) tile(T[`${c.block}_${stage}`], () => { clear(); CROP_DRAW[c.key](stage, HEIGHTS[stage]); });
+  }
+  // Pumpkin vines: low and spreading, with broad lobed leaves; the last stage sets a small fruit.
+  const PUMPKIN = [[150, 70, 12], [196, 100, 20], [226, 132, 30], [242, 166, 60], [250, 200, 110]];
+  for (let stage = 0; stage < 3; stage++) {
+    tile(T[`PUMPKIN_VINE_${stage}`], () => {
+      clear();
+      const spread = 5 + stage * 5, h = 7 + stage * 5;
+      for (let side = -1; side <= 1; side += 2) {     // runners along the ground
+        for (let i = 0; i < spread; i++) put(16 + side * i, N - 1 - Math.round(Math.sin(i * 0.6) * 0.8), grain(ramp(LEAF, 0.3), 4));
+      }
+      for (let k = 0; k < 2 + stage * 2; k++) {
+        const x = 16 + (rnd() - 0.5) * spread * 1.6, hh = Math.max(4, h - ri(5));
+        stalk(x, hh, (rnd() - 0.5) * 2, LEAF, 0.2, null);
+        blob(x, N - hh + 2, 3 + Math.min(stage, 1), LEAF, 0.35 + rnd() * 0.15);
+      }
+      if (stage === 2) blob(16, N - 5, 4, PUMPKIN.map((c) => mix3(c, LEAF[2], 0.3)), 0.5);
+    });
+  }
+  // The Pumpkin: deep orange ribs down the sides; the top with its ribs meeting at a woody stalk.
+  tile(T.PUMPKIN_SIDE, (s) => each((x, y, px, py) => {
+    const rib = Math.abs(Math.sin((px + 2) / 32 * Math.PI * 5));      // five ribs across
+    let f = 0.2 + rib * 0.55 + (fbm(px, py, 4, 2, s) - 0.5) * 0.2 + rnd() * 0.06;
+    if (y < 2 || y > N - 3) f -= 0.12;
+    set(x, y, grain(ramp(PUMPKIN, clamp(f)), 4));
+  }));
+  tile(T.PUMPKIN_TOP, (s) => {
+    each((x, y, px, py) => {
+      const dx = px - 16, dy = py - 16, a = Math.atan2(dy, dx), r = Math.hypot(dx, dy);
+      const rib = Math.abs(Math.sin(a * 5));
+      set(x, y, grain(ramp(PUMPKIN, clamp(0.25 + rib * 0.45 - r / 70 + (fbm(px, py, 4, 2, s) - 0.5) * 0.15 + rnd() * 0.05)), 4));
+    });
+    const STALK = [[58, 50, 26], [84, 74, 38], [112, 100, 54], [140, 126, 72]];
+    for (let y = -3; y <= 3; y++) for (let x = -3; x <= 3; x++) if (x * x + y * y <= 9) put(16 + x, 16 + y, grain(ramp(STALK, 0.5 - (x + y) * 0.08), 5));
+  });
+  // Wild crops: a loose, untidy clump of the ripe plant among grass.
+  for (const c of CROPS) {
+    if (c.key === 'PUMPKIN') continue;
+    tile(T[c.wild], () => {
+      clear();
+      for (let k = 0; k < 6; k++) stalk(3 + rnd() * 26, 5 + ri(9), (rnd() - 0.5) * 3, P.grass, 0.25, null);
+      CROP_DRAW[c.key](3, 22 + ri(5));
+    });
+  }
+
+  // Seeds and crop items.
+  const SEED_SPOTS = [[16, 16], [9, 12], [23, 11], [10, 22], [22, 22], [16, 7], [16, 26], [5, 17], [27, 17]];
+  const seeds = (pal, w, h, n, spots) => (px, py) => {
+    for (let k = 0; k < n; k++) {
+      const [cx, cy] = SEED_SPOTS[k], t = 0.6 + k * 1.1;
+      const dx = px - cx, dy = py - cy, u = dx * Math.cos(t) + dy * Math.sin(t), v = -dx * Math.sin(t) + dy * Math.cos(t);
+      if ((u / w) ** 2 + (v / h) ** 2 < 1) return ramp(pal, clamp(0.55 - v / h * 0.3 - u / w * 0.1 + (spots && (Math.floor(px + py) % 5 === 0) ? -0.25 : 0)));
+    }
+    return null;
+  };
+  sprite(I.WHEAT_SEEDS, seeds(STRAW.map((c) => mul3(c, 0.85)), 2.6, 1.4, 7));
+  sprite(I.TOMATO_SEEDS, seeds([[170, 150, 100], [196, 178, 124], [220, 204, 150], [238, 226, 182]], 2.4, 1.8, 6));
+  sprite(I.FLAX_SEEDS, seeds([[56, 34, 20], [86, 54, 30], [120, 78, 44], [168, 120, 76]], 2.2, 1.3, 8));
+  sprite(I.PUMPKIN_SEEDS, seeds([[176, 166, 130], [206, 198, 166], [228, 222, 196], [246, 242, 224]], 3.6, 2.2, 5));
+  sprite(I.WHEAT, (px, py, u, v) => {
+    // A sheaf: stalks bound with a band, ears at the top right.
+    if (u > 6 && u < 31 && Math.abs(v) < 4 - (u < 14 ? 0 : 0)) {
+      if (u > 15 && u < 18) return ramp(P.wood, 0.3);
+      if (u > 22) return ramp(STRAW, 0.55 + Math.sin(u * 2.4 + v) * 0.15 + rnd() * 0.08);
+      return Math.round(v + 4) % 2 ? ramp(STRAW, 0.45 + rnd() * 0.08) : ramp(STRAW, 0.25);
+    }
+    return null;
+  });
+  sprite(I.CARROT, (px, py, u, v) => {
+    if (u > 22 && u < 30 && Math.abs(v + (u - 26) * 0.4) < 1.2 + (u > 26 ? 1 : 0) * Math.abs(Math.sin(u))) return ramp(LEAF, 0.5 + rnd() * 0.2);
+    const half = Math.max(0, (u - 3) / 19 * 4.2);
+    if (u > 3 && u < 23 && Math.abs(v) < half) {
+      const ring = Math.floor(u) % 4 === 0 ? -0.15 : 0;
+      return ramp([[150, 60, 14], [196, 88, 22], [228, 122, 36], [244, 158, 70]], clamp(0.55 - v / half * 0.3 + ring));
+    }
+    return null;
+  });
+  sprite(I.POTATO, (px, py, u, v, s) => {
+    const dx = px - 16, dy = py - 17, r = 10 + Math.sin(Math.atan2(dy, dx) * 3) * 1.2;
+    if ((dx / r) ** 2 + (dy / (r * 0.75)) ** 2 > 1) return null;
+    const eye = vnoise(px, py, 6, 6, s) > 0.78 ? -0.25 : 0;
+    return ramp([[112, 82, 44], [148, 112, 64], [184, 146, 92], [214, 180, 128]], clamp(0.55 - dx * 0.025 - dy * 0.03 + eye + rnd() * 0.06));
+  });
+  sprite(I.TOMATO, (px, py) => {
+    const star = Math.abs(px - 16) + Math.abs(py - 8) * 1.8;
+    if (star < 4 && py < 10) return ramp(LEAF, 0.55);
+    const l = sphere(px, py * 1.12, 16, 19 * 1.12, 10);
+    return l === null ? null : ramp([[110, 18, 16], [168, 34, 26], [210, 58, 40], [236, 104, 82], [250, 180, 160]], 0.1 + l * 0.85);
+  });
+  sprite(I.FLAX_FIBRE, (px, py, u, v) => {
+    // A twisted hank of pale fibre, tied in the middle.
+    if (u < 3 || u > 29) return null;
+    const w = 3.2 + Math.sin(u * 0.4) * 0.6;
+    if (Math.abs(v) > w) return null;
+    if (u > 15 && u < 17.5) return [138, 116, 80];
+    return ramp([[150, 140, 112], [186, 176, 146], [214, 206, 178], [236, 230, 208]], clamp(0.5 + Math.sin((v + u * 0.6) * 1.8) * 0.2 + rnd() * 0.06));
   });
 
 

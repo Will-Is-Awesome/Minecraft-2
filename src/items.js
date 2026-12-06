@@ -1,6 +1,6 @@
 // Items (tools, food, materials) and the inventory model. Recipes are in recipes.js.
 import { B, BLOCKS, BLOCK_KEYS, isBlockId } from './blocks.js';
-import { TIERS, GOLD_TOOLS, TOOL_TYPES, TOOL_LABEL, ORES, toolKey, toolStats } from './content.js';
+import { TIERS, GOLD_TOOLS, TOOL_TYPES, TOOL_LABEL, ORES, CROPS, toolKey, toolStats } from './content.js';
 
 export const I = {
   STICK: 256, COAL: 257, SHARD: 258, APPLE: 259, MEAT_RAW: 260, MEAT_COOKED: 261, ESSENCE: 262,
@@ -122,6 +122,30 @@ for (const t of [...['copper', 'bronze', 'iron', 'ember'].map(tierOf), GOLD_TOOL
 for (const t of FIRST_TIERS) addItem(toolKey('hoe', t), `${t.name} ${TOOL_LABEL.hoe}`, { tool: toolStats('hoe', t) });
 // Ores drop their item, in either rock.
 for (const o of ORES) for (const k of [o.block, o.deep]) if (k) BLOCKS[B[k]].drop = I[o.drop];
+
+// Farming (section 5): seeds and crops. An item that plants a crop has `plants` (its stage 0 block).
+addItem('WHEAT_SEEDS', 'Wheat Seeds');
+addItem('WHEAT', 'Wheat');
+addItem('CARROT', 'Carrot', { food: 2, sat: 1.2 });
+addItem('POTATO', 'Potato', { food: 1, sat: 0.6 });
+addItem('TOMATO_SEEDS', 'Tomato Seeds');
+addItem('TOMATO', 'Tomato', { food: 2, sat: 1.2 });
+addItem('FLAX_SEEDS', 'Flax Seeds');
+addItem('FLAX_FIBRE', 'Flax Fibre');
+addItem('PUMPKIN_SEEDS', 'Pumpkin Seeds');
+{
+  const rolls = (drops) => ({ rolls: drops.map(([k, min, max]) => [I[k], min, max]) });
+  for (const c of CROPS) {
+    ITEMS[I[c.seed]].plants = B[`${c.block}_0`];
+    for (let stage = 0; stage < c.stages; stage++) {
+      const ripe = stage === c.stages - 1 && c.ripe;
+      BLOCKS[B[`${c.block}_${stage}`]].drop = rolls(ripe ? c.ripe : c.young);
+    }
+    if (c.wildDrops) BLOCKS[B[c.wild]].drop = rolls(c.wildDrops);
+  }
+  // Tall grass now and then gives wheat seeds.
+  BLOCKS[B.TALL_GRASS].drop = { rolls: [[I.WHEAT_SEEDS, 1, 1, 0.12]] };
+}
 
 // ---------- Crafting ----------
 // Recipes live in recipes.js (which imports this module). A recipe input is

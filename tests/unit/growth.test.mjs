@@ -152,3 +152,40 @@ test('Hanging Vines hang from leaves or rock (and vines) and fall when what hold
   for (let i = 0; i < 4; i++) w.tick(0.05);
   assert.equal(w.getBlock(X + 2, Y + 4, Z), B.AIR);
 });
+
+test('sapling stages survive a save', () => {
+  const w = flatWorld();
+  w.setBlock(X, Y, Z, B.OAK_SAPLING);
+  const always = () => 0;     // every random tick that reaches the sapling advances it
+  w.tickSapling(X, Y, Z, 'OAK', always);
+  w.tickSapling(X, Y, Z, 'OAK', always);
+  assert.deepEqual(w.serializeGrowth(), { [`${X},${Y},${Z}`]: 2 });
+  // A world built from the saved edits and growth: one more advance grows the tree.
+  const saved = JSON.parse(JSON.stringify({ mods: w.serializeMods(), growth: w.serializeGrowth() }));
+  const v = new World(5, saved.mods, { type: 'flat' });
+  v.loadGrowth(saved.growth);
+  v.ensure(0, 0, LIT);
+  assert.equal(v.getBlock(X, Y, Z), B.OAK_SAPLING);
+  v.tickSapling(X, Y, Z, 'OAK', always);
+  assert.equal(v.getBlock(X, Y, Z), B.LOG, 'the third advance grew the tree');
+  // Without the saved stage the same advance only moves it to stage 1.
+  const u = new World(5, saved.mods, { type: 'flat' });
+  u.ensure(0, 0, LIT);
+  u.tickSapling(X, Y, Z, 'OAK', always);
+  assert.equal(u.getBlock(X, Y, Z), B.OAK_SAPLING);
+  // Entries that are not a sapling's, or whose stage is not 1 or 2, are dropped; older saves have none.
+  const bad = new World(5, saved.mods, { type: 'flat' });
+  bad.loadGrowth({
+    [`${X + 1},${Y},${Z}`]: 1, [`${X},${Y - 1},${Z}`]: 1, // cells that hold no sapling
+    [`${X},${Y},${Z}`]: 0, 'nonsense': 1, '1,2': 1,
+  });
+  bad.loadGrowth({ [`${X},${Y},${Z}`]: 3 });
+  bad.loadGrowth({ [`${X},${Y},${Z}`]: 'x' });
+  bad.loadGrowth({ [`${X},${Y},${Z}`]: 1.5 });
+  bad.loadGrowth(undefined);
+  bad.loadGrowth(null);
+  bad.loadGrowth('growth');
+  assert.equal(bad.saplingStages.size, 0);
+  bad.loadGrowth({ [`${X},${Y},${Z}`]: 2 });
+  assert.deepEqual(bad.serializeGrowth(), { [`${X},${Y},${Z}`]: 2 });
+});

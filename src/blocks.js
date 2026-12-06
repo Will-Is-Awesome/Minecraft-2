@@ -1,6 +1,6 @@
 // Block and texture-tile registry.
 import { shapeBoxes, coverMask, FACINGS } from './shapes.js';
-import { STONES as STONE_ROWS, WOODS, COLOURS, ORES, STORAGE, planksKey } from './content.js';
+import { STONES as STONE_ROWS, WOODS, COLOURS, ORES, STORAGE, CROPS, planksKey } from './content.js';
 
 export const B = {
   AIR: 0, GRASS: 1, DIRT: 2, STONE: 3, SAND: 4, WATER: 5, LOG: 6, LEAVES: 7,
@@ -511,6 +511,30 @@ export function litFurnace(id, lit) {
   return f === undefined ? id : BLOCKS[lit ? B.FURNACE_LIT : B.FURNACE].facings[f];
 }
 
+// ---------- farming (section 5) ----------
+// 9. Farmland (dry, then wet), the stages of each crop in CROPS, the Pumpkin, then the wild crops.
+// A crop's stages are blocks: `crop.next` is the block the stage grows into (null on the last).
+// Drops are items, set in items.js once the items exist. Growth is in farming.js.
+for (const [key, wet] of [['FARMLAND', false], ['FARMLAND_WET', true]]) {
+  addBlock(key, def('Farmland', newTile(key), T.DIRT, T.DIRT,
+    { hardness: 0.6, tool: 'shovel', sound: 'dirt', drop: B.DIRT, creative: false, farmland: true, ...(wet ? { wet: true } : {}) }));
+}
+for (const c of CROPS) {
+  const ids = [];
+  for (let stage = 0; stage < c.stages; stage++) {
+    const key = `${c.block}_${stage}`;
+    ids.push(addBlock(key, plant(c.key === 'PUMPKIN' ? 'Pumpkin Vine' : `${c.name} Crop`, newTile(key),
+      { support: false, replaceable: false, creative: false, category: 'plants', crop: { key: c.key, stage, next: null } })));
+  }
+  ids.forEach((id, i) => { if (i + 1 < ids.length) BLOCKS[id].crop.next = ids[i + 1]; });
+}
+{
+  const side = newTile('PUMPKIN_SIDE'), top = newTile('PUMPKIN_TOP');
+  addBlock('PUMPKIN', def('Pumpkin', top, side, top, { hardness: 1, tool: 'axe', sound: 'wood', category: 'plants' }));
+  BLOCKS[B[`${CROPS.find((c) => c.key === 'PUMPKIN').block}_2`]].crop.next = B.PUMPKIN;
+}
+for (const c of CROPS) if (c.wild !== 'PUMPKIN') newPlant(c.wild, `Wild ${c.name}`);
+
 refreshBlockTables();
 
 // Template for new cube blocks (used by mods).
@@ -530,6 +554,16 @@ export function blockDrops(id, rnd = Math.random) {
     return out;
   }
   if (d === 'deadbush') return rnd() < 0.5 ? [[256, 1]] : [];
+  if (d.rolls) {
+    // [[id, min, max, chance = 1], ...]: each roll that passes its chance gives min..max (none if 0).
+    const out = [];
+    for (const [rid, min, max, chance = 1] of d.rolls) {
+      if (chance < 1 && rnd() >= chance) continue;
+      const n = min + Math.floor(rnd() * (max - min + 1));
+      if (n > 0) out.push([rid, n]);
+    }
+    return out;
+  }
   if (Array.isArray(d)) return d; // [[itemId, count], ...] (mods)
   return [[d, 1]];
 }

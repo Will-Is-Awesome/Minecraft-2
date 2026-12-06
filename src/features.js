@@ -1,5 +1,5 @@
 // Decoration features placed on generated columns: eight tree species, giant glowcaps,
-// petrified trunks, plants, coral and four small structures. Pure: a feature gets a
+// petrified trunks, plants, wild crops, coral and four small structures. Pure: a feature gets a
 // `place` callback and a hash, and never reads the world, so what it writes depends only
 // on its anchor. Imports only data modules, so it runs under Node and in a worker.
 // Arithmetic only (round shapes come from squared distances): no trig, exp, log or pow.
@@ -367,6 +367,13 @@ export const FEATURES = Object.freeze({
   cactus_bloom: F(0, of(B.SAND, B.RED_SAND, B.COARSE_DIRT, B.GRASS), plant(B.CACTUS_FLOWER)),
   barrel_cactus: F(0, of(B.SAND, B.RED_SAND, B.COARSE_DIRT, B.GRASS), (place) => place(0, 0, 0, B.BARREL_CACTUS, true)),
   mushroom_r: F(0, of(B.GRASS, B.MOSS, B.DIRT, B.MUD, B.COARSE_DIRT), plant(B.MUSHROOM_RED)),
+  // Wild crops (section 5).
+  wild_wheat: F(0, GRASSY, plant(B.WILD_WHEAT)),
+  wild_carrot: F(0, GRASSY, plant(B.WILD_CARROT)),
+  wild_potato: F(0, of(B.GRASS, B.SNOW), plant(B.WILD_POTATO)),
+  wild_tomato: F(0, GRASSY, plant(B.WILD_TOMATO)),
+  wild_flax: F(0, GRASSY, plant(B.WILD_FLAX)),
+  wild_pumpkin: F(0, GRASSY, (place) => place(0, 0, 0, B.PUMPKIN, true)),
   coral: F(2, of(B.SAND), coral, { water: 'reef' }),
   boulder: F(2, SOLID_GROUND, boulder, { foot: boulderFoot, tol: [2, 2] }),
   fallen_log: F(5, SOIL, fallenLog, { foot: logFoot, tol: [0, 0], footGround: true }),
@@ -440,7 +447,7 @@ export function pickFeature(table, r, treeDensity) {
 const LEAF_IDS = new Set([B.LEAVES, B.BIRCH_LEAVES, B.PINE_LEAVES, B.REDWOOD_LEAVES, B.ACACIA_LEAVES, B.PALM_LEAVES,
   B.MANGROVE_LEAVES, B.MAPLE_LEAVES, B.GLOWCAP_CAP]);
 const LOG_IDS = new Set([B.LOG, B.BIRCH_LOG, B.PINE_LOG, B.REDWOOD_LOG, B.ACACIA_LOG, B.PALM_LOG, B.MAPLE_LOG,
-  B.GLOWCAP_STEM, B.PETRIFIED_LOG, B.FOSSIL_STONE, B.CACTUS, B.BARREL_CACTUS]);
+  B.GLOWCAP_STEM, B.PETRIFIED_LOG, B.FOSSIL_STONE, B.CACTUS, B.BARREL_CACTUS, B.PUMPKIN]);
 const WET_IDS = new Set([B.MANGROVE_LOG, B.CORAL_ROSE, B.CORAL_AZURE, B.CORAL_GOLD, B.CORAL_VIOLET]);
 const rank = (tier, key, sub = 0) => ((tier * 65536 + key) * 16) + sub;
 /** The rank of a block for decoration overlaps (see above): higher replaces lower. */

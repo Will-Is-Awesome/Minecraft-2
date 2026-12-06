@@ -127,6 +127,31 @@ export const STORAGE = [
   { key: 'EMBERSTEEL_BLOCK', name: 'Block of Embersteel', item: 'EMBERSTEEL_INGOT', tier: 6 },
 ];
 
+// ---------- farming (section 5) ----------
+
+/**
+ * Crops. `block` is the B-key prefix of the stage blocks (<block>_0 .. <block>_<stages - 1>);
+ * `seed` the I key of the item that plants stage 0. Drops are [I key, min, max]: `ripe` from the
+ * last stage, `young` from the others. `wild` is the B key of the form found growing in the
+ * world, which drops `wildDrops`. The pumpkin has no ripe stage (ripe: null): its last vine stage
+ * grows into the Pumpkin block, which is also its wild form and drops itself (wildDrops: null).
+ */
+export const CROPS = [
+  { key: 'WHEAT', name: 'Wheat', block: 'WHEAT_CROP', stages: 4, seed: 'WHEAT_SEEDS',
+    ripe: [['WHEAT', 1, 1], ['WHEAT_SEEDS', 1, 3]], young: [['WHEAT_SEEDS', 1, 1]], wild: 'WILD_WHEAT', wildDrops: [['WHEAT_SEEDS', 1, 2]] },
+  { key: 'CARROT', name: 'Carrot', block: 'CARROT_CROP', stages: 4, seed: 'CARROT',
+    ripe: [['CARROT', 2, 4]], young: [['CARROT', 1, 1]], wild: 'WILD_CARROT', wildDrops: [['CARROT', 1, 2]] },
+  { key: 'POTATO', name: 'Potato', block: 'POTATO_CROP', stages: 4, seed: 'POTATO',
+    ripe: [['POTATO', 2, 4]], young: [['POTATO', 1, 1]], wild: 'WILD_POTATO', wildDrops: [['POTATO', 1, 2]] },
+  { key: 'TOMATO', name: 'Tomato', block: 'TOMATO_CROP', stages: 4, seed: 'TOMATO_SEEDS',
+    ripe: [['TOMATO', 2, 3], ['TOMATO_SEEDS', 1, 2]], young: [['TOMATO_SEEDS', 1, 1]], wild: 'WILD_TOMATO',
+    wildDrops: [['TOMATO', 1, 1], ['TOMATO_SEEDS', 1, 2]] },
+  { key: 'FLAX', name: 'Flax', block: 'FLAX_CROP', stages: 4, seed: 'FLAX_SEEDS',
+    ripe: [['FLAX_FIBRE', 1, 2], ['FLAX_SEEDS', 1, 3]], young: [['FLAX_SEEDS', 1, 1]], wild: 'WILD_FLAX', wildDrops: [['FLAX_SEEDS', 1, 2]] },
+  { key: 'PUMPKIN', name: 'Pumpkin', block: 'PUMPKIN_VINE', stages: 3, seed: 'PUMPKIN_SEEDS',
+    ripe: null, young: [['PUMPKIN_SEEDS', 1, 1]], wild: 'PUMPKIN', wildDrops: null },
+];
+
 /** I-key prefix of each tool type: PICK_COPPER, AXE_BRONZE, HOE_EMBER, SWORD_GOLD. */
 export const TOOL_PREFIX = { pickaxe: 'PICK', axe: 'AXE', shovel: 'SHOVEL', sword: 'SWORD', hoe: 'HOE' };
 export const TOOL_LABEL = { pickaxe: 'Pickaxe', axe: 'Axe', shovel: 'Shovel', sword: 'Sword', hoe: 'Hoe' };

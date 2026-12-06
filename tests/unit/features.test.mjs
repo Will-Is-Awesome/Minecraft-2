@@ -10,7 +10,8 @@ import { CS, idx, ckey } from '../../src/consts.js';
 const NAMES = ['oak', 'birch', 'pine', 'redwood', 'acacia', 'palm', 'mangrove', 'maple', 'glowcap', 'petrified',
   'grass', 'fern', 'shrub', 'dry_grass', 'reeds', 'cactus', 'deadbush', 'flower_r', 'flower_y', 'flower_b', 'flower_w',
   'flower_v', 'flower_o', 'mushroom_t', 'mushroom_s', 'coral', 'boulder', 'fallen_log', 'well', 'tower',
-  'redwood_single', 'flower_p', 'tidebloom', 'tall_fern', 'cattail', 'cactus_bloom', 'barrel_cactus', 'mushroom_r'];
+  'redwood_single', 'flower_p', 'tidebloom', 'tall_fern', 'cattail', 'cactus_bloom', 'barrel_cactus', 'mushroom_r',
+  'wild_wheat', 'wild_carrot', 'wild_potato', 'wild_tomato', 'wild_flax', 'wild_pumpkin'];
 const LEAFY = new Set([B.LEAVES, B.BIRCH_LEAVES, B.PINE_LEAVES, B.REDWOOD_LEAVES, B.ACACIA_LEAVES, B.PALM_LEAVES,
   B.MANGROVE_LEAVES, B.MAPLE_LEAVES, B.GLOWCAP_CAP]);
 
@@ -124,7 +125,8 @@ test('features: coral stays under water; plants are one block', () => {
     }
   }
   for (const n of ['grass', 'fern', 'shrub', 'dry_grass', 'reeds', 'deadbush', 'flower_r', 'flower_o', 'mushroom_t', 'mushroom_s',
-    'flower_p', 'tidebloom', 'tall_fern', 'cattail', 'cactus_bloom', 'barrel_cactus', 'mushroom_r']) {
+    'flower_p', 'tidebloom', 'tall_fern', 'cattail', 'cactus_bloom', 'barrel_cactus', 'mushroom_r',
+    'wild_wheat', 'wild_carrot', 'wild_potato', 'wild_tomato', 'wild_flax', 'wild_pumpkin']) {
     assert.deepEqual(record(n, 3).map((e) => e.slice(0, 3)), [[0, 0, 0]], n);
   }
 });
@@ -404,4 +406,40 @@ test('player edits survive decoration when chunks are unloaded and loaded again 
   for (const [x, z] of area) w.chunks.delete(ckey(x, z));
   for (const [x, z] of spiral(cx, cz, 2).reverse()) w.ensure(x, z, POPULATED);
   check(w, 'reloaded in reverse spiral order');
+});
+
+// ---------- wild crops (section 5, task 1) ----------
+
+// Seed 1 chunks where each wild crop and the Pumpkin grow (found by scanning populated chunks).
+const WILD_PINS = {
+  WILD_WHEAT: [-6, -6], WILD_FLAX: [-6, -6], WILD_POTATO: [-12, -12], WILD_CARROT: [0, -12], WILD_TOMATO: [-12, -6], PUMPKIN: [24, 24],
+};
+test('every wild crop and the Pumpkin grow in generated terrain, on grass (or snow for potatoes)', { timeout: 120000 }, () => {
+  const w = new World(SEED, {}, { type: 'standard' });
+  for (const [key, [cx, cz]] of Object.entries(WILD_PINS)) {
+    const c = w.ensure(cx, cz, POPULATED);
+    let n = 0;
+    for (let i = 0; i < CS * CS * WH; i++) {
+      if (c.blocks.get(i) !== B[key]) continue;
+      n++;
+      const under = c.blocks.get(i - 256);
+      assert.ok(under === B.GRASS || (key === 'WILD_POTATO' && under === B.SNOW), `${key} stands on ${BLOCKS[under].name}`);
+    }
+    assert.ok(n > 0, `${BLOCKS[B[key]].name} at chunk ${cx},${cz}`);
+  }
+});
+
+// The cells holding logs in the Forest chunk at FOREST, recorded before the wild crops were added
+// to the biomes' decoration: appending to a decor list moves no tree.
+const FOREST_LOGS = [53646, 53871, 53902, 53992, 54127, 54158, 54248, 54335, 54349, 54383, 54414, 54504, 54591, 54605, 54639,
+  54670, 54760, 54773, 54847, 54861, 54889, 54895, 54920, 55029, 55052, 55103, 55117, 55145, 55176, 55280, 55285, 55308, 55359,
+  55373, 55401, 55432, 55536, 55541, 55564, 55607, 55629, 55657, 55688, 55792, 55797, 55820, 55863, 55908, 55913, 56048, 56076,
+  56119, 56164, 56169, 56332, 56336, 56375, 56420, 56592, 56631, 56676, 56848, 56887, 56932, 57104, 57360, 57616];
+test('the trees of a Forest chunk are where they were before the wild crops', { timeout: 120000 }, () => {
+  const w = new World(SEED, {}, { type: 'standard' });
+  const c = w.ensure(FOREST[0], FOREST[1], POPULATED);
+  assert.equal(c.biome[0], BIOME.FOREST);
+  const logs = [];
+  for (let i = 0; i < CS * CS * WH; i++) if (LOGS.includes(c.blocks.get(i))) logs.push(i);
+  assert.deepEqual(logs, FOREST_LOGS);
 });

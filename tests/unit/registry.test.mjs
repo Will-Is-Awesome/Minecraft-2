@@ -93,9 +93,15 @@ const HIGH_KEYS = [
   // Section 4 (crafting and smelting).
   'CRAFTING_TABLE', 'FURNACE_N', 'FURNACE_E', 'FURNACE_S', 'FURNACE_W',
   'FURNACE_LIT_N', 'FURNACE_LIT_E', 'FURNACE_LIT_S', 'FURNACE_LIT_W', 'CHEST_N', 'CHEST_E', 'CHEST_S', 'CHEST_W',
+  // Section 5 (farming).
+  'FARMLAND', 'FARMLAND_WET', 'WHEAT_CROP_0', 'WHEAT_CROP_1', 'WHEAT_CROP_2', 'WHEAT_CROP_3',
+  'CARROT_CROP_0', 'CARROT_CROP_1', 'CARROT_CROP_2', 'CARROT_CROP_3', 'POTATO_CROP_0', 'POTATO_CROP_1', 'POTATO_CROP_2',
+  'POTATO_CROP_3', 'TOMATO_CROP_0', 'TOMATO_CROP_1', 'TOMATO_CROP_2', 'TOMATO_CROP_3', 'FLAX_CROP_0', 'FLAX_CROP_1',
+  'FLAX_CROP_2', 'FLAX_CROP_3', 'PUMPKIN_VINE_0', 'PUMPKIN_VINE_1', 'PUMPKIN_VINE_2', 'PUMPKIN', 'WILD_WHEAT',
+  'WILD_CARROT', 'WILD_POTATO', 'WILD_TOMATO', 'WILD_FLAX',
 ];
 
-test('block ids from a917d19 are pinned, and section 4\'s blocks follow them', () => {
+test('block ids from a917d19 are pinned, and sections 4 and 5\'s blocks follow them', () => {
   assert.equal(HIGH_KEYS.indexOf('EMBERGLASS'), 333);
   HIGH_KEYS.forEach((k, i) => {
     assert.equal(B[k], VANILLA_HIGH.first + i, `B.${k}`);
@@ -105,6 +111,17 @@ test('block ids from a917d19 are pinned, and section 4\'s blocks follow them', (
   assert.equal(B.FURNACE, B.FURNACE_N);
   assert.equal(B.FURNACE_LIT, B.FURNACE_LIT_N);
   assert.equal(B.CHEST, B.CHEST_N);
+  // Section 5's farming blocks follow the chest, and its items the sky hoe.
+  assert.equal(B.FARMLAND, 16731);
+  assert.equal(B.WILD_FLAX, 16761);
+  assert.equal(I.WHEAT_SEEDS, 324);
+  assert.equal(I.PUMPKIN_SEEDS, 332);
+  const items = ['WHEAT_SEEDS', 'WHEAT', 'CARROT', 'POTATO', 'TOMATO_SEEDS', 'TOMATO', 'FLAX_SEEDS', 'FLAX_FIBRE', 'PUMPKIN_SEEDS'];
+  items.forEach((k, i) => assert.equal(I[k], 324 + i, `I.${k}`));
+});
+
+test('no key names both a block and an item', () => {
+  assert.deepEqual(Object.keys(B).filter((k) => k in I), []);
 });
 
 test('addBlock hands out the next ids in VANILLA_HIGH and records the key', () => {
