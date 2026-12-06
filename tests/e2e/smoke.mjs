@@ -214,10 +214,11 @@ try {
   await g.page.keyboard.press('Escape');
 
   // The tool ladder in survival: a wooden pickaxe gets nothing from Copper Ore (and says so once),
-  // a stone pickaxe gets Raw Copper, and Raw Copper with Coal crafts a Copper Ingot.
+  // a stone pickaxe gets Raw Copper, and Raw Copper smelts into a Copper Ingot.
   const ore = await g.page.evaluate(async () => {
     const { B } = await import('/src/blocks.js');
-    const { I, RECIPES } = await import('/src/items.js');
+    const { I } = await import('/src/items.js');
+    const { smeltResult } = await import('/src/recipes.js');
     const game = window.game, { world, player, inv, entities, ui } = game;
     const MSG = 'This needs a better pickaxe.';
     const toasts = [], drops = [];
@@ -248,13 +249,8 @@ try {
       out.hand = mine(null, 0, B.COAL_ORE);
       mine(null, 0, B.COAL_ORE);
       out.handToasts = toasts.filter((t) => t === 'This needs a pickaxe.').length;
-      inv.slots.fill(null);
-      inv.add(I.RAW_COPPER, 1);
-      inv.add(I.COAL, 1);
-      const r = RECIPES.find((q) => q.out[0] === I.COPPER_INGOT && q.in[0][0] === I.RAW_COPPER);
-      out.crafted = !!r && inv.canCraft(r) && !!inv.craft(r);
-      out.ingots = inv.countOf(I.COPPER_INGOT);
-      out.left = inv.countOf(I.RAW_COPPER) + inv.countOf(I.COAL);
+      const smelt = smeltResult(I.RAW_COPPER);
+      out.smelted = !!smelt && smelt[0] === I.COPPER_INGOT && smelt[1] === 1;
     } finally {
       ui.toast = toast; entities.spawnItem = spawn;
       player.mode = 'creative';
@@ -267,7 +263,7 @@ try {
   check('the better-pickaxe hint shows once', ore.toasts1 === 1 && ore.toasts2 === 1 && ore.toasts3 === 1, `${ore.toasts1} ${ore.toasts2} ${ore.toasts3}`);
   check('Coal Ore by hand drops nothing and says a pickaxe is needed, once', ore.hand.gone && ore.hand.drops.length === 0 && ore.handToasts === 1,
     `${JSON.stringify(ore.hand)} ${ore.handToasts}`);
-  check('Raw Copper and Coal craft a Copper Ingot', ore.crafted && ore.ingots === 1 && ore.left === 0, JSON.stringify(ore));
+  check('Raw Copper smelts into a Copper Ingot', ore.smelted, JSON.stringify(ore));
 
   check('bedrock at y=0', r.bedrock0);
   check('bedrock below the world', r.bedrockBelow);

@@ -1,6 +1,7 @@
 // HUD (hotbar, hearts, hunger, air) and the inventory / crafting screen.
 import { itemIcon, hudIcon } from './textures.js';
-import { itemDef, ITEMS, RECIPES, creativeItems, ingredientIcon, ingredientLabel } from './items.js';
+import { itemDef, ITEMS, creativeItems, ingredientIcon, ingredientLabel } from './items.js';
+import { RECIPES } from './recipes.js';
 
 const $ = (id) => document.getElementById(id);
 

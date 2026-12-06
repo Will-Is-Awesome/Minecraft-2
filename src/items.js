@@ -1,6 +1,6 @@
-// Items (tools, food, materials), crafting recipes and the inventory model.
+// Items (tools, food, materials) and the inventory model. Recipes are in recipes.js.
 import { B, BLOCKS, BLOCK_KEYS, isBlockId } from './blocks.js';
-import { TIERS, GOLD_TOOLS, TOOL_TYPES, TOOL_LABEL, STONES, WOODS, COLOURS, ORES, STORAGE, SMELTING, planksKey, toolKey, toolStats } from './content.js';
+import { TIERS, GOLD_TOOLS, TOOL_TYPES, TOOL_LABEL, ORES, toolKey, toolStats } from './content.js';
 
 export const I = {
   STICK: 256, COAL: 257, SHARD: 258, APPLE: 259, MEAT_RAW: 260, MEAT_COOKED: 261, ESSENCE: 262,
@@ -110,92 +110,11 @@ for (const t of FIRST_TIERS) addItem(toolKey('hoe', t), `${t.name} ${TOOL_LABEL.
 for (const o of ORES) for (const k of [o.block, o.deep]) if (k) BLOCKS[B[k]].drop = I[o.drop];
 
 // ---------- Crafting ----------
-// Any-of ingredients. A recipe input is [itemId or { any: [ids], label }, count].
-const ANY_LOG = { any: WOODS.map((w) => B[w.log]), label: 'any log' };
-const ANY_PLANKS = { any: WOODS.map((w) => B[planksKey(w)]), label: 'any planks' };
-const ANY_CLAY = { any: [B.CLAY_ORANGE, B.CLAY_CREAM, B.CLAY_BROWN], label: 'any clay' };
-const ANY_COAL = { any: [I.COAL, I.CHARCOAL], label: 'coal or charcoal' };
-// A colour's source: a B key, or I.<key> for an item.
-const sourceId = (src) => (src.startsWith('I.') ? I[src.slice(2)] : B[src]);
-
+// Recipes live in recipes.js (which imports this module). A recipe input is
+// [itemId or { any: [ids], label }, count].
 export function matches(ing, id) {
   return typeof ing === 'number' ? ing === id : ing.any.includes(id);
 }
-
-const ANY_COBBLE = { any: STONES.filter((s) => s.cobbled).map((s) => B[s.cobbled]), label: 'any cobblestone' };
-// Tools: the tier's material and sticks. Planks and cobblestone of any kind will do.
-const TOOL_MATERIAL = { PLANKS: ANY_PLANKS, COBBLE: ANY_COBBLE };
-const TOOL_COST = { pickaxe: [3, 2], axe: [3, 2], shovel: [1, 2], sword: [2, 1], hoe: [2, 2] };
-const toolRecipes = [];
-for (const t of TOOL_TIERS) {
-  const material = t === GOLD_TOOLS ? 'GOLD_INGOT' : t.material;
-  const mat = TOOL_MATERIAL[material] ?? I[material];
-  for (const type of TOOL_TYPES) {
-    const [m, sticks] = TOOL_COST[type];
-    toolRecipes.push({ out: [I[toolKey(type, t)], 1], in: [[mat, m], [I.STICK, sticks]] });
-  }
-}
-// Metals (interim smelting with coal), bronze, lanterns, and storage blocks both ways.
-const metalRecipes = [
-  ...SMELTING.map(([raw, ingot]) => ({ out: [I[ingot], 1], in: [[I[raw], 1], [raw === 'RAW_EMBERSTONE' ? I.COAL : ANY_COAL, 1]] })),
-  { out: [I.BRONZE_INGOT, 4], in: [[I.COPPER_INGOT, 3], [I.TIN_INGOT, 1]] },
-  { out: [B.LANTERN_COPPER, 1], in: [[B.TORCH, 1], [I.COPPER_INGOT, 4]] },
-  { out: [B.LANTERN_SILVER, 1], in: [[B.TORCH, 1], [I.SILVER_INGOT, 4]] },
-  ...STORAGE.flatMap((s) => [{ out: [B[s.key], 1], in: [[I[s.item], 9]] }, { out: [I[s.item], 9], in: [[B[s.key], 1]] }]),
-];
-
-// Family recipes (list crafting; section 4 turns them into grid recipes).
-const familyRecipes = [];
-for (const w of WOODS) familyRecipes.push({ out: [B[planksKey(w)], 4], in: [[B[w.log], 1]] });
-for (const s of STONES) {
-  const raw = B[s.base], polished = B[`POLISHED_${s.key}`], bricks = B[`${s.key}_BRICKS`];
-  familyRecipes.push({ out: [polished, 4], in: [[raw, 4]] }, { out: [bricks, 4], in: [[polished, 4]] });
-  // A new cobbled form: broken down from the raw stone, and baked back like cobblestone.
-  if (s.cobbled && s.cobbled !== 'COBBLE') {
-    familyRecipes.push({ out: [B[s.cobbled], 4], in: [[raw, 4]] }, { out: [raw, 4], in: [[B[s.cobbled], 4], [I.COAL, 1]] });
-  }
-}
-// Slabs and stairs of every full block that has them: 3 make 6 slabs, 6 make 4 stairs.
-BLOCK_KEYS.forEach((k, id) => {
-  const b = BLOCKS[id];
-  if (!k || b.base === undefined) return;
-  if (b.shape === 'slab' && b.half === 'bottom') familyRecipes.push({ out: [id, 6], in: [[b.base, 3]] });
-  if (b.shape === 'stairs' && b.facing === 'n') familyRecipes.push({ out: [id, 4], in: [[b.base, 6]] });
-});
-for (const c of COLOURS) {
-  familyRecipes.push(
-    { out: [B[`GLASS_${c.key}`], 8], in: [[B.GLASS, 8], [sourceId(c.source), 1]] },
-    { out: [B[`TERRACOTTA_${c.key}`], 8], in: [[B.CLAY, 8], [sourceId(c.source), 1]] },
-  );
-}
-
-export const RECIPES = [
-  ...familyRecipes.slice(0, WOODS.length),
-  { out: [I.STICK, 4], in: [[ANY_PLANKS, 2]] },
-  { out: [B.TORCH, 4], in: [[I.STICK, 1], [ANY_COAL, 1]] },
-  ...toolRecipes,
-  { out: [I.MEAT_COOKED, 1], in: [[I.MEAT_RAW, 1], [I.COAL, 1]] },
-  { out: [B.GLASS, 4], in: [[B.SAND, 4], [I.COAL, 1]] },
-  { out: [B.STONE, 4], in: [[B.COBBLE, 4], [I.COAL, 1]] },
-  { out: [B.BRICK, 4], in: [[ANY_CLAY, 4]] },
-  { out: [B.BRICK, 2], in: [[B.COBBLE, 2], [I.COAL, 1]] },
-  { out: [B.LAMP, 1], in: [[B.GLASS, 1], [I.ESSENCE, 1]] },
-  { out: [B.SNOW_BLOCK, 1], in: [[B.SNOW, 1]] },
-  ...familyRecipes.slice(WOODS.length),
-  { out: [B.MOSSY_COBBLE, 1], in: [[B.COBBLE, 1], [B.MOSS, 1]] },
-  // Interim smelting with coal, as for venison.
-  { out: [I.BRICK_ITEM, 1], in: [[I.CLAY_BALL, 1], [I.COAL, 1]] },
-  { out: [B.BRICK, 1], in: [[I.BRICK_ITEM, 4]] },
-  { out: [B.CLAY, 1], in: [[I.CLAY_BALL, 4]] },
-  { out: [I.CHARCOAL, 1], in: [[ANY_LOG, 2]] },
-  { out: [I.LEATHER, 1], in: [[I.HIDE, 1]] },
-  { out: [B.MUD_BRICKS, 4], in: [[B.MUD, 4]] },
-  { out: [B.SALT_BRICKS, 4], in: [[B.SALT_BLOCK, 4]] },
-  { out: [B.SNOW_BRICKS, 4], in: [[B.SNOW_BLOCK, 4]] },
-  { out: [B.ICE_BRICKS, 4], in: [[B.PACKED_ICE, 4]] },
-  { out: [B.GLOW_LAMP, 1], in: [[B.GLASS, 1], [B.GLOWCAP_CAP, 1]] },
-  ...metalRecipes,
-];
 
 export class Inventory {
   constructor(saved) {
