@@ -91,6 +91,27 @@ test('fill pulls one set, prefers what is held for any-of, and fails cleanly whe
   assert.equal(inv.countOf(B.BIRCH_PLANKS) + inv.countOf(P), 6);
 });
 
+test('a recipe laid out from the book wins over an earlier one with the same layout', () => {
+  // Like a mod recipe that turns one log into something other than planks.
+  const mine = { out: [B.STONE, 1], in: [[B.LOG, 1]], mod: 'test' };
+  RECIPES.push(mine);
+  try {
+    const inv = new Inventory();
+    inv.add(B.LOG, 3);
+    const g = new CraftGrid(2);
+    assert.equal(g.fill(mine, inv), true);
+    assert.equal(g.result()?.recipe, mine);
+    g.cells[0].count = 2; // more of the same: still the chosen recipe
+    assert.equal(g.takeAll(inv), 2);
+    assert.equal(inv.countOf(B.STONE), 2);
+    // Laid out by hand, the first recipe (planks) is made.
+    g.cells[3] = { id: B.LOG, count: 1 };
+    assert.equal(g.result()?.recipe, find(P));
+  } finally {
+    RECIPES.splice(RECIPES.indexOf(mine), 1);
+  }
+});
+
 test('fill refuses a 3×3 recipe in a 2×2 grid', () => {
   const inv = new Inventory();
   inv.add(P, 10); inv.add(S, 10);

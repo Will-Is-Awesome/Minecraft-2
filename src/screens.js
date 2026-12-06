@@ -1,7 +1,7 @@
 // Slot rules and crafting logic shared by the inventory, crafting table, furnace and chest
 // screens. No DOM here: ui.js draws the screens on top of these.
 import { itemDef, ITEMS, isKnownItem, matches } from './items.js';
-import { matchGrid, recipeSize, isBulk } from './recipes.js';
+import { matchGrid, recipeMatches, recipeSize, isBulk } from './recipes.js';
 
 const maxStack = (id) => itemDef(id).stack;
 /** A new stack of an item; a tool comes at full durability. */
@@ -20,11 +20,16 @@ export class CraftGrid {
   constructor(w) {
     this.w = w;
     this.cells = new Array(w * w).fill(null);
+    // The recipe last laid out from the recipe book. It wins while the cells still match it, so a
+    // mod recipe that shares a layout with an earlier recipe can still be made.
+    this.chosen = null;
   }
 
   /** The recipe the cells make now and its output [id, count], or null. */
   result() {
-    const r = matchGrid(this.cells.map((c) => (c ? c.id : null)), this.w);
+    const ids = this.cells.map((c) => (c ? c.id : null));
+    if (this.chosen && !recipeMatches(this.chosen, ids, this.w)) this.chosen = null;
+    const r = this.chosen || matchGrid(ids, this.w);
     return r ? { recipe: r, out: [...r.out] } : null;
   }
 
@@ -76,6 +81,7 @@ export class CraftGrid {
       this.cells[i] = null;
     }
     if (!this.fits(recipe)) return false;
+    this.chosen = recipe;
     // The ingredient of each cell, row-major from the top left.
     const want = new Array(this.cells.length).fill(null);
     if (recipe.pattern) {

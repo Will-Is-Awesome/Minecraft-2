@@ -177,6 +177,13 @@ export function matchGrid(cells, w) {
   return null;
 }
 
+/** Does this one recipe match the grid? (A mod recipe can share a layout with an earlier one.) */
+export function recipeMatches(r, cells, w) {
+  const items = cells.filter((id) => id != null);
+  if (!items.length) return false;
+  return r.pattern ? matchShaped(r, cells, w) : !isBulk(r) && matchShapeless(r, items);
+}
+
 // ---------- discovery ----------
 /** A recipe's distinct ingredients. */
 export const ingredientsOf = (r) => [...new Set(r.in.map(([ing]) => ing))];
