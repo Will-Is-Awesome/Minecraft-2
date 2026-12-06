@@ -1,5 +1,6 @@
 // WebGL2 renderer: lit chunk meshes, entities, particles, weather, sky and UI overlays.
 import { PACKED_BYTES } from './meshpack.js';
+import { boxCorners } from './tilt.js';
 
 const WORLD_VS = `#version 300 es
 layout(location=0) in vec3 aPos;
@@ -101,13 +102,10 @@ function compile(gl, vs, fs) {
   return { p, u };
 }
 
-// The 12 edges of a block's outline, as line vertices; box = [[min], [max]] within the block.
-function outlineLines(box) {
-  const e = 0.003;
-  const [mn, mx] = box || [[0, 0, 0], [1, 1, 1]];
-  const lo = mn.map((v) => v - e), hi = mx.map((v) => v + e);
-  const C = [[lo[0], lo[1], lo[2]], [hi[0], lo[1], lo[2]], [hi[0], lo[1], hi[2]], [lo[0], lo[1], hi[2]],
-    [lo[0], hi[1], lo[2]], [hi[0], hi[1], lo[2]], [hi[0], hi[1], hi[2]], [lo[0], hi[1], hi[2]]];
+// The 12 edges of a block's outline, as line vertices; box = [[min], [max]] within the block, or a
+// tilted box [[min], [max], tilt] (tilt.js), drawn through its turned corners.
+export function outlineLines(box) {
+  const C = boxCorners(box || [[0, 0, 0], [1, 1, 1]], 0.003);
   const E = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7];
   return new Float32Array(E.flatMap((i) => C[i]));
 }

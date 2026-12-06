@@ -12,6 +12,7 @@ import { loadStack } from './screens.js';
 import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
 import { Player, safeFromLava } from './player.js';
 import { raycast } from './physics.js';
+import { fromFrame } from './tilt.js';
 import { EntityManager } from './entities.js';
 import { Weather, precipitationMesh } from './weather.js';
 import { Audio } from './audio.js';
@@ -990,12 +991,14 @@ function crackMesh(hit, progress) {
   const e = 0.004;
   const out = [];
   const l = world.getLight(x + hit.normal[0], y + hit.normal[1], z + hit.normal[2]);
-  // Around the box aimed at, for blocks smaller than a cube.
-  const [lo, hi] = hit.box || [[0, 0, 0], [1, 1, 1]];
+  // Around the box aimed at, for blocks smaller than a cube (turned with it if it leans, tilt.js).
+  const [lo, hi, tilt] = hit.box || [[0, 0, 0], [1, 1, 1]];
   for (const f of FACES) {
     for (const k of [0, 1, 2, 0, 2, 3]) {
       const c = f.c[k];
-      out.push(x + (c[0] ? hi[0] + e : lo[0] - e), y + (c[1] ? hi[1] + e : lo[1] - e), z + (c[2] ? hi[2] + e : lo[2] - e),
+      let q = [c[0] ? hi[0] + e : lo[0] - e, c[1] ? hi[1] + e : lo[1] - e, c[2] ? hi[2] + e : lo[2] - e];
+      if (tilt) q = fromFrame(tilt, q);
+      out.push(x + q[0], y + q[1], z + q[2],
         tileU(tile, c[3] ? 15.99 : 0.01), tileV(tile, c[4] ? 15.99 : 0.01),
         f.s, Math.max(0.6, l.sky / 15), l.block / 15, 6);
     }

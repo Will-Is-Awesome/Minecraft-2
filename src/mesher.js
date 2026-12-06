@@ -7,7 +7,8 @@
 // arguments, so a worker can run it with a structured clone of the block defs.
 import { CS, SH, WH, idx } from './consts.js';
 import { tileU, tileV } from './textures.js';
-import { BLOCKS, B, OPAQUE, OCCLUDES, LIGHT_OP, EMIT, BLOCK_ID_LIMIT, waterLevel, lavaLevel } from './blocks.js';
+import { BLOCKS, B, OPAQUE, OCCLUDES, LIGHT_OP, EMIT, BLOCK_ID_LIMIT, waterLevel, lavaLevel, wallTorchTilt } from './blocks.js';
+import { fromFrame } from './tilt.js';
 import { shapeBoxes, shapeFaces, coverMask, OPPOSITE } from './shapes.js';
 
 const ZERO_EMIT = new Uint8Array(BLOCK_ID_LIMIT);
@@ -71,11 +72,11 @@ const QUAD_FLIP = [1, 2, 3, 1, 3, 0];
 const uvx = tileU, uvy = tileV;
 
 // A torch: a 2×10 pixel stick with the flame on top. A wall torch (attach = [dx, dz], towards
-// the block holding it) leans away from that block, its foot against it.
-const TORCH_LEAN = 0.4; // radians
+// the block holding it) leans away from that block, its foot in it: the standing torch moved by
+// wallTorchTilt (blocks.js), the same tilt its aim box has.
 function torch(out, t, wx, y, wz, sk, attach) {
   const x0 = 7 / 16, x1 = 9 / 16, h = 10 / 16;
-  const cos = Math.cos(TORCH_LEAN), sin = Math.sin(TORCH_LEAN);
+  const tilt = attach ? wallTorchTilt(attach) : null;
   for (let fi = 0; fi < 6; fi++) {
     if (fi === 3 && !attach) continue; // a standing torch's foot is on the ground
     const f = FACES[fi];
@@ -87,19 +88,7 @@ function torch(out, t, wx, y, wz, sk, attach) {
       const v = fi === 2 ? uvy(t, c[4] ? 8 - EPS : 6 + EPS)
         : fi === 3 ? uvy(t, c[4] ? 16 - EPS : 14 + EPS)
           : uvy(t, c[4] ? 16 - EPS : 6 + EPS);
-      if (attach) {
-        // Rotate in the upright plane facing away from the wall, then move the foot to the wall.
-        const ox = -attach[0], oz = -attach[1];
-        const dx = vx - 0.5, dz = vz - 0.5;
-        const sOut = dx * ox + dz * oz;          // away from the wall
-        const side = dx * -oz + dz * ox;         // along the wall
-        const s2 = sOut * cos + vy * sin;
-        const y2 = -sOut * sin + vy * cos;
-        const s3 = s2 - 0.5 + 1.5 / 16;
-        vx = 0.5 + ox * s3 - oz * side;
-        vz = 0.5 + oz * s3 + ox * side;
-        vy = y2 + 3.5 / 16;
-      }
+      if (tilt) [vx, vy, vz] = fromFrame(tilt, [vx, vy, vz]);
       vert(out, wx + vx, y + vy, wz + vz, u, v, f.s, sk, 1, 0);
     }
   }
