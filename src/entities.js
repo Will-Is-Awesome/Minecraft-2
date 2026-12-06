@@ -1,6 +1,6 @@
 // Creatures (Bramblebuck, Hollow), dropped items and block particles.
 import { Body, rayBox } from './physics.js';
-import { B, BLOCKS, T, SOLID, isWater, isBlockId } from './blocks.js';
+import { B, BLOCKS, T, SOLID, BOXES, isWater, isBlockId } from './blocks.js';
 import { tileU, tileV, ICON_TINT } from './textures.js';
 import { I, ITEMS } from './items.js';
 import { FACES } from './mesher.js';
@@ -258,8 +258,14 @@ export class EntityManager {
       if (q.life <= 0) { this.particles.splice(i, 1); continue; }
       q.vel[1] -= 18 * dt;
       for (let a = 0; a < 3; a++) q.pos[a] += q.vel[a] * dt;
-      if (SOLID[this.world.getBlock(Math.floor(q.pos[0]), Math.floor(q.pos[1]), Math.floor(q.pos[2]))]) {
-        q.pos[1] = Math.floor(q.pos[1]) + 1.01; q.vel = [0, 0, 0];
+      const fx = Math.floor(q.pos[0]), fy = Math.floor(q.pos[1]), fz = Math.floor(q.pos[2]);
+      const id = this.world.getBlock(fx, fy, fz);
+      if (SOLID[id]) {
+        // Rest on top of what it fell into: the whole cell, or the box of a slab or stair it is inside.
+        const boxes = BOXES[id];
+        const lx = q.pos[0] - fx, ly = q.pos[1] - fy, lz = q.pos[2] - fz;
+        const box = boxes ? boxes.find(([lo, hi]) => lx >= lo[0] && lx <= hi[0] && ly >= lo[1] && ly <= hi[1] && lz >= lo[2] && lz <= hi[2]) : null;
+        if (!boxes || box) { q.pos[1] = fy + (box ? box[1][1] : 1) + 0.01; q.vel = [0, 0, 0]; }
       }
     }
   }

@@ -176,3 +176,20 @@ test('the ray cast hits the nearest box of a stair and reports it', () => {
   assert.deepEqual(past.hit, [0, 10, -1]);
   assert.equal(past.box, undefined);
 });
+
+test('a slab or stairs with an unknown half or facing fails when it is defined', () => {
+  assert.throws(() => shapeBoxes({ name: 'Odd Stairs', shape: 'stairs', facing: 'up' }), /facing/);
+  assert.throws(() => shapeBoxes({ name: 'Odd Slab', shape: 'slab' }), /half/);
+});
+
+test('torches and plants need a whole face to stand on or hang from', async () => {
+  const { solidFace } = await import('../../src/blocks.js');
+  assert.equal(solidFace(B.STONE, 2), true);
+  assert.equal(solidFace(B.GLASS, 2), true, 'non-opaque full blocks still hold torches');
+  assert.equal(solidFace(B.STONE_SLAB, 2), false);
+  assert.equal(solidFace(B.STONE_SLAB, 0), false, 'the half-high side of a slab');
+  assert.equal(solidFace(B.STONE_SLAB_TOP, 2), true);
+  assert.equal(solidFace(B.STONE_STAIRS_N, 5), true, 'the back of stairs');
+  assert.equal(solidFace(B.STONE_STAIRS_N, 2), false);
+  assert.equal(solidFace(B.TORCH, 2), false);
+});

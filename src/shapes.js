@@ -18,11 +18,18 @@ export const FACINGS = ['n', 'e', 's', 'w'];
 
 /**
  * The boxes of a block def, or null for a full cube (and for shapes that are not boxes).
- * The lists are shared and frozen: the same def always gives the same array.
+ * The lists are shared and frozen: the same def always gives the same array. A slab or stairs
+ * def with an unknown half or facing throws (addBlock calls this, so it fails when defined).
  */
 export function shapeBoxes(def) {
-  if (def.shape === 'slab') return def.half === 'top' ? SLAB.top : SLAB.bottom;
-  if (def.shape === 'stairs') return STAIRS[def.facing] || null;
+  if (def.shape === 'slab') {
+    if (!Object.hasOwn(SLAB, def.half)) throw new Error(`${def.name}: a slab's half must be 'bottom' or 'top', not ${def.half}`);
+    return SLAB[def.half];
+  }
+  if (def.shape === 'stairs') {
+    if (!Object.hasOwn(STAIRS, def.facing)) throw new Error(`${def.name}: stairs' facing must be 'n', 'e', 's' or 'w', not ${def.facing}`);
+    return STAIRS[def.facing];
+  }
   return null;
 }
 

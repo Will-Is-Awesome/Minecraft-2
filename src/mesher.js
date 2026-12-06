@@ -234,6 +234,19 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
   // A glowing block's own faces are lit at least by its own light, whatever lies beside them.
   const EMT = defs.emit || ZERO_EMIT;
   const SET = defs.shapeSet || ZERO_SET, SHAPES = defs.shapes || [], COV = defs.cover || ZERO_EMIT, HID = defs.hides || ZERO_EMIT;
+  // The light a slab or stair cell's faces get: the brightest of its neighbours in the padded grid.
+  const partLight = (q) => {
+    const qx = q % PW, qz = ((q / PW) | 0) % PW, qy = (q / DY) | 0;
+    let ls = 0, lb = 0;
+    for (const f of FACES) {
+      const nx = qx + f.n[0], ny = qy + f.n[1], nz = qz + f.n[2];
+      if (nx < 0 || ny < 0 || nz < 0 || nx >= PW || ny >= PW || nz >= PW) continue;
+      const l = L[q + f.nd];
+      if ((l >> 4) > ls) ls = l >> 4;
+      if ((l & 15) > lb) lb = l & 15;
+    }
+    return (ls << 4) | lb;
+  };
   const solid = [];
   const water = [];
   const sky = [0, 0, 0, 0], blk = [0, 0, 0, 0], shade = [0, 0, 0, 0], aos = [0, 0, 0, 0];
@@ -348,7 +361,11 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
         aos[k] = ao;
         // Smooth light: average the transparent cells touching this corner.
         let ss = 0, sb = 0, n = 0;
-        const add = (q) => { if (LOP[P[q]] < 15) { const l = L[q]; ss += l >> 4; sb += l & 15; n++; } };
+        // A slab or stair cell is dark itself: it counts with the light its own faces get.
+        const add = (q) => {
+          const b = P[q];
+          if (LOP[b] < 15) { const l = L[q]; ss += l >> 4; sb += l & 15; n++; } else if (SET[b]) { const l = partLight(q); ss += l >> 4; sb += l & 15; n++; }
+        };
         add(pn); add(a1); add(a2);
         if (!(s1 && s2)) add(a3);
         if (!n) { const l = L[pn]; ss = l >> 4; sb = l & 15; n = 1; }

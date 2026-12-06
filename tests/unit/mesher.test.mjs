@@ -475,3 +475,23 @@ test('the worker job and the inline build agree on stairs and slabs', async () =
     assert.ok(v >= 0 && v <= 1, `field ${k} = ${v}`);
   }
 });
+
+test('a wall lined with slabs at its foot is lit like the slabs, not dark; a bare wall is unchanged', () => {
+  // A stone floor (y 6), a wall at x = 8 (y 7..9, z 4..10) and, when asked, bottom slabs along its
+  // west foot (x = 7, y 7). Open sky; solid and slab cells are dark, as the light engine leaves them.
+  const build = (slabs) => {
+    const { P, L } = box();
+    for (let z = -1; z <= 16; z++) for (let x = -1; x <= 16; x++) { P[pi(x, 6, z)] = B.STONE; L[pi(x, 6, z)] = 0; }
+    for (let z = 4; z <= 10; z++) {
+      for (let y = 7; y <= 9; y++) { P[pi(8, y, z)] = B.STONE; L[pi(8, y, z)] = 0; }
+      if (slabs) { P[pi(7, 7, z)] = B.STONE_SLAB; L[pi(7, 7, z)] = 0; }
+    }
+    // The wall's west face in the cell beside the slabs (x = 8 plane, y 7..8, z 7..8).
+    return facesOf(buildSectionMesh(P, L, 0, 0, 0, defs).solid)
+      .find((f) => f.axis === 0 && f.plane === 8 && f.lo[1] === 7 && f.hi[1] === 8 && f.lo[2] === 7);
+  };
+  const lined = build(true), bare = build(false);
+  assert.ok(lined && bare);
+  for (const v of lined.vs) assert.ok(v[6] > 0.5, `sky ${v[6]} at y ${v[1]}`);
+  for (const v of bare.vs) assert.equal(v[6], 1, `bare wall sky ${v[6]} at y ${v[1]}`);
+});

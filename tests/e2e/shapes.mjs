@@ -149,6 +149,35 @@ try {
   check('breaking a top slab gives one slab item', r.breakTarget === n.top && r.broken === 0 && r.slabs === 1 && !r.others.length,
     `${r.slabs} slabs, others ${r.others.join(',')}`);
 
+  // Torches need a whole face: none hung on a slab's side, and one standing on a block that
+  // becomes a bottom slab falls off.
+  const t = await page.evaluate(async ({ px, pz, y0 }) => {
+    const { B } = await import('/src/blocks.js');
+    const game = window.game, { world, player } = game;
+    const frame = () => new Promise((res) => requestAnimationFrame(res));
+    player.mode = 'creative';
+    const x = px - 6, z = pz + 3;
+    world.setBlock(x, y0 + 1, z, B.STONE_SLAB);
+    player.pos[0] = x + 3.5; player.pos[1] = y0 + 1.001; player.pos[2] = z + 0.5; player.vel.fill(0);
+    for (let n = 0; n < 3; n++) await frame();
+    player.pos[0] = x + 3.5; player.pos[2] = z + 0.5;
+    const e = player.eye(), d = [x + 1 - e[0], y0 + 1.25 - e[1], z + 0.5 - e[2]], len = Math.hypot(...d);
+    player.yaw = Math.atan2(-d[0], -d[2]); player.pitch = Math.asin(d[1] / len);
+    const h = game.lookHit();
+    const out = { aimed: h?.block?.id, normal: h?.block?.normal };
+    out.wall = h && h.block ? game.placeBlock(h.block, B.TORCH) : null;
+    world.setBlock(x, y0 + 1, z + 2, B.STONE);
+    world.setBlock(x, y0 + 2, z + 2, B.TORCH);
+    out.standing = world.getBlock(x, y0 + 2, z + 2) === B.TORCH;
+    world.setBlock(x, y0 + 1, z + 2, B.STONE_SLAB);
+    for (let n = 0; n < 20; n++) await frame();
+    out.after = world.getBlock(x, y0 + 2, z + 2);
+    out.slab = B.STONE_SLAB;
+    return out;
+  }, base);
+  check('no wall torch on the half-high side of a slab', t.aimed === t.slab && t.wall === false, `aimed ${t.aimed} ${t.normal}, placed ${t.wall}`);
+  check('a torch on a block that becomes a bottom slab falls off', t.standing && t.after === 0, `${t.after}`);
+
   // A row of every stair facing and both slabs, in stone and planks, for the screenshot.
   if (shots) {
     await page.evaluate(async ({ px, pz, y0 }) => {

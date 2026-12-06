@@ -2,7 +2,7 @@
 // lighting hooks, flowing water, falling blocks and player edits.
 import { Noise, hash3 } from './noise.js';
 import {
-  B, BLOCKS, SOLID, REPLACEABLE, isWater, waterLevel, flowId,
+  B, BLOCKS, SOLID, REPLACEABLE, isWater, waterLevel, flowId, solidFace, faceOf,
 } from './blocks.js';
 import { ColumnStore } from './sections.js';
 import { CS, WH, SEA, NS, ALL_SECTIONS, idx, ckey, GENERATED, POPULATED, LIT } from './consts.js';
@@ -541,7 +541,8 @@ export class World {
       if (!this.getChunk(x >> 4, z >> 4)) return;
       this.setBlock(x, y, z, B.AIR);
       this.setBlock(x, y - 1, z, id);
-    } else if ((def.support && !SOLID[below]) || (def.attach && !SOLID[this.getBlock(x + def.attach[0], y, z + def.attach[1])])) {
+    } else if ((def.support && !solidFace(below, 2))
+      || (def.attach && !solidFace(this.getBlock(x + def.attach[0], y, z + def.attach[1]), faceOf([-def.attach[0], 0, -def.attach[1]])))) {
       this.setBlock(x, y, z, B.AIR);
       if (this.onBlockBroken) this.onBlockBroken(x, y, z, id);
     }

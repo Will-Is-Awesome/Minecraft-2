@@ -5,7 +5,7 @@ import { packSection, buildSectionMesh, blockDefsForMesher } from './mesher.js';
 import { packSectionMesh } from './meshpack.js';
 import { SH, NS } from './consts.js';
 import { Renderer, perspective, viewMatrix } from './renderer.js';
-import { BLOCKS, B, T, SOLID, REPLACEABLE, COVER, isWater, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isTorch, isBlockId, blockBoxes } from './blocks.js';
+import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isTorch, isBlockId, blockBoxes, solidFace, faceOf } from './blocks.js';
 import { facingFromLook } from './shapes.js';
 import { ITEMS, Inventory, itemDef, isFood, I, canHarvest as canHarvestWith } from './items.js';
 import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
@@ -785,7 +785,7 @@ function placement(b, id) {
   if (!REPLACEABLE[cur]) return null;
   // A torch goes on the side of a block too (not on the underside).
   if (id === B.TORCH && p !== b.hit && b.normal[1] === 0) {
-    if (!SOLID[b.id]) return null;
+    if (!solidFace(b.id, faceOf(b.normal))) return null;
     placeId = wallTorchFacing(-b.normal[0], -b.normal[2]);
     def = BLOCKS[placeId];
   } else if (id === B.TORCH && p !== b.hit && b.normal[1] < 0) return null;
@@ -805,7 +805,7 @@ function placeBlock(b, id) {
   if (def.support) {
     const below = world.getBlock(p[0], p[1] - 1, p[2]);
     // It stands on a block whose top is whole (not on a bottom slab or the low side of stairs).
-    if (!SOLID[below] || (blockBoxes(below) && !(COVER[below] & 4))) return false;
+    if (!solidFace(below, 2)) return false;
     if (def.shape === 'cross' && ![B.GRASS, B.DIRT, B.SNOW, B.SAND, B.RED_SAND].includes(below)) return false;
   }
   if (!world.setBlock(...p, pl.id)) return false;

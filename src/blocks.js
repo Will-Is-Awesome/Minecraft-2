@@ -110,6 +110,13 @@ export function blockBox(id) {
  * null for a full cube. The same block always gives the same array.
  */
 export const blockBoxes = (id) => BOXES[id];
+/** Face index (mesher.js FACES order: +x, -x, +y, -y, +z, -z) of a unit normal. */
+export const faceOf = (n) => (n[0] > 0 ? 0 : n[0] < 0 ? 1 : n[1] > 0 ? 2 : n[1] < 0 ? 3 : n[2] > 0 ? 4 : 5);
+/**
+ * Can block id hold up a torch or plant on its face fi? Solid blocks can, except slabs and stairs
+ * on a side they do not cover completely (a torch would hang in the air).
+ */
+export const solidFace = (id, fi) => SOLID[id] === 1 && (!BOXES[id] || ((COVER[id] >> fi) & 1) === 1);
 
 // Fast lookup tables. They are declared before any block is registered, so addBlock may be
 // called anywhere below.
