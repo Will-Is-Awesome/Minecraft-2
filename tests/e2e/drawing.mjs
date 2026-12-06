@@ -8,7 +8,7 @@ const shots = process.env.BLOCKHAVEN_SHOTS;
 try {
   await page.evaluate(() => {
     const g = window.game;
-    g.settings.renderDist = 9;
+    g.settings.renderDist = 10;
     g.player.fly = true;
     g.player.pos[1] += 40;
     g.weather.type = 'clear'; g.weather.amount = 0;
@@ -18,7 +18,7 @@ try {
     const g = window.game;
     let n = 0;
     for (const c of g.world.chunks.values()) if (c.meshed) n++;
-    return n >= 240 && g.renderer.pendingChunks.size === 0;
+    return n >= 300 && g.renderer.pendingChunks.size === 0;
   }, null, { timeout: 420000 });
 
   const look = async (yaw, pitch, name) => {
@@ -50,8 +50,11 @@ try {
   check('far chunks leave out sunless sections', level.darkFar > 0 && level.verts < level.total, `${level.darkFar} far chunks with caves`);
   const south = await look(Math.PI, -0.15, 'south');
   check('the other way draws too', south.draws > 20 && south.culled > south.chunks * 0.4, `${south.draws} draws`);
-  const down = await look(0, -1.5, 'down');
-  check('looking down draws the chunks below', down.draws > 0 && down.culled > 0, `${down.draws} draws`);
+  // Straight up or straight down, one of the two faces away from nearly all the land.
+  const a = await look(0, -1.5, 'pitch-neg'), b = await look(0, 1.5, 'pitch-pos');
+  const sky = a.draws < b.draws ? a : b, ground = a.draws < b.draws ? b : a;
+  check('looking at the sky skips nearly everything', sky.culled > sky.chunks * 0.8, `${sky.draws} draws`);
+  check('looking at the ground draws the land below', ground.draws > sky.draws, `${ground.draws} draws`);
 
   // A block edit reaches the chunk's buffer on the next frames.
   const edit = await page.evaluate(async () => {

@@ -272,8 +272,12 @@ test('the worker job and the inline build produce identical vertex data', async 
   const inline = buildSectionMesh(packed.P, packed.L, 0, 64, 0, defs, packed.G, packed.F);
   const job = runJob({ defs }, { type: 'mesh', P: packed.P.slice(), L: packed.L.slice(), G: packed.G.slice(), F: packed.F.slice(), ox: 0, oy: 64, oz: 0 });
   assert.ok(inline.solid.length > 0);
-  assert.deepEqual(job.reply.solid, inline.solid);
-  assert.deepEqual(job.reply.water, inline.water);
+  // The job answers in the packed GPU format (meshpack.js).
+  const { packSectionMesh } = await import('../../src/meshpack.js');
+  const want = packSectionMesh(inline);
+  assert.ok(Buffer.from(job.reply.solid).equals(Buffer.from(want.solid)));
+  assert.ok(Buffer.from(job.reply.water).equals(Buffer.from(want.water)));
+  assert.equal(job.reply.lit, true);
   assert.ok(inline.solid.some((v, i) => i % STRIDE >= 9 && v !== 1), 'some vertex is tinted');
 });
 

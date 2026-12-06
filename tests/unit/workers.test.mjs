@@ -39,8 +39,8 @@ test('a mesh job posted to a worker that fails is re-run inline', async () => {
     w.fail();
     assert.equal(pool.inline, true);
     const r = await job;
-    assert.deepEqual(r.solid, want.solid);
-    assert.deepEqual(r.water, want.water);
+    assert.ok(Buffer.from(r.solid).equals(Buffer.from(want.solid)));
+    assert.ok(Buffer.from(r.water).equals(Buffer.from(want.water)));
     assert.ok(r.solid.length > 0);
     assert.equal(pool.pending, 0);
     assert.deepEqual(warned, ['Background threads unavailable; loading chunks on the main thread']);
