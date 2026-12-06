@@ -407,7 +407,8 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
   // ---- Pass 5: ore veins, which replace any rock ----
   // Each ore of the table walks its veins inside its band (scaled to the sea level), in its own
   // random stream. In Deepstone an ore takes its deep form.
-  const rich = s.oreRichness, centre = biomeOut[8 * CS + 8];
+  const rich = s.oreRichness;
+  const hasBiome = (b) => { for (let ci = 0; ci < 256; ci++) if (biomeOut[ci] === b) return true; return false; };
   const temps = new Float64Array(CS * CS).fill(NaN);
   const tempAt = (ci) => (temps[ci] === temps[ci] ? temps[ci] : (temps[ci] = T.climate(x0 + (ci & 15), z0 + (ci >> 4))[0]));
   const placeable = (o, ci) => {
@@ -416,26 +417,33 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
     if (o.where === 'temperate') { const t = tempAt(ci); return t >= -GEM_TEMP && t <= GEM_TEMP; }
     return true;
   };
-  for (const o of ORE_GEN) {
-    const r = mulberry32((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ Math.imul(seed ^ o.salt, 0x2c1b3c6d) ^ o.salt) >>> 0);
-    let veins = o.veins * rich, top = o.y[1];
-    if (o.badlands && centre === BIOME.BADLANDS) { veins *= o.badlands.veins; top = o.badlands.top; }
-    if (o.spires && centre === BIOME.SKYGLASS_SPIRES) veins *= 2;
+  // `veins` veins (a fraction draws one more by chance) of ore o between ymin and ymax (sea-192
+  // heights), placing only in columns of biome `only` when given.
+  const veinsOf = (o, r, veins, y0, y1, only = -1) => {
     const count = Math.floor(veins) + (r() < veins - Math.floor(veins) ? 1 : 0);
-    const ymin = scaleY(o.y[0], sea), ymax = Math.min(scaleY(top, sea), H - 1), ember = o.where === 'ember';
+    const ymin = scaleY(y0, sea), ymax = Math.min(scaleY(y1, sea), H - 1), ember = o.where === 'ember';
     for (let v = 0; v < count; v++) {
       let x = Math.floor(r() * 16), y = ymin + Math.floor(r() * (ymax - ymin + 1)), z = Math.floor(r() * 16);
       for (let q = 0; q < o.size; q++) {
         if (x >= 0 && x < 16 && z >= 0 && z < 16 && y >= ymin && y <= ymax) {
           const i = idx(x, y, z), b = d[i], ci = z * CS + x;
-          if (ember) {
-            if ((STONE_FAMILY[b] || b === B.MAGMA) && T.under(x0 + x, y, z0 + z) === UNDER.EMBER_DEPTHS) d[i] = o.id;
+          if (only >= 0 && biomeOut[ci] !== only) { /* outside the biome */ } else if (ember) {
+            // Emberstone forms in the basalt and magma of Ember Depths.
+            if ((b === B.BASALT || b === B.MAGMA) && T.under(x0 + x, y, z0 + z) === UNDER.EMBER_DEPTHS) d[i] = o.id;
           } else if (STONE_FAMILY[b] && placeable(o, ci)) d[i] = b === B.DEEPSTONE && o.deepId ? o.deepId : o.id;
         }
         const k = Math.floor(r() * 6);
         if (k === 0) x++; else if (k === 1) x--; else if (k === 2) z++; else if (k === 3) z--; else if (k === 4) y++; else y--;
       }
     }
+  };
+  for (const o of ORE_GEN) {
+    const r = mulberry32((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ Math.imul(seed ^ o.salt, 0x2c1b3c6d) ^ o.salt) >>> 0);
+    veinsOf(o, r, o.veins * rich, o.y[0], o.y[1]);
+    // Extra veins under particular biomes, decided per column (never by chunk lines): gold
+    // richer and higher under Badlands, a second set of skyglass under Skyglass Spires.
+    if (o.badlands && hasBiome(BIOME.BADLANDS)) veinsOf(o, r, o.veins * rich * (o.badlands.veins - 1), o.y[0], o.badlands.top, BIOME.BADLANDS);
+    if (o.spires && hasBiome(BIOME.SKYGLASS_SPIRES)) veinsOf(o, r, o.veins * rich, o.y[0], o.y[1], BIOME.SKYGLASS_SPIRES);
   }
   // Mod ores (heights for the old world, see oreY) keep inside their band, in their own stream.
   const rng = mulberry32((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ seed) >>> 0);

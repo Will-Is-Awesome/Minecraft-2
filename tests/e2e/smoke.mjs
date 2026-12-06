@@ -230,11 +230,11 @@ try {
       inv.slots.fill(null);
       const sel = game.ui.game.getSelected();
       const x = Math.floor(player.pos[0]) + 2, z = Math.floor(player.pos[2]), y = Math.floor(player.pos[1]) + 1;
-      const mine = (pick, dur) => {
-        inv.slots[sel] = { id: pick, count: 1, dur };
+      const mine = (pick, dur, block = B.COPPER_ORE) => {
+        inv.slots[sel] = pick ? { id: pick, count: 1, dur } : null;
         drops.length = 0;
-        world.setBlock(x, y, z, B.COPPER_ORE);
-        game.breakBlock({ hit: [x, y, z], id: B.COPPER_ORE });
+        world.setBlock(x, y, z, block);
+        game.breakBlock({ hit: [x, y, z], id: block });
         return { gone: world.getBlock(x, y, z) === B.AIR, drops: drops.map(([id]) => id) };
       };
       out.wood = mine(I.PICK_WOOD, 60);
@@ -244,6 +244,10 @@ try {
       out.stone = mine(I.PICK_STONE, 132);
       out.toasts3 = toasts.filter((t) => t === MSG).length;
       out.raw = I.RAW_COPPER;
+      // By hand, Coal Ore drops nothing and says a pickaxe is needed, once.
+      out.hand = mine(null, 0, B.COAL_ORE);
+      mine(null, 0, B.COAL_ORE);
+      out.handToasts = toasts.filter((t) => t === 'This needs a pickaxe.').length;
       inv.slots.fill(null);
       inv.add(I.RAW_COPPER, 1);
       inv.add(I.COAL, 1);
@@ -261,6 +265,8 @@ try {
   check('a wooden pickaxe breaks Copper Ore and gets nothing', ore.wood.gone && ore.wood.drops.length === 0, JSON.stringify(ore.wood));
   check('a stone pickaxe gets Raw Copper', ore.stone.gone && ore.stone.drops.length === 1 && ore.stone.drops[0] === ore.raw, JSON.stringify(ore.stone));
   check('the better-pickaxe hint shows once', ore.toasts1 === 1 && ore.toasts2 === 1 && ore.toasts3 === 1, `${ore.toasts1} ${ore.toasts2} ${ore.toasts3}`);
+  check('Coal Ore by hand drops nothing and says a pickaxe is needed, once', ore.hand.gone && ore.hand.drops.length === 0 && ore.handToasts === 1,
+    `${JSON.stringify(ore.hand)} ${ore.handToasts}`);
   check('Raw Copper and Coal craft a Copper Ingot', ore.crafted && ore.ingots === 1 && ore.left === 0, JSON.stringify(ore));
 
   check('bedrock at y=0', r.bedrock0);

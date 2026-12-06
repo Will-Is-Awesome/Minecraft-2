@@ -260,7 +260,6 @@ function oreSurvey(settings) {
   const bad = [];
   for (const [cx, cz] of SPREAD) {
     const c = gen(cx, cz, settings), base = cells(generateColumn(SEED, cx, cz, [], { ...s, type: 'custom', oreRichness: 0 }).blocks);
-    const badlands = c.biome[8 * 16 + 8] === BIOME.BADLANDS;
     for (let y = 0; y < WH; y++) for (let i = 0; i < 256; i++) {
       const k = y * 256 + i, id = c.cells[k], o = ORE_OF.get(id);
       if (!o) {
@@ -270,13 +269,14 @@ function oreSurvey(settings) {
       if (base[k] === id) continue;   // a block of the same kind generated as terrain (none today)
       counts.set(o.key, counts.get(o.key) + 1);
       const wx = cx * 16 + (i & 15), wz = cz * 16 + (i >> 4), was = base[k];
-      const top = o.badlands && badlands ? o.badlands.top : o.y[1];
+      // Gold rises higher only under Badlands columns.
+      const top = o.badlands && c.biome[i] === BIOME.BADLANDS ? o.badlands.top : o.y[1];
       const lo = scaleY(o.y[0], sea) - 1, hi = scaleY(top, sea) + 1;
       const fail = (why) => { if (bad.length < 5) bad.push(`${o.key} at ${wx},${y},${wz}: ${why}`); };
       if (y < lo || y > hi) fail(`y outside ${lo}..${hi}`);
       if (o.where === 'ember') {
         if (T.under(wx, y, wz) !== UNDER.EMBER_DEPTHS) fail('outside Ember Depths');
-        if (!STONE_FAMILY[was] && was !== B.MAGMA) fail(`replaced ${was}`);
+        if (was !== B.BASALT && was !== B.MAGMA) fail(`replaced ${was}`);
       } else {
         if (!STONE_FAMILY[was]) fail(`replaced ${was}`);
         if ((id === B[o.deep]) !== (was === B.DEEPSTONE)) fail(`${id === B[o.deep] ? 'deep form' : 'stone form'} in ${was}`);
@@ -300,6 +300,30 @@ for (const [label, settings] of [['Standard', STD], ['sea 64', custom({ sea: 64 
     for (const k of ['COAL', 'IRON', 'GOLD', 'RUBY', 'SKYGLASS']) assert.ok(deep.get(k) > 0, `${label}: no deep ${k}`);
   });
 }
+
+// A Badlands border: chunks around (52, -52) of SEED's world are part Badlands, part not.
+const BADLANDS_AT = [52, -52];
+test('gold above its normal band lies only under Badlands columns, also across chunk lines', () => {
+  const gold = ORES.find((o) => o.key === 'GOLD'), normalTop = scaleY(gold.y[1], 192);
+  const ids = new Set([B.GOLD_ORE, B.DEEP_GOLD_ORE]);
+  let high = 0, badCols = 0, otherCols = 0, mixed = 0;
+  for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) {
+    const c = gen(BADLANDS_AT[0] + dx, BADLANDS_AT[1] + dz);
+    let nb = 0;
+    for (let i = 0; i < 256; i++) {
+      const bad = c.biome[i] === BIOME.BADLANDS;
+      if (bad) { badCols++; nb++; } else otherCols++;
+      for (let y = normalTop + 2; y < WH; y++) {
+        if (!ids.has(c.cells[y * 256 + i])) continue;
+        high++;
+        assert.ok(bad, `gold at y ${y} under ${c.biome[i]} in ${c.cx},${c.cz} #${i}`);
+      }
+    }
+    if (nb > 0 && nb < 256) mixed++;
+  }
+  assert.ok(badCols > 1000 && otherCols > 1000 && mixed >= 3, `${badCols} Badlands columns, ${otherCols} others, ${mixed} mixed chunks`);
+  assert.ok(high > 0, 'high gold under Badlands');
+});
 
 test('mod ores do not move the vanilla ores', () => {
   const ores = [{ block: 200, count: 30, minY: -140, maxY: 200, size: 8 }];

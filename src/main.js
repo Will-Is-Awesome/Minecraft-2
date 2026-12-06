@@ -681,7 +681,7 @@ function tryAttack() {
 }
 
 const mining = { key: null, progress: 0, digTimer: 0, creativeCd: 0, hit: null };
-let tierHintShown = false;
+const harvestHints = new Set();
 
 function breakBlock(hit) {
   const [x, y, z] = hit.hit;
@@ -692,10 +692,11 @@ function breakBlock(hit) {
   entities.spawnParticles(hit.id, x, y, z);
   if (player.survival) {
     if (canHarvest(def)) for (const [id, n] of blockDrops(hit.id)) entities.spawnItem(id, n, x + 0.5, y + 0.3, z + 0.5);
-    else if (def.tool === 'pickaxe' && def.tier > 1 && !tierHintShown) {
-      // A block that wants a better pickaxe than the one held: say so, once a session.
-      tierHintShown = true;
-      ui.toast('This needs a better pickaxe.');
+    else if (def.tool && def.tier) {
+      // Say why nothing dropped, each message once a session: no tool of the kind, or one too weak.
+      const t = heldTool();
+      const msg = t && t.type === def.tool ? `This needs a better ${def.tool}.` : `This needs a ${def.tool}.`;
+      if (!harvestHints.has(msg)) { harvestHints.add(msg); ui.toast(msg); }
     }
     player.exhaustion += 0.005;
     if (def.hardness > 0) useTool();
