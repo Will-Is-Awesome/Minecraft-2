@@ -101,6 +101,12 @@ export const RECIPES = [
   square2([B.ICE_BRICKS, 4], B.PACKED_ICE),
   shapeless([B.GLOW_LAMP, 1], [[B.GLASS, 1], [B.GLOWCAP_CAP, 1]]),
   ...metalRecipes,
+  // Foods the crops make (section 5, task 2).
+  shaped([I.BREAD, 1], ['WWW'], { W: I.WHEAT }),
+  shaped([I.BOWL, 4], ['P P', ' P '], { P: ANY_PLANKS }),
+  shapeless([I.TOMATO_SOUP, 1], [[I.BOWL, 1], [I.TOMATO, 3]]),
+  shapeless([I.PUMPKIN_PIE, 1], [[B.PUMPKIN, 1], [I.WHEAT, 2]]),
+  shapeless([I.PUMPKIN_SEEDS, 4], [[B.PUMPKIN, 1]]),
 ];
 
 // ---------- sizes ----------
@@ -204,6 +210,8 @@ export const SMELTS = [
   { in: I.MEAT_RAW, out: [I.MEAT_COOKED, 1] },
   { in: B.SANDSTONE, out: [B.POLISHED_SANDSTONE, 1] },
   { in: B.RED_SANDSTONE, out: [B.POLISHED_RED_SANDSTONE, 1] },
+  { in: I.POTATO, out: [I.BAKED_POTATO, 1] },
+  { in: I.CARROT, out: [I.ROASTED_CARROT, 1] },
 ];
 /** What one of an item smelts into, as [id, count], or null. */
 export function smeltResult(id) {

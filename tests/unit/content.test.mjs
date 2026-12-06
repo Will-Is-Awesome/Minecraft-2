@@ -586,9 +586,9 @@ test('every survival thing is still obtainable', () => {
   });
   for (const it of Object.values(ITEMS)) if (!it.mod && it.creative !== false && !have.has(it.id)) missing.push(`I.${Object.keys(I).find((k) => I[k] === it.id)}`);
   // Water is a fluid; Emberglass forms where water meets lava; nothing drops Hide yet, so no Leather.
-  // Pumpkin Seeds come only from pumpkin vines (grown from the seeds) until the Pumpkin Seeds recipe
-  // of section 5 task 2.
-  assert.deepEqual(missing, ['B.WATER', 'B.EMBERGLASS', 'I.HIDE', 'I.LEATHER', 'I.PUMPKIN_SEEDS']);
+  // Pumpkin Seeds come from a wild Pumpkin, crafted (a vine only gives back the seeds it grew from).
+  assert.deepEqual(missing, ['B.WATER', 'B.EMBERGLASS', 'I.HIDE', 'I.LEATHER']);
+  for (const k of ['PUMPKIN_SEEDS', 'BREAD', 'BAKED_POTATO', 'ROASTED_CARROT', 'BOWL', 'TOMATO_SOUP', 'PUMPKIN_PIE']) assert.ok(have.has(I[k]), k);
   for (const id of [B.CRAFTING_TABLE, B.FURNACE, B.CHEST]) assert.ok(have.has(id), BLOCKS[id].name);
   // Wild crops give the first seeds; planting them gives the rest.
   for (const k of ['WHEAT_SEEDS', 'WHEAT', 'CARROT', 'POTATO', 'TOMATO_SEEDS', 'TOMATO', 'FLAX_SEEDS', 'FLAX_FIBRE']) assert.ok(have.has(I[k]), k);
@@ -601,7 +601,7 @@ test('farming: the creative palette gains the Pumpkin, the five wild crops and t
   const vanilla = creativeItems().filter((e) => !(BLOCKS[e.id]?.mod || ITEMS[e.id]?.mod)).map((e) => e.id);
   const blocks = vanilla.filter((id) => id > B.CHEST_W && id < 65536 && !ITEMS[id]);
   assert.deepEqual(blocks, [B.PUMPKIN, B.WILD_WHEAT, B.WILD_CARROT, B.WILD_POTATO, B.WILD_TOMATO, B.WILD_FLAX]);
-  const items = vanilla.filter((id) => ITEMS[id] && id > I.HOE_SKY);
+  const items = vanilla.filter((id) => ITEMS[id] && id > I.HOE_SKY && id <= I.PUMPKIN_SEEDS);
   assert.deepEqual(items, ['WHEAT_SEEDS', 'WHEAT', 'CARROT', 'POTATO', 'TOMATO_SEEDS', 'TOMATO', 'FLAX_SEEDS', 'FLAX_FIBRE', 'PUMPKIN_SEEDS'].map((k) => I[k]));
   // Farmland and every crop stage are hidden.
   for (const k of ['FARMLAND', 'FARMLAND_WET', 'WHEAT_CROP_0', 'WHEAT_CROP_3', 'PUMPKIN_VINE_2']) assert.equal(BLOCKS[B[k]].creative, false, k);
@@ -611,4 +611,26 @@ test('farming: the creative palette gains the Pumpkin, the five wild crops and t
   assert.equal(ITEMS[I.CARROT].plants, B.CARROT_CROP_0);
   assert.equal(ITEMS[I.PUMPKIN_SEEDS].plants, B.PUMPKIN_VINE_0);
   assert.equal(ITEMS[I.WHEAT].plants, undefined);
+});
+
+// ---------- foods (section 5, task 2) ----------
+
+test('foods: six items follow the Pumpkin Seeds, in order, with their food values', () => {
+  const keys = ['BREAD', 'BAKED_POTATO', 'ROASTED_CARROT', 'BOWL', 'TOMATO_SOUP', 'PUMPKIN_PIE'];
+  keys.forEach((k, i) => assert.equal(I[k], 333 + i, `I.${k}`));
+  const values = (k) => [ITEMS[I[k]].food, ITEMS[I[k]].sat];
+  assert.deepEqual(values('BREAD'), [5, 6]);
+  assert.deepEqual(values('BAKED_POTATO'), [5, 5]);
+  assert.deepEqual(values('ROASTED_CARROT'), [4, 4.8]);
+  assert.deepEqual(values('TOMATO_SOUP'), [7, 8.4]);
+  assert.deepEqual(values('PUMPKIN_PIE'), [8, 6.4]);
+  assert.equal(ITEMS[I.BOWL].food, undefined);
+  assert.equal(ITEMS[I.BOWL].category, 'materials');
+  assert.equal(ITEMS[I.TOMATO_SOUP].stack, 16);
+  assert.equal(ITEMS[I.TOMATO_SOUP].returns, I.BOWL);
+  assert.equal(ITEMS[I.BREAD].stack, 64);
+  for (const k of keys) if (k !== 'TOMATO_SOUP') assert.equal(ITEMS[I[k]].returns, undefined, k);
+  for (const k of keys) if (k !== 'BOWL') assert.equal(ITEMS[I[k]].category, 'food', k);
+  // Each has its own sprite, after the Pumpkin Seeds'.
+  keys.forEach((k, i) => assert.equal(ITEMS[I[k]].tile, ITEMS[I.PUMPKIN_SEEDS].tile + 1 + i, `${k} tile`));
 });

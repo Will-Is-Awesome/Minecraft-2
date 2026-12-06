@@ -199,3 +199,39 @@ test('the old coal stand-ins are gone', () => {
   assert.equal(RECIPES.some((r) => r.out[0] === B.GLASS), false, 'glass is smelted');
   assert.equal(RECIPES.filter((r) => r.out[0] === B.BRICK).length, 1, 'bricks only from brick items');
 });
+
+// ---------- foods (section 5, task 2) ----------
+
+test('foods: bread, bowls, soup, pie and pumpkin seeds match when laid out', () => {
+  const W = I.WHEAT, T = I.TOMATO, K = B.PUMPKIN, O = I.BOWL;
+  assert.deepEqual(matchGrid(grid(3, [W, W, W]), 3)?.out, [I.BREAD, 1]);
+  assert.deepEqual(matchGrid(grid(3, [_, _, _], [_, _, _], [W, W, W]), 3)?.out, [I.BREAD, 1]);
+  assert.equal(matchGrid(grid(3, [W, W], [W]), 3), null, 'bread is a row');
+  assert.deepEqual(matchGrid(grid(3, [P, _, B.BIRCH_PLANKS], [_, B.PINE_PLANKS, _]), 3)?.out, [I.BOWL, 4]);
+  assert.deepEqual(matchGrid(grid(3, [_, _, _], [P, _, P], [_, P, _]), 3)?.out, [I.BOWL, 4]);
+  assert.deepEqual(matchGrid(grid(2, [T, O], [T, T]), 2)?.out, [I.TOMATO_SOUP, 1]);
+  assert.deepEqual(matchGrid(grid(3, [_, T, _], [O, _, T], [_, _, T]), 3)?.out, [I.TOMATO_SOUP, 1]);
+  assert.equal(matchGrid(grid(2, [T, O], [T]), 2), null, 'soup needs three tomatoes');
+  assert.deepEqual(matchGrid(grid(2, [W, K], [W]), 2)?.out, [I.PUMPKIN_PIE, 1]);
+  assert.deepEqual(matchGrid(grid(2, [_, K]), 2)?.out, [I.PUMPKIN_SEEDS, 4]);
+  assert.deepEqual(matchGrid(grid(3, [_, _, _], [_, _, K]), 3)?.out, [I.PUMPKIN_SEEDS, 4]);
+  assert.deepEqual(find(I.BREAD).pattern, ['WWW']);
+  assert.deepEqual(find(I.BOWL).pattern, ['P P', ' P ']);
+  assert.deepEqual(find(I.TOMATO_SOUP), { out: [I.TOMATO_SOUP, 1], in: [[I.BOWL, 1], [I.TOMATO, 3]] });
+  assert.deepEqual(find(I.PUMPKIN_PIE), { out: [I.PUMPKIN_PIE, 1], in: [[B.PUMPKIN, 1], [I.WHEAT, 2]] });
+  assert.deepEqual(find(I.PUMPKIN_SEEDS), { out: [I.PUMPKIN_SEEDS, 4], in: [[B.PUMPKIN, 1]] });
+});
+
+test('foods: which need a crafting table', () => {
+  assert.equal(needsTable(find(I.TOMATO_SOUP)), false);
+  assert.equal(needsTable(find(I.PUMPKIN_PIE)), false);
+  assert.equal(needsTable(find(I.PUMPKIN_SEEDS)), false);
+  assert.equal(needsTable(find(I.BREAD)), true);
+  assert.equal(needsTable(find(I.BOWL)), true);
+});
+
+test('foods: potatoes bake and carrots roast', () => {
+  assert.deepEqual(smeltResult(I.POTATO), [I.BAKED_POTATO, 1]);
+  assert.deepEqual(smeltResult(I.CARROT), [I.ROASTED_CARROT, 1]);
+  assert.equal(smeltResult(I.TOMATO), null);
+});

@@ -2236,6 +2236,70 @@ export function buildAtlas() {
     return ramp([[150, 140, 112], [186, 176, 146], [214, 206, 178], [236, 230, 208]], clamp(0.5 + Math.sin((v + u * 0.6) * 1.8) * 0.2 + rnd() * 0.06));
   });
 
+  // Foods the crops make (section 5, task 2).
+  const CRUST = [[120, 64, 22], [164, 98, 36], [200, 136, 58], [226, 174, 96], [244, 214, 150]];
+  sprite(I.BREAD, (px, py, u, v) => {
+    // A long loaf lying corner to corner, its crust slashed three times across the top.
+    const lu = u - 16, half = 6.2 * Math.sqrt(Math.max(0, 1 - (lu / 13) ** 2));
+    if (Math.abs(lu) > 13 || Math.abs(v) > half) return null;
+    const slash = Math.abs(((lu + 13) % 7.5) - 3.75) < 0.9 && v < half * 0.5 && v > -half * 0.7;
+    return ramp(CRUST, clamp(0.62 - v / half * 0.32 - Math.abs(lu) * 0.012 + (slash ? 0.3 : 0) + rnd() * 0.05));
+  });
+  sprite(I.BAKED_POTATO, (px, py, u, v, s) => {
+    // A browned skin split open along the top, the soft inside showing.
+    const dx = px - 16, dy = py - 17, r = 10 + Math.sin(Math.atan2(dy, dx) * 3) * 1.2;
+    if ((dx / r) ** 2 + (dy / (r * 0.75)) ** 2 > 1) return null;
+    const split = Math.abs(dy + 2 + dx * 0.1) < 2.2 - Math.abs(dx) * 0.2;
+    if (split) return ramp([[214, 186, 110], [234, 210, 136], [246, 230, 170], [252, 244, 206]], clamp(0.6 - (dy + 2) * 0.15 + rnd() * 0.08));
+    const fleck = vnoise(px, py, 6, 6, s) > 0.8 ? -0.2 : 0;
+    return ramp([[78, 48, 22], [112, 72, 34], [146, 100, 52], [178, 132, 76]], clamp(0.55 - dx * 0.025 - dy * 0.03 + fleck + rnd() * 0.06));
+  });
+  sprite(I.ROASTED_CARROT, (px, py, u, v) => {
+    // The carrot's shape, its top trimmed, glazed deep orange with browned rings.
+    const half = Math.max(0, (u - 3) / 19 * 4.2);
+    if (u > 22 && u < 24.5 && Math.abs(v) < 2.6) return ramp([[70, 56, 24], [96, 80, 36], [124, 104, 50]], 0.5);
+    if (u > 3 && u < 23 && Math.abs(v) < half) {
+      const ring = Math.floor(u) % 4 === 0 ? -0.3 : 0;
+      return ramp([[110, 38, 10], [156, 62, 16], [196, 92, 26], [226, 130, 52], [246, 186, 110]], clamp(0.55 - v / half * 0.35 + ring + rnd() * 0.05));
+    }
+    return null;
+  });
+  // A wooden bowl seen from above the rim: a dark opening, a grained side. fill: the contents' ramp.
+  const BOWL_WOOD = [[84, 52, 26], [116, 76, 40], [148, 102, 58], [178, 132, 82], [204, 162, 110]];
+  const bowl = (fill) => (px, py) => {
+    const cx = 16, top = 13, rx = 13, ry = 4.5;
+    const dx = (px - cx) / rx, dt = (py - top) / ry;
+    const grain4 = Math.sin(px * 0.9 + py * 0.25) * 0.06;
+    if (dx * dx + dt * dt <= 1) {
+      // Rim and opening.
+      if (dx * dx + dt * dt > 0.7) return ramp(BOWL_WOOD, clamp(0.75 - dt * 0.15 + grain4));
+      if (fill) return ramp(fill, clamp(0.55 - dt * 0.2 - dx * 0.15 + (Math.hypot(px - 12, py - 12) < 1.6 ? 0.35 : 0) + rnd() * 0.05));
+      return ramp(BOWL_WOOD, clamp(0.12 + dt * 0.25 + grain4));
+    }
+    // The side, a half ellipse below the rim.
+    const depth = 13, dy = (py - top) / depth;
+    if (py > top && dx * dx + dy * dy <= 1) return ramp(BOWL_WOOD, clamp(0.55 - dx * 0.25 - dy * 0.3 + grain4 + rnd() * 0.04));
+    return null;
+  };
+  sprite(I.BOWL, bowl(null));
+  sprite(I.TOMATO_SOUP, bowl([[120, 22, 14], [168, 40, 22], [204, 66, 36], [230, 108, 70], [246, 170, 140]]));
+  sprite(I.PUMPKIN_PIE, (px, py) => {
+    // A round pie tilted towards you: a crimped crust rim round orange filling, the crust's side below.
+    const cx = 16, top = 13, rx = 14, ry = 8;
+    const dx = (px - cx) / rx, dt = (py - top) / ry, q = dx * dx + dt * dt;
+    if (q <= 1) {
+      if (q > 0.62) {
+        const crimp = Math.sin(Math.atan2(dt, dx) * 14) * 0.15;
+        return ramp(CRUST, clamp(0.6 - dt * 0.15 + crimp + rnd() * 0.04));
+      }
+      return ramp(PUMPKIN, clamp(0.45 - dt * 0.2 - dx * 0.1 + (Math.hypot(px - 12, py - 10) < 1.8 ? 0.4 : 0) + rnd() * 0.05));
+    }
+    if (py > top && Math.abs(dx) <= 1 && (py - top - 6) <= ry * Math.sqrt(Math.max(0, 1 - dx * dx))) {
+      return ramp(CRUST, clamp(0.35 - dx * 0.2 + (Math.floor(px) % 3 === 0 ? -0.08 : 0) + rnd() * 0.04));
+    }
+    return null;
+  });
+
 
   // Tiles supplied by mods: 32x32 RGBA pixel arrays keyed by tile index.
   for (const [i, px] of EXTRA_TILES) {

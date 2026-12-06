@@ -863,7 +863,9 @@ function updateUse(dt, hit) {
     if (eatTimer >= 1.4) {
       const f = ITEMS[s.id];
       player.eat(f.food, f.sat);
-      inv.takeOne(selected);
+      // A bowl that does not fit back in drops at the feet.
+      const left = inv.useUp(selected);
+      if (left) dropAtFeet(left.id, left.count);
       audio.play('burp');
       eatTimer = 0;
       ui.renderHotbar();

@@ -147,6 +147,15 @@ addItem('PUMPKIN_SEEDS', 'Pumpkin Seeds');
   BLOCKS[B.TALL_GRASS].drop = { rolls: [[I.WHEAT_SEEDS, 1, 1, 0.12]] };
 }
 
+// Foods the crops make (section 5, task 2). An item with `returns` leaves that item behind when
+// one is used up (the soup's bowl).
+addItem('BREAD', 'Bread', { food: 5, sat: 6 });
+addItem('BAKED_POTATO', 'Baked Potato', { food: 5, sat: 5 });
+addItem('ROASTED_CARROT', 'Roasted Carrot', { food: 4, sat: 4.8 });
+addItem('BOWL', 'Bowl');
+addItem('TOMATO_SOUP', 'Tomato Soup', { food: 7, sat: 8.4, stack: 16, returns: I.BOWL });
+addItem('PUMPKIN_PIE', 'Pumpkin Pie', { food: 8, sat: 6.4 });
+
 // ---------- Crafting ----------
 // Recipes live in recipes.js (which imports this module). A recipe input is
 // [itemId or { any: [ids], label }, count].
@@ -256,6 +265,25 @@ export class Inventory {
     r.in.forEach(([ing, n]) => this.remove(ing, n));
     const left = this.add(r.out[0], r.out[1]);
     return left > 0 ? [r.out[0], left] : [r.out[0], 0];
+  }
+
+  /**
+   * Use up one item from a slot (eating it). What the item returns (a bowl) goes into that slot
+   * when it is now empty, else anywhere in the inventory; gives back what did not fit, or null.
+   */
+  useUp(slot) {
+    const s = this.slots[slot];
+    if (!s) return null;
+    const back = isBlockId(s.id) ? undefined : ITEMS[s.id]?.returns;
+    this.takeOne(slot);
+    if (back === undefined || !isKnownItem(back)) return null;
+    if (!this.slots[slot]) {
+      this.slots[slot] = { id: back, count: 1 };
+      this.seen.add(back);
+      return null;
+    }
+    const left = this.add(back, 1);
+    return left > 0 ? { id: back, count: left } : null;
   }
 
   takeOne(slot) {
