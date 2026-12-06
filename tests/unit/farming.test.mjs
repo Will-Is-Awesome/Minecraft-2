@@ -237,10 +237,13 @@ test('drops', () => {
   assert.deepEqual(blockDrops(B.TALL_GRASS, () => 0.12), []);
   // A roll that comes to 0 is left out.
   const was = BLOCKS[B.DRY_GRASS];
-  BLOCKS[B.DRY_GRASS] = { ...was, drop: { rolls: [[I.WHEAT, 0, 2], [I.WHEAT_SEEDS, 1, 1, 0.5]] } };
-  assert.deepEqual(blockDrops(B.DRY_GRASS, () => 0), [[I.WHEAT_SEEDS, 1]]);
-  assert.deepEqual(blockDrops(B.DRY_GRASS, () => 0.999), [[I.WHEAT, 2]]);
-  BLOCKS[B.DRY_GRASS] = was;
+  try {
+    BLOCKS[B.DRY_GRASS] = { ...was, drop: { rolls: [[I.WHEAT, 0, 2], [I.WHEAT_SEEDS, 1, 1, 0.5]] } };
+    assert.deepEqual(blockDrops(B.DRY_GRASS, () => 0), [[I.WHEAT_SEEDS, 1]]);
+    assert.deepEqual(blockDrops(B.DRY_GRASS, () => 0.999), [[I.WHEAT, 2]]);
+  } finally {
+    BLOCKS[B.DRY_GRASS] = was;
+  }
 });
 
 test('a crop whose farmland goes pops off once', () => {

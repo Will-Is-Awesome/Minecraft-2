@@ -2266,7 +2266,7 @@ export function buildAtlas() {
   sprite(I.PUMPKIN_SEEDS, seeds([[176, 166, 130], [206, 198, 166], [228, 222, 196], [246, 242, 224]], 3.6, 2.2, 5));
   sprite(I.WHEAT, (px, py, u, v) => {
     // A sheaf: stalks bound with a band, ears at the top right.
-    if (u > 6 && u < 31 && Math.abs(v) < 4 - (u < 14 ? 0 : 0)) {
+    if (u > 6 && u < 31 && Math.abs(v) < 4) {
       if (u > 15 && u < 18) return ramp(P.wood, 0.3);
       if (u > 22) return ramp(STRAW, 0.55 + Math.sin(u * 2.4 + v) * 0.15 + rnd() * 0.08);
       return Math.round(v + 4) % 2 ? ramp(STRAW, 0.45 + rnd() * 0.08) : ramp(STRAW, 0.25);

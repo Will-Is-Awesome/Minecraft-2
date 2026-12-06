@@ -1333,12 +1333,13 @@ window.game = {
   // One right-click press on a look hit (lookHit()'s result, or a raycast result; default: where the
   // player looks): mods' useItem first, then open a block's screen, open or close a door, scoop or
   // pour with a bucket (scooping always aims where the player looks), till, place or plant. For tests.
+  // Returns whether something happened (always a boolean).
   useHeld: (hit = lookHit()) => {
     const b = hit && (hit.block || (Array.isArray(hit.hit) ? hit : null));
     if (fireUseItem()) return false;
-    if (b && opensScreen(b)) return openBlock(...b.hit);
-    if (b && toggles(b)) return toggleBlock(b);
-    if (heldBucket()) return useBucket(b);
-    return useOn(b);
+    if (b && opensScreen(b)) return Boolean(openBlock(...b.hit));
+    if (b && toggles(b)) return Boolean(toggleBlock(b));
+    if (heldBucket()) return Boolean(useBucket(b));
+    return Boolean(useOn(b));
   },
 };

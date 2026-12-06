@@ -270,7 +270,7 @@ test('armor: all 24 pieces match their pattern and nothing else does; a crafted 
         const others = RECIPES.filter((x) => x !== r && recipeMatches(x, cells, 3));
         assert.deepEqual(others.map((x) => x.out[0]), [], `${ITEMS[id].name}: nothing else matches`);
       }
-      // Two-row pieces fit the inventory's 2×2 grid? No: they are three wide.
+      // Every piece is three wide, even the two-row helmet and boots, so none fits the 2×2 grid.
       assert.equal(needsTable(r), true);
       const g = new CraftGrid(3);
       lay(pattern, key).forEach((c, i) => { if (c) g.cells[i] = { id: c, count: 1 }; });
