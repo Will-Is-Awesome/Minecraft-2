@@ -108,6 +108,8 @@ const vert = (out, x, y, z, u, v, s, sk, bl, an, r = 1, g = 1, b = 1) => out.pus
 
 // Shapes, as numbers so the defs clone cheaply.
 const SHAPE = { none: 0, cube: 1, cross: 2, torch: 3, wallTorch: 4, fluid: 5, slab: 6, stairs: 6 };
+// The face (FACES order: +x, -x, +y, -y, +z, -z) a block facing n, e, s or w has its front on.
+const FRONT_FACE = { e: 0, w: 1, s: 4, n: 5 };
 const NONE = 0, CROSS = 2, TORCH = 3, WALL_TORCH = 4, FLUID = 5, BOXED = 6;
 
 // Each face's texture axes: u and v follow position along axis ua / va, rising (1) or falling (0)
@@ -135,6 +137,8 @@ export function blockDefsForMesher() {
     // cover[id] has bit fi when the block covers its side fi completely; hides[id] when that
     // side hides a neighbour's face (the shape's material is opaque).
     shapeSet: new Uint16Array(n), shapes: [], cover: new Uint8Array(n), hides: new Uint8Array(n),
+    // Cubes with a front (furnace, chest): its tile, drawn on face frontFace[id] - 1 (0: none).
+    front: new Uint16Array(n), frontFace: new Uint8Array(n),
   };
   const sets = new Map();
   for (let id = 0; id < n; id++) {
@@ -143,6 +147,7 @@ export function blockDefsForMesher() {
     d.top[id] = b.top || 0;
     d.side[id] = b.side || 0;
     d.bottom[id] = b.bottom || 0;
+    if (b.front !== undefined && FRONT_FACE[b.facing] !== undefined) { d.front[id] = b.front; d.frontFace[id] = FRONT_FACE[b.facing] + 1; }
     d.opaque[id] = OPAQUE[id];
     d.occludes[id] = OCCLUDES[id];
     d.lightOp[id] = LIGHT_OP[id];
@@ -235,6 +240,7 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
   // A glowing block's own faces are lit at least by its own light, whatever lies beside them.
   const EMT = defs.emit || ZERO_EMIT;
   const LAV = defs.lava || ZERO_EMIT;
+  const FF = defs.frontFace || ZERO_EMIT, FRN = defs.front || ZERO_SET;
   const SET = defs.shapeSet || ZERO_SET, SHAPES = defs.shapes || [], COV = defs.cover || ZERO_EMIT, HID = defs.hides || ZERO_EMIT;
   // The light a slab or stair cell's faces get: the brightest of its neighbours in the padded grid.
   const partLight = (q) => {
@@ -382,7 +388,7 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
       const nb = P[p + f.nd];
       if (OPQ[nb] || (nb === id && !cutout) || (HID[nb] && (COV[nb] >> OPPOSITE[fi]) & 1)) continue;
       if (fi === 2 && LAV[nb] && OPQ[id]) continue; // under lava, which hides it completely
-      const tile = fi === 2 ? defs.top[id] : fi === 3 ? defs.bottom[id] : defs.side[id];
+      const tile = fi === FF[id] - 1 ? FRN[id] : fi === 2 ? defs.top[id] : fi === 3 ? defs.bottom[id] : defs.side[id];
       const pn = p + f.nd;
       const tinted = TA && (tk === 2 || fi === 2); // grass: the top face only
       for (let k = 0; k < 4; k++) {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TIERS, GOLD_TOOLS, TOOL_TYPES, modTier, STONES, WOODS, COLOURS, planksKey, ORES, STORAGE, SMELTING, toolKey } from '../../src/content.js';
-import { B, T, BLOCKS, BLOCK_KEYS, VANILLA_TILES, VANILLA_HIGH, NATURAL_BLOCKS, STONE_FAMILY, blockDrops } from '../../src/blocks.js';
+import { B, T, BLOCKS, BLOCK_KEYS, VANILLA_TILES, VANILLA_HIGH, NATURAL_BLOCKS, STONE_FAMILY, EMIT, blockDrops, litFurnace } from '../../src/blocks.js';
 import { I, ITEMS, ITEM_TILE_BASE, creativeItems, CREATIVE_ITEMS, canHarvest, isKnownItem, itemDef } from '../../src/items.js';
 import { RECIPES, SMELTS, smeltResult } from '../../src/recipes.js';
 import { buildAtlasImage, tileDrawn } from '../../tools/atlas-node.mjs';
@@ -282,7 +282,7 @@ test('every visible block and item uses tiles the atlas draws (tile 0 included)'
   BLOCK_KEYS.forEach((k, id) => {
     const b = BLOCKS[id];
     if (!k || b.shape === 'none' || b.mod) return;
-    for (const f of ['top', 'side', 'bottom']) {
+    for (const f of ['top', 'side', 'bottom', ...(b.front !== undefined ? ['front'] : [])]) {
       const t = b[f];
       assert.ok(Number.isInteger(t) && t >= 0 && t <= 1023, `${k}.${f} = ${t}`);
       assert.ok(tileDrawn(img, t), `${k}.${f}: tile ${t} is not drawn`);
@@ -514,6 +514,54 @@ test('smelting, bronze, lanterns and storage blocks', () => {
   }
 });
 
+// ---------- crafting table, furnace and chest (section 4, task 2) ----------
+
+test('the crafting table, furnace and chest blocks', () => {
+  const table = BLOCKS[B.CRAFTING_TABLE];
+  assert.equal(table.name, 'Crafting Table');
+  assert.equal(new Set([table.top, table.side, table.bottom]).size, 3, 'distinct top, side and bottom');
+  assert.deepEqual([table.category, table.hardness, table.tool, table.use], ['utility', BLOCKS[B.PLANKS].hardness, 'axe', 'table']);
+  assert.equal(B.FURNACE, B.FURNACE_N);
+  assert.equal(B.CHEST, B.CHEST_N);
+  for (const key of ['FURNACE', 'FURNACE_LIT', 'CHEST']) {
+    const ids = { n: B[`${key}_N`], e: B[`${key}_E`], s: B[`${key}_S`], w: B[`${key}_W`] };
+    for (const [f, id] of Object.entries(ids)) {
+      const b = BLOCKS[id];
+      assert.equal(b.facing, f, `${key}_${f}`);
+      assert.deepEqual(b.facings, ids);
+      assert.equal(b.base, ids.n);
+      if (f !== 'n') assert.equal(b.creative, false, `${key}_${f} is hidden`);
+    }
+  }
+  const furnace = BLOCKS[B.FURNACE];
+  assert.deepEqual([furnace.hardness, furnace.tool, furnace.tier, furnace.use, furnace.data],
+    [BLOCKS[B.COBBLE].hardness, 'pickaxe', 1, 'furnace', 'furnace']);
+  assert.equal(BLOCKS[B.FURNACE_E].drop, B.FURNACE);
+  assert.equal(litFurnace(B.FURNACE_E, true), B.FURNACE_LIT_E);
+  assert.equal(litFurnace(B.FURNACE_LIT_E, false), B.FURNACE_E);
+  for (const f of ['N', 'E', 'S', 'W']) {
+    assert.equal(litFurnace(B[`FURNACE_${f}`], false), B[`FURNACE_${f}`]);
+    assert.equal(litFurnace(B[`FURNACE_LIT_${f}`], true), B[`FURNACE_LIT_${f}`]);
+    const lit = BLOCKS[B[`FURNACE_LIT_${f}`]];
+    assert.equal(lit.creative, false);
+    assert.equal(lit.drop, B.FURNACE);
+    assert.equal(EMIT[B[`FURNACE_LIT_${f}`]], 13);
+    assert.deepEqual([lit.use, lit.data], ['furnace', 'furnace']);
+  }
+  assert.equal(BLOCKS[B.FURNACE_LIT_S].drop, B.FURNACE);
+  assert.equal(EMIT[B.FURNACE_LIT_N], 13);
+  assert.equal(EMIT[B.FURNACE], 0);
+  const chest = BLOCKS[B.CHEST];
+  assert.deepEqual([chest.hardness, chest.tool, chest.use, chest.data], [BLOCKS[B.PLANKS].hardness, 'axe', 'chest', 'chest']);
+  assert.equal(BLOCKS[B.CHEST_W].drop, B.CHEST);
+  // The front is its own tile, on the side the block faces.
+  for (const id of [B.FURNACE_N, B.FURNACE_LIT_N, B.CHEST_N]) assert.ok(BLOCKS[id].front !== BLOCKS[id].side, BLOCKS[id].name);
+  assert.notEqual(BLOCKS[B.FURNACE_LIT_N].front, BLOCKS[B.FURNACE_N].front);
+  // The creative palette gains exactly these three.
+  const added = creativeItems().map((e) => e.id).filter((id) => id > B.EMBERGLASS && id < 65536 && !ITEMS[id]);
+  assert.deepEqual(added, [B.CRAFTING_TABLE, B.FURNACE, B.CHEST]);
+});
+
 test('every survival thing is still obtainable', () => {
   // Blocks the generator places (ores too) and what mobs drop, closed over crafting and smelting.
   const natural = [B.GRASS, B.DIRT, B.STONE, B.SAND, B.LOG, B.LEAVES, B.GRAVEL, B.COAL_ORE, B.ORE, B.BIRCH_LOG, B.BIRCH_LEAVES,
@@ -532,4 +580,5 @@ test('every survival thing is still obtainable', () => {
   for (const it of Object.values(ITEMS)) if (!it.mod && it.creative !== false && !have.has(it.id)) missing.push(`I.${Object.keys(I).find((k) => I[k] === it.id)}`);
   // Water is a fluid; Emberglass forms where water meets lava; nothing drops Hide yet, so no Leather.
   assert.deepEqual(missing, ['B.WATER', 'B.EMBERGLASS', 'I.HIDE', 'I.LEATHER']);
+  for (const id of [B.CRAFTING_TABLE, B.FURNACE, B.CHEST]) assert.ok(have.has(id), BLOCKS[id].name);
 });

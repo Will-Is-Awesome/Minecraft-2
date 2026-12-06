@@ -454,6 +454,50 @@ export const lavaFlowId = (level) => LAVA_ID + level;
 /** Water or lava. */
 export const isFluid = (id) => isWater(id) || isLava(id);
 
+// ---------- blocks that face a way (section 4) ----------
+/**
+ * Register KEY_N, KEY_E, KEY_S and KEY_W (in that order), named by the side their front is on;
+ * B[KEY] is the N form. defFor(facing) gives each form's def, with its `front` tile (drawn on
+ * that side; top, side and bottom elsewhere). Each def gets `facing`, `facings` ({ n, e, s, w }
+ * ids) and `base` (the N id). E, S and W are not in the creative palette and drop the N form,
+ * unless defFor says what they drop.
+ */
+export function addFacing(key, defFor) {
+  const ids = {};
+  for (const f of FACINGS) {
+    const d = defFor(f);
+    ids[f] = addBlock(`${key}_${f.toUpperCase()}`,
+      { ...d, facing: f, ...(f === 'n' ? {} : { drop: d.drop === undefined ? ids.n : d.drop, creative: false }) });
+  }
+  B[key] = ids.n;
+  for (const f of FACINGS) Object.assign(BLOCKS[ids[f]], { facings: ids, base: ids.n });
+}
+
+// 8. Crafting and storage: the Crafting Table, the Furnace (unlit and lit) and the Chest.
+{
+  const top = newTile('CRAFTING_TABLE_TOP'), side = newTile('CRAFTING_TABLE_SIDE'), bottom = newTile('CRAFTING_TABLE_BOTTOM');
+  addBlock('CRAFTING_TABLE', def('Crafting Table', top, side, bottom,
+    { hardness: BLOCKS[B.PLANKS].hardness, tool: 'axe', sound: 'wood', category: 'utility', use: 'table' }));
+}
+{
+  const front = newTile('FURNACE_FRONT'), frontLit = newTile('FURNACE_FRONT_LIT'), side = newTile('FURNACE_SIDE'), top = newTile('FURNACE_TOP');
+  const furnace = { hardness: BLOCKS[B.COBBLE].hardness, tool: 'pickaxe', tier: 1, sound: 'stone', category: 'utility', use: 'furnace', data: 'furnace' };
+  addFacing('FURNACE', () => def('Furnace', top, side, top, { ...furnace, front }));
+  addFacing('FURNACE_LIT', () => def('Furnace', top, side, top, { ...furnace, front: frontLit, emit: 13, drop: B.FURNACE, creative: false }));
+}
+{
+  const front = newTile('CHEST_FRONT'), side = newTile('CHEST_SIDE'), top = newTile('CHEST_TOP');
+  addFacing('CHEST', () => def('Chest', top, side, top,
+    { hardness: BLOCKS[B.PLANKS].hardness, tool: 'axe', sound: 'wood', category: 'utility', use: 'chest', data: 'chest', front }));
+}
+const FURNACE_FACING = new Map();
+for (const f of FACINGS) { FURNACE_FACING.set(BLOCKS[B.FURNACE].facings[f], f); FURNACE_FACING.set(BLOCKS[B.FURNACE_LIT].facings[f], f); }
+/** The furnace with the same facing as furnace id, lit or not (any other id is returned as it is). */
+export function litFurnace(id, lit) {
+  const f = FURNACE_FACING.get(id);
+  return f === undefined ? id : BLOCKS[lit ? B.FURNACE_LIT : B.FURNACE].facings[f];
+}
+
 refreshBlockTables();
 
 // Template for new cube blocks (used by mods).

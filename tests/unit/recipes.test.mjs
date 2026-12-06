@@ -17,8 +17,6 @@ const grid = (w, ...rows) => {
 };
 const _ = null;
 const P = B.PLANKS, S = I.STICK;
-// Task 2 registers the Crafting Table, Furnace and Chest blocks.
-const NO_TABLE_BLOCKS = B.CRAFTING_TABLE === undefined && 'Task 2 registers the Crafting Table, Furnace and Chest';
 
 test('a pickaxe pattern matches in a 3×3 grid and not in a 2×2', () => {
   assert.equal(matchGrid(grid(3, [P, P, P], [_, S, _], [_, S, _]), 3)?.out[0], I.PICK_WOOD);
@@ -60,7 +58,7 @@ test('any-of ingredients mix', () => {
   assert.equal(matchGrid(grid(3, [B.COBBLE, B.COBBLED_SLATE, B.COBBLED_DEEPSTONE], [_, S, _], [_, S, _]), 3)?.out[0], I.PICK_STONE);
 });
 
-test('a furnace from mixed cobblestones', { skip: NO_TABLE_BLOCKS }, () => {
+test('a furnace from mixed cobblestones', () => {
   const C = B.COBBLE, L = B.COBBLED_SLATE, D = B.COBBLED_DEEPSTONE;
   assert.equal(matchGrid(grid(3, [C, L, D], [D, _, C], [L, L, C]), 3)?.out[0], B.FURNACE);
 });
@@ -113,7 +111,7 @@ test('needsTable', () => {
   assert.deepEqual(recipeSize(find(I.BRONZE_INGOT)), { w: 0, h: 0, cells: 4 });
 });
 
-test('needsTable for the table, furnace and chest', { skip: NO_TABLE_BLOCKS }, () => {
+test('needsTable for the table, furnace and chest', () => {
   assert.equal(needsTable(find(B.CRAFTING_TABLE)), false);
   assert.equal(needsTable(find(B.FURNACE)), true);
   assert.equal(needsTable(find(B.CHEST)), true);
@@ -185,7 +183,7 @@ test('discovered', () => {
   assert.deepEqual(ingredientsOf(find(I.PICK_IRON)), [I.IRON_INGOT, I.STICK]);
 });
 
-test('the furnace is not discovered from a stick', { skip: NO_TABLE_BLOCKS }, () => {
+test('the furnace is not discovered from a stick', () => {
   assert.equal(discovered(find(B.FURNACE), new Set([I.STICK])), false);
 });
 

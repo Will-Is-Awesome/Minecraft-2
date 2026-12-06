@@ -769,7 +769,8 @@ function updateUse(dt, hit) {
 
 // Where and as what a held block goes when placed against the block hit (a raycast result):
 // { p, id, def } or null. Slabs go in the top or bottom half, and one slab on the other half of
-// the same kind of slab makes the full block; stairs face away from the player.
+// the same kind of slab makes the full block; stairs face away from the player, and blocks with a
+// front (furnace, chest) towards them.
 function placement(b, id) {
   let def = BLOCKS[id];
   // A slab onto the inner face of the same kind of slab fills that block.
@@ -793,6 +794,11 @@ function placement(b, id) {
   } else if (def.shape === 'stairs') {
     const [lx, , lz] = player.look();
     placeId = def.stairs[facingFromLook(lx, lz)];
+    def = BLOCKS[placeId];
+  } else if (def.facings) {
+    // A furnace or chest: its front towards the player (the opposite way to stairs).
+    const [lx, , lz] = player.look();
+    placeId = def.facings[facingFromLook(-lx, -lz)];
     def = BLOCKS[placeId];
   }
   if (!REPLACEABLE[cur]) return null;

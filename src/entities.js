@@ -384,7 +384,7 @@ export class EntityManager {
       if (isBlock) {
         const a = it.age * 1.8 + it.spin, ca = Math.cos(a), sa = Math.sin(a);
         const def = BLOCKS[it.id];
-        box([-0.125, 0, -0.125], [0.125, 0.25, 0.125], { top: def.top, bottom: def.bottom, side: def.side },
+        box([-0.125, 0, -0.125], [0.125, 0.25, 0.125], { top: def.top, bottom: def.bottom, side: def.side, front: def.front },
           ([x, y, z]) => [b.pos[0] + x * ca + z * sa, b.pos[1] + bob + y, b.pos[2] - x * sa + z * ca], sk, bl, 0, false, itemTint(it.id));
       } else {
         const tile = isBlockId(it.id) ? BLOCKS[it.id].side : ITEMS[it.id].tile;
