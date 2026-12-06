@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fromFrame, toFrame, dirFromFrame, dirToFrame, boxCorners, axisNormal } from '../../src/tilt.js';
+import { fromFrame, fromFrameInto, toFrame, dirFromFrame, dirToFrame, boxCorners, axisNormal } from '../../src/tilt.js';
 import { B, BLOCKS, blockBox, blockBoxes, wallTorchTilt } from '../../src/blocks.js';
 import { buildSectionMesh, blockDefsForMesher, STRIDE } from '../../src/mesher.js';
 import { raycast } from '../../src/physics.js';
@@ -157,4 +157,14 @@ test('outlineLines draws the 12 edges through a tilted box corners', () => {
   // A plain box keeps its upright outline.
   const plain = outlineLines(blockBox(B.TORCH));
   assert.ok(Math.abs(plain[0] - (px(6.5) - 0.003)) < 1e-6);
+});
+
+test('fromFrameInto writes fromFrame\'s point into the array it is given', () => {
+  const out = [9, 9, 9];
+  for (const tilt of [{ axis: 'x', angle: 0.7, pivot: [0.5, 0, 0.5] }, { axis: 'z', angle: -1.1, pivot: [0.2, 0.3, 0.4], at: [0.9, -0.2, 0.1] }]) {
+    for (const p of [[0, 0, 0], [1, 2, 3], [-0.4, 0.25, 0.75]]) {
+      assert.equal(fromFrameInto(out, tilt, p[0], p[1], p[2]), out);
+      assert.deepEqual(out, fromFrame(tilt, p));
+    }
+  }
 });

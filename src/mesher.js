@@ -8,7 +8,7 @@
 import { CS, SH, WH, idx } from './consts.js';
 import { tileU, tileV } from './textures.js';
 import { BLOCKS, B, OPAQUE, OCCLUDES, LIGHT_OP, EMIT, BLOCK_ID_LIMIT, waterLevel, lavaLevel, wallTorchTilt } from './blocks.js';
-import { fromFrame } from './tilt.js';
+import { fromFrameInto } from './tilt.js';
 import { shapeBoxes, shapeFaces, coverMask, OPPOSITE } from './shapes.js';
 
 const ZERO_EMIT = new Uint8Array(BLOCK_ID_LIMIT);
@@ -74,6 +74,7 @@ const uvx = tileU, uvy = tileV;
 // A torch: a 2×10 pixel stick with the flame on top. A wall torch (attach = [dx, dz], towards
 // the block holding it) leans away from that block, its foot in it: the standing torch moved by
 // wallTorchTilt (blocks.js), the same tilt its aim box has.
+const torchV = [0, 0, 0]; // scratch for a turned torch vertex
 function torch(out, t, wx, y, wz, sk, attach) {
   const x0 = 7 / 16, x1 = 9 / 16, h = 10 / 16;
   const tilt = attach ? wallTorchTilt(attach) : null;
@@ -82,14 +83,15 @@ function torch(out, t, wx, y, wz, sk, attach) {
     const f = FACES[fi];
     for (const k of QUAD) {
       const c = f.c[k];
-      let vx = c[0] ? x1 : x0, vz = c[2] ? x1 : x0, vy = c[1] ? h : 0;
+      const p = torchV;
+      p[0] = c[0] ? x1 : x0; p[1] = c[1] ? h : 0; p[2] = c[2] ? x1 : x0;
       // Texture: the top shows the flame, the bottom the stick's end, the sides the whole torch.
       const u = uvx(t, c[3] ? 9 - EPS : 7 + EPS);
       const v = fi === 2 ? uvy(t, c[4] ? 8 - EPS : 6 + EPS)
         : fi === 3 ? uvy(t, c[4] ? 16 - EPS : 14 + EPS)
           : uvy(t, c[4] ? 16 - EPS : 6 + EPS);
-      if (tilt) [vx, vy, vz] = fromFrame(tilt, [vx, vy, vz]);
-      vert(out, wx + vx, y + vy, wz + vz, u, v, f.s, sk, 1, 0);
+      if (tilt) fromFrameInto(p, tilt, p[0], p[1], p[2]);
+      vert(out, wx + p[0], y + p[1], wz + p[2], u, v, f.s, sk, 1, 0);
     }
   }
 }

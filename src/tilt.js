@@ -9,21 +9,27 @@
 // `angle` radians about the axis ('x' or 'z') through that point, right-handed: about 'z' a
 // positive angle turns +x towards +y, about 'x' it turns +y towards +z.
 
-function turn(axis, c, s, v) {
-  return axis === 'z' ? [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]] : [v[0], v[1] * c - v[2] * s, v[1] * s + v[2] * c];
+// Turns (x, y, z) by the angle whose cosine and sine are c and s, adds (ox, oy, oz) and writes
+// the result into out.
+function turnInto(out, axis, c, s, x, y, z, ox = 0, oy = 0, oz = 0) {
+  if (axis === 'z') { out[0] = x * c - y * s + ox; out[1] = x * s + y * c + oy; out[2] = z + oz; }
+  else { out[0] = x + ox; out[1] = y * c - z * s + oy; out[2] = y * s + z * c + oz; }
+  return out;
 }
+const turn = (axis, c, s, v) => turnInto([0, 0, 0], axis, c, s, v[0], v[1], v[2]);
 
 /** A direction in the box's frame, in block space. */
 export const dirFromFrame = (tilt, d) => turn(tilt.axis, Math.cos(tilt.angle), Math.sin(tilt.angle), d);
 /** A direction in block space, in the box's frame. */
 export const dirToFrame = (tilt, d) => turn(tilt.axis, Math.cos(tilt.angle), -Math.sin(tilt.angle), d);
 
-/** A point in the box's frame, in block space. */
-export function fromFrame(tilt, p) {
+/** The point (x, y, z) in the box's frame, in block space, written into out (returned). Allocates nothing. */
+export function fromFrameInto(out, tilt, x, y, z) {
   const q = tilt.pivot, a = tilt.at || q;
-  const r = dirFromFrame(tilt, [p[0] - q[0], p[1] - q[1], p[2] - q[2]]);
-  return [r[0] + a[0], r[1] + a[1], r[2] + a[2]];
+  return turnInto(out, tilt.axis, Math.cos(tilt.angle), Math.sin(tilt.angle), x - q[0], y - q[1], z - q[2], a[0], a[1], a[2]);
 }
+/** A point in the box's frame, in block space. */
+export const fromFrame = (tilt, p) => fromFrameInto([0, 0, 0], tilt, p[0], p[1], p[2]);
 /** A point in block space, in the box's frame. */
 export function toFrame(tilt, p) {
   const q = tilt.pivot, a = tilt.at || q;
