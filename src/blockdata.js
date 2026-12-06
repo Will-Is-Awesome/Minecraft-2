@@ -1,0 +1,169 @@
+// What furnaces and chests hold, kept per block position, and the furnace's smelting.
+// World owns one BlockData (world.data); world.setBlock hands back the contents of a furnace or
+// chest that goes, and world.tickFurnaces steps the furnaces every frame the game is not paused.
+import { LIT, ckey } from './consts.js';
+import { litFurnace } from './blocks.js';
+import { itemDef } from './items.js';
+import { SMELTS, smeltResult, fuelTime, SMELT_SECONDS } from './recipes.js';
+import { loadStack } from './screens.js';
+
+export const CHEST_SLOTS = 27;
+const TYPES = new Set(['furnace', 'chest']);
+
+// smeltResult per input id, so a frame's smelting allocates nothing. Rebuilt if SMELTS grows.
+const smeltCache = new Map();
+let smeltCount = SMELTS.length;
+function smelt(id) {
+  if (smeltCount !== SMELTS.length) { smeltCache.clear(); smeltCount = SMELTS.length; }
+  let r = smeltCache.get(id);
+  if (r === undefined) { r = smeltResult(id); smeltCache.set(id, r); }
+  return r;
+}
+
+/** Can the furnace's input smelt now, with room in the output for the result? */
+function canSmelt(f) {
+  if (!f.input) return null;
+  const r = smelt(f.input.id);
+  if (!r) return null;
+  const o = f.output;
+  if (o && (o.id !== r[0] || o.count + r[1] > itemDef(r[0]).stack)) return null;
+  return r;
+}
+
+// One step of at most 1 s.
+function stepOnce(f, dt) {
+  const r = canSmelt(f);
+  if (r && f.burn <= 0 && f.fuel) {
+    const t = fuelTime(f.fuel.id);
+    if (t > 0) {
+      f.burn = f.burnMax = t;
+      if (--f.fuel.count <= 0) f.fuel = null;
+    }
+  }
+  if (f.burn > 0) {
+    const t = Math.min(dt, f.burn); // the burning part of this step
+    f.burn = Math.max(0, f.burn - dt);
+    if (r) {
+      f.cook += t;
+      if (f.cook >= SMELT_SECONDS - 1e-9) {
+        f.cook = 0;
+        if (--f.input.count <= 0) f.input = null;
+        if (f.output) f.output.count += r[1];
+        else f.output = { id: r[0], count: r[1] };
+      }
+    } else f.cook = 0;
+  } else f.cook = 0;
+}
+
+/**
+ * Advances a furnace by dt seconds (in steps of at most 1 s). Returns whether it is burning.
+ * Fuel is lit only when the input can smelt into the output; progress is lost when it stops.
+ */
+export function stepFurnace(f, dt) {
+  while (dt > 1e-9) {
+    const s = dt > 1 ? 1 : dt;
+    stepOnce(f, s);
+    dt -= s;
+  }
+  return f.burn > 0;
+}
+
+const newData = (type) => (type === 'furnace'
+  ? { type, input: null, fuel: null, output: null, burn: 0, burnMax: 0, cook: 0 }
+  : { type, slots: new Array(CHEST_SLOTS).fill(null) });
+
+const num = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+
+// Saved data made safe: unknown items dropped, missing or broken fields reset.
+function loadData(v) {
+  if (!v || typeof v !== 'object' || !TYPES.has(v.type)) return null;
+  const d = newData(v.type);
+  if (d.type === 'furnace') {
+    d.input = loadStack(v.input); d.fuel = loadStack(v.fuel); d.output = loadStack(v.output);
+    d.burn = num(v.burn); d.burnMax = num(v.burnMax); d.cook = num(v.cook);
+  } else if (Array.isArray(v.slots)) {
+    for (let i = 0; i < CHEST_SLOTS && i < v.slots.length; i++) d.slots[i] = loadStack(v.slots[i]);
+  }
+  return d;
+}
+
+const copy = (s) => (s ? { ...s } : null);
+
+export class BlockData {
+  /**
+   * saved: what serialize() returned, or nothing. keep(x, y, z, type), if given, says whether the
+   * block at that position (as saved) holds that type of data; entries it rejects are dropped.
+   */
+  constructor(saved, keep) {
+    this.map = new Map();  // "x,y,z" -> data
+    this.furnaces = [];    // { key, x, y, z, ck, d }: the furnaces, for ticking without a scan
+    if (!saved || typeof saved !== 'object') return;
+    for (const k of Object.keys(saved)) {
+      const p = k.split(',');
+      if (p.length !== 3) continue;
+      const [x, y, z] = p.map(Number);
+      if (![x, y, z].every(Number.isInteger) || `${x},${y},${z}` !== k) continue;
+      const d = loadData(saved[k]);
+      if (!d || (keep && !keep(x, y, z, d.type))) continue;
+      this.put(x, y, z, d);
+    }
+  }
+
+  put(x, y, z, d) {
+    const key = `${x},${y},${z}`;
+    if (this.map.has(key)) this.remove(x, y, z);
+    this.map.set(key, d);
+    if (d.type === 'furnace') this.furnaces.push({ key, x, y, z, ck: ckey(x >> 4, z >> 4), d });
+    return d;
+  }
+
+  /** The data at a position, or undefined. */
+  get(x, y, z) { return this.map.get(`${x},${y},${z}`); }
+
+  /** The data at a position, made empty if there is none of that type. */
+  ensure(x, y, z, type) {
+    const d = this.get(x, y, z);
+    if (d && d.type === type) return d;
+    return this.put(x, y, z, newData(type));
+  }
+
+  /** Forgets the data at a position; returns the stacks it held. */
+  remove(x, y, z) {
+    const key = `${x},${y},${z}`;
+    const d = this.map.get(key);
+    if (!d) return [];
+    this.map.delete(key);
+    if (d.type === 'furnace') {
+      const i = this.furnaces.findIndex((e) => e.key === key);
+      const last = this.furnaces.pop();
+      if (i >= 0 && i < this.furnaces.length) this.furnaces[i] = last;
+      return [d.input, d.fuel, d.output].filter(Boolean);
+    }
+    return d.slots.filter(Boolean);
+  }
+
+  /** A plain object for the save: { "x,y,z": data }. */
+  serialize() {
+    const o = {};
+    for (const [k, d] of this.map) {
+      o[k] = d.type === 'furnace'
+        ? { type: d.type, input: copy(d.input), fuel: copy(d.fuel), output: copy(d.output), burn: d.burn, burnMax: d.burnMax, cook: d.cook }
+        : { type: d.type, slots: d.slots.map(copy) };
+    }
+    return o;
+  }
+
+  /** Steps every furnace in a loaded chunk; a furnace that lights or goes out swaps its block. */
+  tickFurnaces(dt, world) {
+    const list = this.furnaces;
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      const c = world.chunks.get(e.ck);
+      if (!c || c.state < LIT) continue;
+      const lit = stepFurnace(e.d, dt);
+      const id = world.getBlock(e.x, e.y, e.z);
+      const want = litFurnace(id, lit);
+      if (want !== id) world.setBlock(e.x, e.y, e.z, want);
+    }
+  }
+}

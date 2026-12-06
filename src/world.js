@@ -13,6 +13,7 @@ import { BIOME, BIOME_NAMES, BIOMES, SURFACE_BIOME_KEYS } from './biomes.js';
 import { Terrain } from './terrain.js';
 import { normalizeGen } from './gensettings.js';
 import { FEATURES, STRUCTURES, SAPLING_TREES, structureAt, pickFeature, decorRank } from './features.js';
+import { BlockData } from './blockdata.js';
 
 export { CS, WH, SEA, idx, GENERATED, POPULATED, LIT, BIOME, BIOME_NAMES };
 
@@ -84,7 +85,8 @@ export class Chunk {
 
 export class World {
   // settings: the world's generation settings (normalised here; see gensettings.js).
-  constructor(seed, mods = {}, settings) {
+  // tiles: furnace and chest contents as saved (see blockdata.js); older saves have none.
+  constructor(seed, mods = {}, settings, tiles) {
     this.seed = seed >>> 0;
     this.settings = normalizeGen(settings, SURFACE_BIOME_KEYS);
     this.sea = this.settings.sea;
@@ -93,6 +95,14 @@ export class World {
     this.chunks = new Map();
     this.mods = new Map(); // "cx,cz" -> Map(localIndex -> blockId)
     for (const k in mods) this.mods.set(k, new Map(mods[k]));
+    // Contents of furnaces and chests. A saved entry is kept only where the saved edits put a
+    // block with that kind of data (every block holding data is recorded as an edit: see dataAt).
+    this.data = new BlockData(tiles, (x, y, z, type) => {
+      if (y < 0 || y >= WH) return false;
+      const id = this.mods.get((x >> 4) + ',' + (z >> 4))?.get(idx(x & 15, y, z & 15));
+      return BLOCKS[id]?.data === type;
+    });
+    this.onDataRemoved = null; // (x,y,z,stacks): a furnace or chest went; hand back what it held
     this.light = new LightEngine(this);
     this.waterQueue = new Set();
     this.fallQueue = new Set();
@@ -195,8 +205,36 @@ export class World {
       this.markDirty(c, lx, y, lz);
     } finally { this.editing = false; }
     this.scheduleAround(x, y, z);
+    // A furnace or chest replaced by anything but its own kind (another facing, lit or unlit)
+    // hands back its contents.
+    const had = BLOCKS[old].data;
+    if (had && BLOCKS[id].data !== had) {
+      const stacks = this.data.remove(x, y, z);
+      if (stacks.length && this.onDataRemoved) this.onDataRemoved(x, y, z, stacks);
+    }
     return true;
   }
+
+  // The contents of the furnace or chest at a position, made empty on first use; undefined for
+  // other blocks and unloaded chunks. The cell is recorded as an edit (a furnace or chest placed
+  // by generation is not one yet), so generation never writes over it and the save keeps it.
+  dataAt(x, y, z) {
+    if (y < 0 || y >= WH) return undefined;
+    const c = this.chunks.get(ckey(x >> 4, z >> 4));
+    if (!c || c.state < LIT) return undefined;
+    const i = idx(x & 15, y, z & 15);
+    const id = c.blocks.get(i);
+    const type = BLOCKS[id].data;
+    if (!type) return undefined;
+    const mk = c.cx + ',' + c.cz;
+    let m = this.mods.get(mk);
+    if (!m) { m = new Map(); this.mods.set(mk, m); }
+    m.set(i, id);
+    return this.data.ensure(x, y, z, type);
+  }
+
+  // Steps the furnaces in loaded chunks (every frame the game is not paused).
+  tickFurnaces(dt) { this.data.tickFurnaces(dt, this); }
 
   scheduleAround(x, y, z) {
     const k = (a, b, c) => a + ',' + b + ',' + c;

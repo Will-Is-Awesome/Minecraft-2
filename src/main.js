@@ -78,7 +78,7 @@ const pending = save ? null : worldEntry; // a new world: its mode and difficult
 
 // The world's generation settings, saved with its list entry (snapshot 1 entries hold { type: 'standard' }).
 const genSettings = normalizeGen(worldEntry.gen, SURFACE_BIOME_KEYS);
-const world = new World(seed, save?.mods, genSettings);
+const world = new World(seed, save?.mods, genSettings, save?.tiles); // save.tiles: furnace and chest contents
 const player = new Player(world);
 player.mode = params.get('mode') || save?.mode || pending?.mode || 'survival';
 const DIFFICULTIES = {
@@ -156,6 +156,7 @@ function writeSave() {
         health: player.health, hunger: player.hunger, saturation: player.saturation, air: player.air,
       },
       mods: world.serializeMods(),
+      tiles: world.data.serialize(),
     });
     worlds.updateWorld(worldId, { mode: player.mode, difficulty, lastPlayed: Date.now() });
     saveError = '';
@@ -343,6 +344,10 @@ entities.onPickup = (id, count, dur) => {
 };
 world.onBlockBroken = (x, y, z, id) => {
   if (player.survival) for (const [did, n] of blockDrops(id)) entities.spawnItem(did, n, x + 0.5, y + 0.3, z + 0.5);
+};
+// A furnace or chest went (broken, or replaced by a mod): what it held drops where it stood, in any mode.
+world.onDataRemoved = (x, y, z, stacks) => {
+  for (const s of stacks) entities.spawnItem(s.id, s.count, x + 0.5, y + 0.3, z + 0.5, s.dur);
 };
 player.onHurt = () => {
   audio.play('hurt');
@@ -1033,6 +1038,7 @@ function frame(now) {
       updateUse(dt, hit);
     } else { mining.key = null; mining.progress = 0; }
     world.tick(dt);
+    world.tickFurnaces(dt);
     world.randomTicks(dt, Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4, Math.random);
     entities.update(dt, { day: sk.day, mode: player.mode, peaceful: difficulty === 'peaceful', mobDamage: DIFFICULTIES[difficulty].mobDamage });
     weather.update(dt, player.eye());
