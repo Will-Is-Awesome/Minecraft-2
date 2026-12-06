@@ -9,6 +9,7 @@ import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, isFluid, blockDrops, DEFAULT
 import { facingFromLook } from './shapes.js';
 import { ITEMS, Inventory, itemDef, isFood, I, canHarvest as canHarvestWith, loadStack } from './items.js';
 import { tillAt, trample, isFarmland } from './farming.js';
+import { doorPlacement, toggleAt } from './doors.js';
 import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
 import { Player, safeFromLava } from './player.js';
 import { Armor } from './armor.js';
@@ -681,6 +682,18 @@ function openScreen(kind, pos) {
 }
 // Right-clicking a block with a screen opens it, unless sneaking (then the held block is placed).
 const opensScreen = (b) => Boolean(b && BLOCKS[b.id].use) && !sneaking();
+// Right-clicking a block with `toggle` (a door) opens or closes it, unless sneaking (then the held
+// block is placed against it).
+const toggles = (b) => Boolean(b && BLOCKS[b.id].toggle) && !sneaking();
+// Opens or closes the block hit, unless its new panel would overlap the player or a mob.
+function toggleBlock(b) {
+  const [x, y, z] = b.hit;
+  const blocked = (p, boxes) => player.overlapsBlock(...p, boxes) || entities.mobs.some((m) => m.overlapsBlock(...p, boxes));
+  const r = toggleAt(world, x, y, z, blocked);
+  if (!r) return false;
+  audio.play('door', { mat: BLOCKS[b.id].sound === 'wood' ? 'wood' : 'metal', open: r.open, pos: [x + 0.5, y + 0.5, z + 0.5] });
+  return true;
+}
 function openBlock(x, y, z) {
   const use = BLOCKS[world.getBlock(x, y, z)].use;
   return Boolean(use) && openScreen(use, [x, y, z]);
@@ -708,10 +721,12 @@ canvas.addEventListener('mousedown', (e) => {
   if (e.button === 0) { mouse.left = true; tryAttack(); }
   if (e.button === 2) {
     mouse.right = true; mouse.placeCd = 0; mouse.useBlocked = fireUseItem();
-    // After mods have had their say: a crafting table, furnace or chest opens.
+    // After mods have had their say: a crafting table, furnace or chest opens; a door opens or closes.
     if (!mouse.useBlocked) {
       const h = lookHit();
       if (h && opensScreen(h.block)) openBlock(...h.block.hit);
+      // A press on a door is spent on it: holding on does not go on to build (or eat) behind it.
+      else if (h && toggles(h.block)) { toggleBlock(h.block); mouse.useBlocked = true; }
     }
   }
   if (e.button === 1) { e.preventDefault(); pickBlock(); }
@@ -888,18 +903,24 @@ function updateUse(dt, hit) {
   $('eat-bar').hidden = !eating;
   if (eating) $('eat-bar').firstElementChild.style.width = Math.min(100, (eatTimer / 1.4) * 100) + '%';
   if (eating || !mouse.right || mouse.useBlocked || mouse.placeCd > 0 || !hit || !hit.block) return;
-  if (opensScreen(hit.block)) return; // a held right-click does not build onto a table, furnace or chest
+  // A held right-click does not build onto a table, furnace, chest or door.
+  if (opensScreen(hit.block) || toggles(hit.block)) return;
 
   mouse.placeCd = 0.22;
   useOn(hit.block);
 }
 
 // Where and as what a held block goes when placed against the block hit (a raycast result):
-// { p, id, def } or null. Slabs go in the top or bottom half, and one slab on the other half of
-// the same kind of slab makes the full block; stairs face away from the player, and blocks with a
-// front (furnace, chest) towards them.
+// { p, id, def } or null, plus `also: { p, id }` for a second block placed with it (a door's upper
+// half). Slabs go in the top or bottom half, and one slab on the other half of the same kind of
+// slab makes the full block; stairs face away from the player, and blocks with a front (furnace,
+// chest) towards them; doors as doors.js doorPlacement says.
 function placement(b, id) {
   let def = BLOCKS[id];
+  if (def.door) {
+    const d = doorPlacement(world, b, id, player.look());
+    return d && { p: d.lower.p, id: d.lower.id, def: BLOCKS[d.lower.id], also: d.upper };
+  }
   // A slab onto the inner face of the same kind of slab fills that block.
   const hitDef = BLOCKS[b.id];
   if (def.shape === 'slab' && hitDef.shape === 'slab' && hitDef.base === def.base && b.normal[1] === (hitDef.half === 'bottom' ? 1 : -1)) {
@@ -943,10 +964,12 @@ function placeBlock(b, id) {
   const pl = placement(b, id);
   if (!pl) return false;
   const { p, def } = pl;
-  if (def.solid) {
-    const boxes = blockBoxes(pl.id);
-    if (player.overlapsBlock(...p, boxes)) return false;
-    if (entities.mobs.some((m) => m.overlapsBlock(...p, boxes))) return false;
+  // Every block it places (both halves of a door) must be clear of the player and the mobs.
+  for (const [q, qid] of [[p, pl.id], ...(pl.also ? [[pl.also.p, pl.also.id]] : [])]) {
+    if (!BLOCKS[qid].solid) continue;
+    const boxes = blockBoxes(qid);
+    if (player.overlapsBlock(...q, boxes)) return false;
+    if (entities.mobs.some((m) => m.overlapsBlock(...q, boxes))) return false;
   }
   if (def.support) {
     const below = world.getBlock(p[0], p[1] - 1, p[2]);
@@ -956,7 +979,9 @@ function placeBlock(b, id) {
   }
   if (def.hang && !hangsFrom(world.getBlock(p[0], p[1] + 1, p[2]))) return false;
   if (def.crop && !isFarmland(world.getBlock(p[0], p[1] - 1, p[2]))) return false; // crops are planted on farmland only
+  const before = world.getBlock(...p);
   if (!world.setBlock(...p, pl.id)) return false;
+  if (pl.also && !world.setBlock(...pl.also.p, pl.also.id)) { world.setBlock(...p, before); return false; }
   emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id });
   audio.play('place', { mat: def.sound, pos: p });
   return true;
@@ -968,6 +993,7 @@ function pickBlock() {
   let id = h.block.id;
   if (id === B.GRASS || id === B.SNOW) id = player.survival ? B.DIRT : id;
   if (isTorch(id)) id = B.TORCH;
+  if (BLOCKS[id].item !== undefined) id = BLOCKS[id].item; // a door's halves and states: the door
   // A top slab or turned stairs: the item they drop.
   if (BLOCKS[id].base !== undefined && isBlockId(BLOCKS[id].drop)) id = BLOCKS[id].drop;
   const at = inv.slots.findIndex((s, i) => i < 9 && s && s.id === id);
@@ -1250,18 +1276,20 @@ connectGame({
 
 // Exposed for debugging and automated smoke tests.
 window.game = {
-  world, player, inv, entities, weather, ui, settings, renderer, pool, chunkWork,
+  world, player, inv, entities, weather, ui, settings, renderer, pool, chunkWork, audio,
   get state() { return state; }, get ready() { return ready; },
   get difficulty() { return difficulty; },
   setTime: (t) => { timeOfDay = t; },
   breakBlock, placeAtSpawn, spawnAt, placeBlock, pickBlock, lookHit, placeableId,
   openBlock: (x, y, z) => openBlock(x, y, z),
   // One right-click press on a look hit (lookHit()'s result, or a raycast result; default: where the
-  // player looks): mods' useItem first, then open a block's screen, till, place or plant. For tests.
+  // player looks): mods' useItem first, then open a block's screen, open or close a door, till, place
+  // or plant. For tests.
   useHeld: (hit = lookHit()) => {
     const b = hit && (hit.block || (Array.isArray(hit.hit) ? hit : null));
     if (fireUseItem()) return false;
     if (b && opensScreen(b)) return openBlock(...b.hit);
+    if (b && toggles(b)) return toggleBlock(b);
     return useOn(b);
   },
 };

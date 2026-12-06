@@ -2368,6 +2368,85 @@ export function buildAtlas() {
   });
 
 
+  // ---------- doors (section 5, task 4) ----------
+  // Each door is two tiles, upper over lower, that meet at a lock rail across the middle. The art is
+  // symmetric left to right (the pull is centred; no hinge is drawn), because the boxed mesh maps a
+  // tile by position and so shows it mirrored from the other side or with the hinge the other way.
+  // Wood: a frame of darker boards round vertical boards; a window of four panes above (see-through:
+  // the solid pass cuts out clear pixels), a raised panel below. Iron: riveted plate with a barred
+  // slit window above and two ribs below.
+  const doorWood = (s, pal, o, upper) => {
+    planks(s, shade(pal, 0.96), { ...o, vertical: true });
+    const FRAME = shade(pal, 0.7);
+    const frame = (x, y, lit) => set(x, y, grain(ramp(FRAME, clamp(0.45 + lit + (fbm(x + 0.5, y + 0.5, 4, 2, s + 9) - 0.5) * 0.3 + rnd() * 0.08)), 4));
+    // Stiles down both sides; rails across the top, the bottom, and where the halves meet (the
+    // lock rail: the upper tile's bottom rows and the lower tile's top rows).
+    each((x, y) => {
+      const stile = x < 3 || x > 28, rail = y < 3 || y > 28;
+      if (!stile && !rail) return;
+      // Bevels: the door's outer edge dark; a rail's lower edge in shadow and its upper edge lit.
+      let lit = 0;
+      if (x === 0 || x === 31 || (upper && y === 0) || (!upper && y === 31)) lit = -0.3;
+      else if (!stile && y === 2) lit = -0.18;
+      else if (!stile && y === 29) lit = 0.15;
+      else if (!rail && (x === 2 || x === 29)) lit = -0.15;
+      frame(x, y, lit);
+    });
+    if (upper) {
+      // The window: four clear panes in a frame with a cross of glazing bars.
+      for (let y = 6; y <= 25; y++) for (let x = 6; x <= 25; x++) {
+        const edge = x === 6 || x === 25 || y === 6 || y === 25, bar = x === 15 || x === 16 || y === 15 || y === 16;
+        if (edge || bar) frame(x, y, edge && y === 25 ? 0.12 : edge && y === 6 ? -0.2 : 0);
+        else set(x, y, [0, 0, 0], 0);
+      }
+    } else {
+      // A raised panel: lit along its top, in shadow along its bottom, the same on both sides.
+      for (let y = 7; y <= 24; y++) for (let x = 7; x <= 24; x++) {
+        const e = Math.min(x - 7, 24 - x, y - 7, 24 - y);
+        if (e === 0) scale(x, y, y === 7 ? 1.18 : y === 24 ? 0.66 : 0.82);
+        else if (e === 1) scale(x, y, y === 8 ? 1.08 : y === 23 ? 0.8 : 0.92);
+      }
+      // The pull, centred on the lock rail: a dark iron bar on two posts.
+      for (let x = 12; x <= 19; x++) put(x, 1, grain(ramp(MP.iron, x === 12 || x === 19 ? 0.3 : 0.15 + (x - 12) * 0.02), 3));
+      for (const x of [12, 19]) { put(x, 0, grain(ramp(MP.iron, 0.4), 3)); put(x, 2, grain(ramp(MP.iron, 0.05), 3)); }
+    }
+  };
+  const doorIron = (s, upper) => {
+    each((x, y, px, py) => {
+      // Plate brushed across, darker towards its edges.
+      const e = Math.min(x, 31 - x, upper ? y : 99, upper ? 99 : 31 - y);
+      let f = 0.5 + (fbm(px * 0.25, py * 3, 4, 2, s) - 0.5) * 0.18 + rnd() * 0.05;
+      if (e === 0) f = 0.12; else if (e === 1) f -= 0.12;
+      if (upper ? y === 31 : y === 0) f = 0.2; // the seam between the halves
+      set(x, y, grain(ramp(MP.iron, clamp(f)), 3));
+    });
+    const rivet = (x, y) => { put(x, y, grain(ramp(MP.iron, 0.9), 3)); put(x, y + 1, grain(ramp(MP.iron, 0.18), 3)); };
+    for (let y = 4; y < 30; y += 6) { rivet(3, y); rivet(28, y); }
+    if (upper) {
+      // A slit window with two bars.
+      for (let y = 7; y <= 18; y++) for (let x = 8; x <= 23; x++) {
+        const e = Math.min(x - 8, 23 - x, y - 7, 18 - y);
+        if (e === 0) put(x, y, grain(ramp(MP.iron, y === 18 ? 0.8 : 0.15), 3));
+        else if (x === 13 || x === 18) put(x, y, grain(ramp(MP.iron, 0.45), 3));
+        else set(x, y, [0, 0, 0], 0);
+      }
+    } else {
+      // Two raised ribs and the centred pull.
+      for (const ry of [11, 21]) for (let x = 6; x <= 25; x++) {
+        put(x, ry, grain(ramp(MP.iron, 0.82), 3)); put(x, ry + 1, grain(ramp(MP.iron, 0.6), 3)); put(x, ry + 2, grain(ramp(MP.iron, 0.22), 3));
+      }
+      for (let x = 12; x <= 19; x++) put(x, 3, grain(ramp(MP.iron, 0.08), 3));
+      for (const x of [12, 19]) { put(x, 2, grain(ramp(MP.iron, 0.3), 3)); put(x, 4, grain(ramp(MP.iron, 0.05), 3)); }
+    }
+  };
+  for (const w of WOODS) {
+    const pal = w.key === 'OAK' ? P.planks : WOOD[w.key].planks, o = w.key === 'OAK' ? {} : WOOD[w.key].o;
+    tile(T[`${w.key}_DOOR_UPPER`], (s) => doorWood(s, pal, o, true));
+    tile(T[`${w.key}_DOOR_LOWER`], (s) => doorWood(s, pal, o, false));
+  }
+  tile(T.IRON_DOOR_UPPER, (s) => doorIron(s, true));
+  tile(T.IRON_DOOR_LOWER, (s) => doorIron(s, false));
+
   // Tiles supplied by mods: 32x32 RGBA pixel arrays keyed by tile index.
   for (const [i, px] of EXTRA_TILES) {
     const tx = tileX(i), ty = tileY(i);
@@ -2453,6 +2532,11 @@ export function itemIcon(atlas, id, size = 64) {
       part(tiles.right, [k, -k / 2, 0, k, s / 2 * z1, s / 4 + s / 4 * z1], x0 * N, (1 - y1) * N, (x1 - x0) * N, (y1 - y0) * N);
       part(tiles.top, [k, -k / 2, k, k / 2, 0, s / 4 + s / 2 * (1 - y1)], x0 * N, z0 * N, (x1 - x0) * N, (z1 - z0) * N);
     }
+  } else if (isBlockId(id) && BLOCKS[id].icon !== undefined) {
+    // A door: flat, its upper tile (def.icon) over its lower tile (def.side), half as wide as tall.
+    const def = BLOCKS[id];
+    g.drawImage(tileCanvas(atlas, def.icon, 1), size / 4, 0, size / 2, size / 2);
+    g.drawImage(tileCanvas(atlas, def.side, 1), size / 4, size / 2, size / 2, size / 2);
   } else {
     const tile = isBlockId(id) ? BLOCKS[id].side : ITEMS[id].tile;
     g.drawImage(tileCanvas(atlas, tile, 1, isBlockId(id) ? BLOCKS[id].tint : undefined), 0, 0, size, size);

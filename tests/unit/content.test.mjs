@@ -603,7 +603,8 @@ test('every survival thing is still obtainable', () => {
 
 test('farming: the creative palette gains the Pumpkin, the five wild crops and the nine items', () => {
   const vanilla = creativeItems().filter((e) => !(BLOCKS[e.id]?.mod || ITEMS[e.id]?.mod)).map((e) => e.id);
-  const blocks = vanilla.filter((id) => id > B.CHEST_W && id < 65536 && !ITEMS[id]);
+  // (Up to the wild crops: the doors that follow them are checked in registry.test.mjs.)
+  const blocks = vanilla.filter((id) => id > B.CHEST_W && id <= B.WILD_FLAX && !ITEMS[id]);
   assert.deepEqual(blocks, [B.PUMPKIN, B.WILD_WHEAT, B.WILD_CARROT, B.WILD_POTATO, B.WILD_TOMATO, B.WILD_FLAX]);
   const items = vanilla.filter((id) => ITEMS[id] && id > I.HOE_SKY && id <= I.PUMPKIN_SEEDS);
   assert.deepEqual(items, ['WHEAT_SEEDS', 'WHEAT', 'CARROT', 'POTATO', 'TOMATO_SEEDS', 'TOMATO', 'FLAX_SEEDS', 'FLAX_FIBRE', 'PUMPKIN_SEEDS'].map((k) => I[k]));

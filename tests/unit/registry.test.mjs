@@ -99,6 +99,10 @@ const HIGH_KEYS = [
   'POTATO_CROP_3', 'TOMATO_CROP_0', 'TOMATO_CROP_1', 'TOMATO_CROP_2', 'TOMATO_CROP_3', 'FLAX_CROP_0', 'FLAX_CROP_1',
   'FLAX_CROP_2', 'FLAX_CROP_3', 'PUMPKIN_VINE_0', 'PUMPKIN_VINE_1', 'PUMPKIN_VINE_2', 'PUMPKIN', 'WILD_WHEAT',
   'WILD_CARROT', 'WILD_POTATO', 'WILD_TOMATO', 'WILD_FLAX',
+  // Section 5 (doors): 32 states each, half, then facing, then hinge, then closed / open.
+  ...['OAK', 'BIRCH', 'PINE', 'REDWOOD', 'ACACIA', 'PALM', 'MANGROVE', 'MAPLE', 'IRON'].flatMap((kind) =>
+    ['L', 'U'].flatMap((half) => ['N', 'E', 'S', 'W'].flatMap((facing) => ['L', 'R'].flatMap((hinge) =>
+      ['C', 'O'].map((state) => `${kind}_DOOR_${half}${facing}${hinge}${state}`))))),
 ];
 
 test('block ids from a917d19 are pinned, and sections 4 and 5\'s blocks follow them', () => {
@@ -116,6 +120,12 @@ test('block ids from a917d19 are pinned, and sections 4 and 5\'s blocks follow t
   assert.equal(B.WILD_FLAX, 16761);
   assert.equal(I.WHEAT_SEEDS, 324);
   assert.equal(I.PUMPKIN_SEEDS, 332);
+  // Doors follow the wild crops: B.<KIND>_DOOR is the first of its 32 states.
+  assert.equal(B.OAK_DOOR, 16762);
+  assert.equal(B.OAK_DOOR, B.OAK_DOOR_LNLC);
+  assert.equal(B.IRON_DOOR, 17018);
+  assert.equal(B.IRON_DOOR_UWRO, 17049);
+  assert.equal(HIGH_KEYS.length, 17050 - VANILLA_HIGH.first);
   const items = ['WHEAT_SEEDS', 'WHEAT', 'CARROT', 'POTATO', 'TOMATO_SEEDS', 'TOMATO', 'FLAX_SEEDS', 'FLAX_FIBRE', 'PUMPKIN_SEEDS'];
   items.forEach((k, i) => assert.equal(I[k], 324 + i, `I.${k}`));
 });
@@ -166,4 +176,29 @@ test('addItem takes no id or tile when the definition is refused', () => {
   const after = addItem('TEST_ITEM_D', 'Test Item D');
   assert.equal(after, before + 1);
   assert.equal(ITEMS[after].tile, ITEMS[before].tile + 1);
+});
+
+test('doors: withState names the state asked for; only the nine first states are in the palette', async () => {
+  const { withState } = await import('../../src/blocks.js');
+  const { creativeItems } = await import('../../src/items.js');
+  assert.equal(BLOCK_KEYS[withState(B.OAK_DOOR, { open: true })], 'OAK_DOOR_LNLO');
+  assert.equal(BLOCK_KEYS[withState(B.OAK_DOOR, { half: 'upper', facing: 'w', hinge: 'r' })], 'OAK_DOOR_UWRC');
+  assert.equal(withState(B.IRON_DOOR_UWRO, { half: 'lower', facing: 'n', hinge: 'l', open: false }), B.IRON_DOOR);
+  assert.equal(withState(B.STONE, { open: true }), B.STONE, 'a block without variants is itself');
+  assert.throws(() => withState(B.OAK_DOOR, { facing: 'up' }), /facing/);
+  const kinds = ['OAK', 'BIRCH', 'PINE', 'REDWOOD', 'ACACIA', 'PALM', 'MANGROVE', 'MAPLE', 'IRON'];
+  const pal = creativeItems().map((e) => e.id).filter((id) => id > B.WILD_FLAX && id <= B.IRON_DOOR_UWRO);
+  assert.deepEqual(pal, kinds.map((k) => B[`${k}_DOOR`]));
+  for (const k of kinds) {
+    const first = B[`${k}_DOOR`], d = BLOCKS[first];
+    for (let i = 0; i < 32; i++) {
+      const b = BLOCKS[first + i];
+      assert.equal(b.door, true);
+      assert.equal(b.toggle, true);
+      assert.equal(b.item, first);
+      assert.equal(b.variants, d.variants, 'one shared variants table');
+      assert.equal(b.name, d.name);
+      assert.equal(b.icon, BLOCKS[first + 16].top, 'the icon is the upper tile');
+    }
+  }
 });

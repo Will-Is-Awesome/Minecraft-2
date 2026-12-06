@@ -523,3 +523,60 @@ test('a furnace or chest draws its front tile on the side it faces, the side til
     }
   }
 });
+
+// ---------- thin panels: doors (section 5, task 4) ----------
+
+test('a closed door never hides a neighbour\'s face; alone it draws its six faces', async () => {
+  const { withState } = await import('../../src/blocks.js');
+  assert.equal(defs.hides[B.OAK_DOOR], 0);
+  assert.equal(defs.cover[B.OAK_DOOR], 0);
+  {
+    // A stone cube north of a door closed on its north side: the cube's south face is still drawn.
+    const { P, L } = box();
+    P[pi(7, 7, 7)] = B.OAK_DOOR; // lower half, facing n, closed: the panel at z 0..3/16
+    P[pi(7, 7, 6)] = B.STONE;
+    const f = facesOf(buildSectionMesh(P, L, 0, 0, 0, defs).solid);
+    const stoneSouth = f.filter((x) => x.axis === 2 && x.plane === 7 && x.area === 1);
+    assert.equal(stoneSouth.length, 1, 'the cube keeps its face against the door');
+    // The cube on the other side of the cell (south), and the door's own panel drawn whole on its open side.
+    const { P: P2, L: L2 } = box();
+    P2[pi(7, 7, 7)] = withState(B.OAK_DOOR, { facing: 's' });
+    P2[pi(7, 7, 8)] = B.STONE;
+    const f2 = facesOf(buildSectionMesh(P2, L2, 0, 0, 0, defs).solid);
+    assert.equal(f2.filter((x) => x.axis === 2 && x.plane === 8 && x.area === 1).length, 1);
+  }
+  for (const id of [B.OAK_DOOR, withState(B.IRON_DOOR, { half: 'upper', open: true, hinge: 'r' })]) {
+    const { P, L } = box();
+    P[pi(7, 7, 7)] = id;
+    const f = facesOf(buildSectionMesh(P, L, 0, 0, 0, defs).solid);
+    assert.equal(f.length, 6, BLOCKS[id].name);
+    const area = f.reduce((s, x) => s + x.area, 0);
+    assert.ok(Math.abs(area - 2 * (1 + 3 / 16 + 3 / 16)) < 1e-9, `area ${area}`);
+  }
+});
+
+test('a door on a section border meshes both halves, in the section of each', async () => {
+  const { World, LIT } = await import('../../src/world.js');
+  const { withState } = await import('../../src/blocks.js');
+  const w = new World(5, {}, { type: 'flat' });
+  for (let cz = -1; cz <= 1; cz++) for (let cx = -1; cx <= 1; cx++) w.ensure(cx, cz, LIT);
+  // Lower half at y = 175 (the top of section 10), upper half at 176 (the bottom of section 11),
+  // at x = 15 (the chunk's east edge), on a stone floor.
+  const x = 15, z = 8, y = 175;
+  for (let yy = y; yy < y + 4; yy++) w.setBlock(x, yy, z, B.AIR);
+  w.setBlock(x, y - 1, z, B.STONE);
+  const lower = withState(B.BIRCH_DOOR, { facing: 'e' }), upper = withState(lower, { half: 'upper' });
+  w.setBlock(x, y, z, lower);
+  w.setBlock(x, y + 1, z, upper);
+  const panelFaces = (sy) => {
+    const p = packSection(w, 0, sy, 0);
+    const f = facesOf(buildSectionMesh(p.P, p.L, 0, sy * 16, 0, defs, p.G, p.F).solid);
+    // The east panel: its west face lies on x = 15 + 13/16.
+    return f.filter((q) => q.axis === 0 && Math.abs(q.plane - (x + 13 / 16)) < 1e-9);
+  };
+  const a = panelFaces(10), b = panelFaces(11);
+  assert.equal(a.length, 1, 'the lower half in section 10');
+  assert.equal(b.length, 1, 'the upper half in section 11');
+  assert.equal(a[0].lo[1], y);
+  assert.equal(b[0].lo[1], y + 1);
+});

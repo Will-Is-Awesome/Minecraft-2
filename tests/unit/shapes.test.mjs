@@ -193,3 +193,35 @@ test('torches and plants need a whole face to stand on or hang from', async () =
   assert.equal(solidFace(B.STONE_STAIRS_N, 2), false);
   assert.equal(solidFace(B.TORCH, 2), false);
 });
+
+// ---------- thin panels: doors (section 5, task 4) ----------
+
+test('door boxes: a 3/16 panel on the side it faces when closed, turned by its hinge when open', async () => {
+  const { PANEL, THIN } = await import('../../src/shapes.js');
+  const { COVER, solidFace } = await import('../../src/blocks.js');
+  const door = (facing, hinge, open) => plain(shapeBoxes({ shape: 'door', state: { half: 'lower', facing, hinge, open } }));
+  assert.deepEqual([...THIN].sort(), ['door', 'ladder', 'trapdoor']);
+  assert.deepEqual(door('n', 'l', false), [[[0, 0, 0], [1, 1, 3 / 16]]]);
+  assert.deepEqual(door('n', 'l', true), [[[13 / 16, 0, 0], [1, 1, 1]]], 'hinge left (east, seen from the north): the east panel');
+  assert.deepEqual(door('n', 'r', true), [[[0, 0, 0], [3 / 16, 1, 1]]], 'hinge right: the west panel');
+  assert.deepEqual(plain(PANEL.e), [[13 / 16, 0, 0], [1, 1, 1]]);
+  const left = { n: 'e', e: 's', s: 'w', w: 'n' }, right = { n: 'w', e: 'n', s: 'e', w: 's' };
+  for (const facing of ['n', 'e', 's', 'w']) for (const hinge of ['l', 'r']) for (const open of [false, true]) {
+    const boxes = shapeBoxes({ shape: 'door', state: { half: 'upper', facing, hinge, open } });
+    const side = open ? (hinge === 'l' ? left : right)[facing] : facing;
+    assert.equal(boxes.length, 1);
+    assert.equal(boxes[0], PANEL[side], `${facing} ${hinge} ${open}: the shared ${side} panel`);
+    const [lo, hi] = boxes[0];
+    const size = [0, 1, 2].map((a) => hi[a] - lo[a]);
+    // Full height and width, 3/16 thick along one horizontal axis, against a cell edge.
+    assert.equal(size[1], 1);
+    const thin = size[0] < 1 ? 0 : 2;
+    assert.equal(size[thin], 3 / 16, `${facing} ${hinge} ${open}`);
+    assert.equal(size[2 - thin], 1);
+    assert.ok(lo[thin] === 0 || hi[thin] === 1, 'on a cell edge');
+  }
+  // Nothing attaches to a door, and it never counts as a whole face.
+  assert.equal(COVER[B.OAK_DOOR], 0);
+  for (let fi = 0; fi < 6; fi++) assert.equal(solidFace(B.OAK_DOOR, fi), false, `face ${fi}`);
+  assert.throws(() => shapeBoxes({ name: 'Odd Door', shape: 'door', state: { facing: 'up', hinge: 'l', open: false } }), /facing/);
+});

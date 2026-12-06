@@ -282,3 +282,28 @@ test('armor: all 24 pieces match their pattern and nothing else does; a crafted 
   // Leather without its flax fibre makes nothing.
   assert.equal(matchGrid(lay(SHAPES[0], { M: I.LEATHER }), 3), null);
 });
+
+// ---------- doors (section 5, task 4) ----------
+
+test('doors: two columns of three planks make three of that species\' door; iron ingots make iron doors', async () => {
+  const { WOODS, planksKey } = await import('../../src/content.js');
+  const { recipeMatches } = await import('../../src/recipes.js');
+  const kinds = [...WOODS.map((w) => [`${w.key}_DOOR`, B[planksKey(w)]]), ['IRON_DOOR', I.IRON_INGOT]];
+  assert.equal(kinds.length, 9);
+  for (const [key, m] of kinds) {
+    const r = find(B[key]);
+    assert.ok(r, key);
+    assert.deepEqual(r.out, [B[key], 3]);
+    assert.deepEqual(r.pattern, ['PP', 'PP', 'PP']);
+    for (const ox of [0, 1]) {
+      const cells = new Array(9).fill(null);
+      for (let y = 0; y < 3; y++) for (let x = 0; x < 2; x++) cells[y * 3 + x + ox] = m;
+      assert.equal(matchGrid(cells, 3), r, `${key} at column ${ox}`);
+      assert.deepEqual(RECIPES.filter((x) => x !== r && recipeMatches(x, cells, 3)).map((x) => x.out[0]), [], `${key}: nothing else`);
+    }
+    assert.equal(needsTable(r), true);
+  }
+  // Mixed planks make nothing.
+  const mixed = grid(3, [P, P], [P, B.BIRCH_PLANKS], [P, P]);
+  assert.equal(matchGrid(mixed, 3), null);
+});

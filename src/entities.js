@@ -390,7 +390,7 @@ export class EntityManager {
         box([-0.125, 0, -0.125], [0.125, 0.25, 0.125], { top: def.top, bottom: def.bottom, side: def.side, front: def.front },
           ([x, y, z]) => [b.pos[0] + x * ca + z * sa, b.pos[1] + bob + y, b.pos[2] - x * sa + z * ca], sk, bl, 0, false, itemTint(it.id));
       } else {
-        const tile = isBlockId(it.id) ? BLOCKS[it.id].side : ITEMS[it.id].tile;
+        const tile = isBlockId(it.id) ? BLOCKS[it.id].icon ?? BLOCKS[it.id].side : ITEMS[it.id].tile; // a door shows its upper tile
         const s = 0.22, cy0 = b.pos[1] + bob, cy1 = cy0 + s * 2;
         const L = [b.pos[0] - rx * s, b.pos[2] - rz * s], R = [b.pos[0] + rx * s, b.pos[2] + rz * s];
         const q = [[L[0], cy1, L[1], 0, 0], [R[0], cy1, R[1], 16, 0], [R[0], cy0, R[1], 16, 16], [L[0], cy0, L[1], 0, 16]];

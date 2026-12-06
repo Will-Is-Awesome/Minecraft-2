@@ -150,6 +150,20 @@ export class Audio {
       case 'craft': this.tone(dest, t, 0.12, 'triangle', 520, 780, 0.2); this.tone(dest, t + 0.08, 0.16, 'triangle', 780, 1040, 0.18); break;
       case 'splash': this.noiseBurst(dest, t, 0.5, 'lowpass', 1200, 1, 0.8, 0.02); break;
       case 'swing': this.noiseBurst(dest, t, 0.12, 'bandpass', 1800 * p, 0.6, 0.25, 0.03); break;
+      case 'door': {
+        // A door swinging: wood knocks dull and low, iron rings; opening rises, closing falls and thuds.
+        const [a, b] = opts.open ? [1, 1.25] : [1.2, 0.9];
+        if (opts.mat === 'metal') {
+          this.tone(dest, t, 0.3, 'square', 180 * p * a, 180 * p * b, 0.06, 0.01);
+          this.noiseBurst(dest, t + (opts.open ? 0 : 0.06), 0.18, 'bandpass', 1900 * p, 4, 0.5);
+          this.tone(dest, t + 0.05, 0.5, 'sine', 620 * p, 600 * p, 0.08);
+        } else {
+          this.noiseBurst(dest, t, 0.25, 'bandpass', 420 * p * a, 2, 0.5, 0.03);
+          this.tone(dest, t, 0.22, 'triangle', 300 * p * a, 300 * p * b, 0.08, 0.02);
+          if (!opts.open) this.noiseBurst(dest, t + 0.12, 0.12, 'lowpass', 500 * p, 1, 0.9);
+        }
+        break;
+      }
       case 'hit': this.noiseBurst(dest, t, 0.1, 'lowpass', 1000, 1, 0.8); this.tone(dest, t, 0.1, 'sine', 160, 90, 0.4); break;
       case 'thunder': {
         const f = this.noiseBurst(dest, t, 4.5, 'lowpass', 400, 0.5, 1.6, 0.05);

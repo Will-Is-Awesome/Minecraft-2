@@ -115,6 +115,9 @@ export const RECIPES = [
   shapeless([I.PUMPKIN_PIE, 1], [[B.PUMPKIN, 1], [I.WHEAT, 2]]),
   shapeless([I.PUMPKIN_SEEDS, 4], [[B.PUMPKIN, 1]]),
   ...armorRecipes,
+  // Doors (section 5, task 4): two columns of three, one species' planks or iron ingots.
+  ...WOODS.map((w) => shaped([B[`${w.key}_DOOR`], 3], ['PP', 'PP', 'PP'], { P: B[planksKey(w)] })),
+  shaped([B.IRON_DOOR, 3], ['PP', 'PP', 'PP'], { P: I.IRON_INGOT }),
 ];
 
 // ---------- sizes ----------

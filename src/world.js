@@ -5,6 +5,7 @@ import {
   B, BLOCKS, SOLID, REPLACEABLE, isWater, waterLevel, flowId, isLava, lavaLevel, lavaFlowId, solidFace, faceOf, isFluid, hangsFrom,
   SAPLING_BLOCKS,
 } from './blocks.js';
+import { doorStands, otherHalf } from './doors.js';
 import { isFarmland } from './farming.js'; // also sets the farmland and crop blocks' onRandomTick
 import { WOODS } from './content.js';
 import { ColumnStore } from './sections.js';
@@ -271,7 +272,9 @@ export class World {
     this.lavaQueue.add(k(x, y + 1, z)); this.lavaQueue.add(k(x, y - 1, z));
     this.fallQueue.add(k(x, y, z));
     this.fallQueue.add(k(x, y + 1, z));
-    if (BLOCKS[this.getBlock(x, y - 1, z)].hang) this.fallQueue.add(k(x, y - 1, z)); // hanging vines may have lost their hold
+    // Hanging vines may have lost their hold, and a door's lower half its upper half.
+    const under = BLOCKS[this.getBlock(x, y - 1, z)];
+    if (under.hang || under.door) this.fallQueue.add(k(x, y - 1, z));
     // Wall torches beside it may have lost their wall.
     this.fallQueue.add(k(x + 1, y, z)); this.fallQueue.add(k(x - 1, y, z));
     this.fallQueue.add(k(x, y, z + 1)); this.fallQueue.add(k(x, y, z - 1));
@@ -730,6 +733,17 @@ export class World {
       || (def.attach && !solidFace(this.getBlock(x + def.attach[0], y, z + def.attach[1]), faceOf([-def.attach[0], 0, -def.attach[1]])))) {
       this.setBlock(x, y, z, B.AIR);
       if (this.onBlockBroken) this.onBlockBroken(x, y, z, id);
+    } else if (def.door && !doorStands(this, x, y, z, id)) {
+      // A door half that is not whole goes, and its other half with it if it is still there: each
+      // is reported, and only a lower half drops the door, so one door drops however it went.
+      this.setBlock(x, y, z, B.AIR);
+      if (this.onBlockBroken) this.onBlockBroken(x, y, z, id);
+      const [ox, oy, oz] = otherHalf(def, x, y, z), oid = this.getBlock(ox, oy, oz);
+      const o = BLOCKS[oid];
+      if (o.door && o.variants === def.variants && o.state.half !== def.state.half) {
+        this.setBlock(ox, oy, oz, B.AIR);
+        if (this.onBlockBroken) this.onBlockBroken(ox, oy, oz, oid);
+      }
     }
   }
 
