@@ -434,8 +434,12 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
             if ((b === B.BASALT || b === B.MAGMA) && T.under(x0 + x, y, z0 + z) === UNDER.EMBER_DEPTHS) d[i] = o.id;
           } else if (STONE_FAMILY[b] && placeable(o, ci)) d[i] = b === B.DEEPSTONE && o.deepId ? o.deepId : o.id;
         }
+        // The walk stays inside the chunk (it cannot write into a neighbour): a step out over a
+        // side is not taken, so ore is as common along chunk lines as in the middle of a chunk.
         const k = Math.floor(r() * 6);
-        if (k === 0) x++; else if (k === 1) x--; else if (k === 2) z++; else if (k === 3) z--; else if (k === 4) y++; else y--;
+        if (k === 0) x = Math.min(15, x + 1); else if (k === 1) x = Math.max(0, x - 1);
+        else if (k === 2) z = Math.min(15, z + 1); else if (k === 3) z = Math.max(0, z - 1);
+        else if (k === 4) y++; else y--;
       }
     }
   };

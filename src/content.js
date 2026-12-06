@@ -89,12 +89,12 @@ export const COLOURS = [
  * under Skyglass Spires (`spires`).
  */
 export const ORES = [
-  { key: 'COAL', name: 'Coal', block: 'COAL_ORE', deep: 'DEEP_COAL_ORE', y: [8, 330], tier: 1, drop: 'COAL', veins: 11, size: 10, where: 'any' },
-  { key: 'COPPER', name: 'Copper', block: 'COPPER_ORE', deep: 'DEEP_COPPER_ORE', y: [120, 200], tier: 2, drop: 'RAW_COPPER', veins: 11, size: 8, where: 'any' },
-  { key: 'TIN', name: 'Tin', block: 'TIN_ORE', deep: 'DEEP_TIN_ORE', y: [110, 190], tier: 2, drop: 'RAW_TIN', veins: 8, size: 7, where: 'any' },
-  { key: 'IRON', name: 'Iron', block: 'IRON_ORE', deep: 'DEEP_IRON_ORE', y: [40, 150], tier: 3, drop: 'RAW_IRON', veins: 7, size: 7, where: 'any' },
-  { key: 'SILVER', name: 'Silver', block: 'SILVER_ORE', deep: 'DEEP_SILVER_ORE', y: [30, 110], tier: 4, drop: 'RAW_SILVER', veins: 5, size: 5, where: 'any' },
-  { key: 'GOLD', name: 'Gold', block: 'GOLD_ORE', deep: 'DEEP_GOLD_ORE', y: [10, 70], tier: 4, drop: 'RAW_GOLD', veins: 3, size: 6, where: 'any',
+  { key: 'COAL', name: 'Coal', block: 'COAL_ORE', deep: 'DEEP_COAL_ORE', y: [8, 330], tier: 1, drop: 'COAL', veins: 12, size: 8, where: 'any' },
+  { key: 'COPPER', name: 'Copper', block: 'COPPER_ORE', deep: 'DEEP_COPPER_ORE', y: [120, 200], tier: 2, drop: 'RAW_COPPER', veins: 14, size: 6, where: 'any' },
+  { key: 'TIN', name: 'Tin', block: 'TIN_ORE', deep: 'DEEP_TIN_ORE', y: [110, 190], tier: 2, drop: 'RAW_TIN', veins: 10, size: 6, where: 'any' },
+  { key: 'IRON', name: 'Iron', block: 'IRON_ORE', deep: 'DEEP_IRON_ORE', y: [40, 150], tier: 3, drop: 'RAW_IRON', veins: 15, size: 5, where: 'any' },
+  { key: 'SILVER', name: 'Silver', block: 'SILVER_ORE', deep: 'DEEP_SILVER_ORE', y: [30, 110], tier: 4, drop: 'RAW_SILVER', veins: 6, size: 4, where: 'any' },
+  { key: 'GOLD', name: 'Gold', block: 'GOLD_ORE', deep: 'DEEP_GOLD_ORE', y: [10, 70], tier: 4, drop: 'RAW_GOLD', veins: 4, size: 5, where: 'any',
     badlands: { veins: 3, top: 200 } },
   { key: 'RUBY', name: 'Ruby', block: 'RUBY_ORE', deep: 'DEEP_RUBY_ORE', y: [8, 60], tier: 5, drop: 'RUBY', veins: 3, size: 4, where: 'warm' },
   { key: 'SAPPHIRE', name: 'Sapphire', block: 'SAPPHIRE_ORE', deep: 'DEEP_SAPPHIRE_ORE', y: [8, 60], tier: 5, drop: 'SAPPHIRE', veins: 3, size: 4, where: 'cold' },

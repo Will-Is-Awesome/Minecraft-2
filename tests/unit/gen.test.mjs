@@ -230,6 +230,22 @@ test('ores follow oreRichness', () => {
   assert.ok(ratio >= 2.4 && ratio <= 3.6, `coal ratio ${ratio.toFixed(2)}`);
 });
 
+test('ore is as common along chunk lines as inside chunks (veins turn back at the sides)', () => {
+  // Cells per column ring: the outer ring (x or z is 0 or 15) against the ring just inside it.
+  let edge = 0, edgeCols = 0, inner = 0, innerCols = 0;
+  for (const c of area()) {
+    for (let i = 0; i < 256; i++) {
+      const lx = i & 15, lz = i >> 4, ring = Math.min(lx, lz, 15 - lx, 15 - lz);
+      if (ring > 1) continue;
+      let n = 0;
+      for (let y = 1; y < 330; y++) if (ORE_OF.has(c.cells[y * 256 + i])) n++;
+      if (ring === 0) { edge += n; edgeCols++; } else { inner += n; innerCols++; }
+    }
+  }
+  const ratio = (edge / edgeCols) / (inner / innerCols);
+  assert.ok(ratio > 0.85 && ratio < 1.25, `outer ring has ${ratio.toFixed(2)} times the ore of the next ring`);
+});
+
 test('oreRichness 0 also removes mod ores', () => {
   const ore = [{ block: 200, count: 8, minY: 10, maxY: 40, size: 5 }];
   let on = 0, off = 0;
