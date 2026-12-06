@@ -3,9 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { World, LIT, GEN_HOOKS } from '../../src/world.js';
-import { BlockData, stepFurnace } from '../../src/blockdata.js';
+import { BlockData, stepFurnace, smeltOf, MAX_FURNACE_STEP } from '../../src/blockdata.js';
+import { loadStack as loadStackFromScreens } from '../../src/screens.js';
 import { B, BLOCKS, litFurnace } from '../../src/blocks.js';
-import { I } from '../../src/items.js';
+import { I, loadStack } from '../../src/items.js';
 
 const Y = 193; // flat world: grass at 192, things stand on it at Y
 function flatWorld() {
@@ -345,11 +346,82 @@ test('dataAt only makes data for furnace and chest blocks in loaded chunks', () 
   assert.equal(w.mods.get(c.cx + ',' + c.cz).get((Y * 16 + 9) * 16 + 2), B.FURNACE);
 });
 
-test('ticking many idle furnaces is cheap', () => {
+test('ticking furnaces steps only those in loaded chunks, once each per tick', () => {
   const d = new BlockData();
   for (let i = 0; i < 2000; i++) d.ensure(i, Y, 0, 'furnace');
+  const w = flatWorld(); // only chunk 0,0 is loaded: x 0..15
+  let stepped = 0;
+  for (let k = 0; k < 100; k++) stepped += d.tickFurnaces(0.016, w);
+  assert.equal(stepped, 100 * 16);
+});
+
+test('stepFurnace returns at once for a time that is not finite or is negative', () => {
+  for (const dt of [Infinity, -Infinity, NaN, -5, undefined, '3']) {
+    const f = furnace({ input: { id: I.RAW_IRON, count: 4 }, fuel: { id: I.COAL, count: 2 }, burn: 10, burnMax: 64, cook: 2 });
+    const before = JSON.stringify(f);
+    assert.equal(stepFurnace(f, dt), true, String(dt));
+    assert.equal(JSON.stringify(f), before, String(dt));
+  }
+  assert.equal(stepFurnace(furnace(), Infinity), false);
+});
+
+test('one stepFurnace call processes at most MAX_FURNACE_STEP seconds', () => {
+  assert.ok(MAX_FURNACE_STEP >= 60);
+  const make = () => furnace({ input: { id: I.RAW_IRON, count: 64 }, fuel: { id: B.COAL_BLOCK, count: 2 } });
+  const a = make(), b = make();
+  stepFurnace(a, 1e12);
+  stepFurnace(b, MAX_FURNACE_STEP);
+  assert.deepEqual(a, b);
+  assert.ok(a.output.count > 0);
+});
+
+test('a block output is limited by its stack without building an item definition each step', () => {
+  // The smelt lookup is cached: the same object every call, with the output's stack limit.
+  const g = smeltOf(B.SAND);
+  assert.equal(smeltOf(B.SAND), g);
+  assert.deepEqual([g.id, g.n, g.max], [B.GLASS, 1, 64]);
+  assert.equal(smeltOf(I.RAW_IRON).max, 64);
+  assert.equal(smeltOf(B.STONE), null);
+  assert.equal(smeltOf(B.STONE), null);
+  const f = furnace({ input: { id: B.SAND, count: 5 }, fuel: { id: I.COAL, count: 1 }, output: { id: B.GLASS, count: 62 } });
+  run(f, 64);
+  assert.deepEqual(f.output, { id: B.GLASS, count: 64 });
+  assert.equal(f.input.count, 3);
+});
+
+test('stack counts from a save become positive integers; bad counts are dropped', () => {
+  assert.equal(loadStackFromScreens, loadStack);
+  assert.deepEqual(loadStack({ id: I.COAL, count: '3' }), { id: I.COAL, count: 3 });
+  assert.deepEqual(loadStack({ id: I.COAL, count: 2.7 }), { id: I.COAL, count: 2 });
+  assert.deepEqual(loadStack({ id: I.PICK_WOOD, count: 1, dur: 5 }), { id: I.PICK_WOOD, count: 1, dur: 5 });
+  for (const count of [0, -1, 0.5, 'x', '', null, undefined, NaN, Infinity, [], {}]) {
+    assert.equal(loadStack({ id: I.COAL, count }), null, JSON.stringify(count));
+  }
+  for (const s of [null, undefined, 'junk', 7, { id: 99999, count: 1 }, { count: 1 }]) assert.equal(loadStack(s), null);
+  // A furnace loaded with string counts smelts with numbers, not strings.
   const w = flatWorld();
-  const t0 = performance.now();
-  for (let k = 0; k < 100; k++) d.tickFurnaces(0.016, w);
-  assert.ok(performance.now() - t0 < 200);
+  w.setBlock(1, Y, 1, B.FURNACE);
+  w.setBlock(2, Y, 1, B.CHEST);
+  const mods = JSON.parse(JSON.stringify(w.serializeMods()));
+  const tiles = { [`1,${Y},1`]: { type: 'furnace', input: { id: I.RAW_IRON, count: '2' }, fuel: { id: I.COAL, count: '1' }, output: { id: I.IRON_INGOT, count: '3' } } };
+  const w2 = new World(5, mods, { type: 'flat' }, tiles);
+  const f = w2.data.get(1, Y, 1);
+  stepFurnace(f, 8);
+  assert.deepEqual(f.output, { id: I.IRON_INGOT, count: 4 });
+  assert.deepEqual(f.input, { id: I.RAW_IRON, count: 1 });
+  // A chest's bad stacks are dropped.
+  const w3 = new World(5, mods, { type: 'flat' }, { [`2,${Y},1`]: { type: 'chest', slots: [{ id: B.DIRT, count: '5' }, { id: B.DIRT, count: 'many' }, { id: B.DIRT, count: -2 }] } });
+  assert.deepEqual(w3.data.get(2, Y, 1).slots.slice(0, 3), [{ id: B.DIRT, count: 5 }, null, null]);
+});
+
+test('serialize leaves out containers that hold nothing and furnaces that are idle', () => {
+  const d = new BlockData();
+  d.ensure(0, Y, 0, 'chest');
+  d.ensure(1, Y, 0, 'furnace');
+  d.ensure(2, Y, 0, 'chest').slots[4] = { id: B.DIRT, count: 1 };
+  d.ensure(3, Y, 0, 'furnace').fuel = { id: I.COAL, count: 1 };
+  Object.assign(d.ensure(4, Y, 0, 'furnace'), { burn: 5, burnMax: 64 }); // burning, nothing in it
+  d.ensure(5, Y, 0, 'furnace').cook = 3;
+  assert.deepEqual(Object.keys(d.serialize()).sort(), [`2,${Y},0`, `3,${Y},0`, `4,${Y},0`, `5,${Y},0`]);
+  assert.deepEqual(d.serialize()[`4,${Y},0`].burn, 5);
 });

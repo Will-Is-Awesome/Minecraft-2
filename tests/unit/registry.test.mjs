@@ -17,8 +17,9 @@ test('every visible block uses tiles within the game\'s range', () => {
   for (let id = 0; id < BLOCKS.length; id++) {
     const b = BLOCKS[id];
     if (b.shape === 'none' || b.mod) continue;
-    for (const side of ['top', 'side', 'bottom']) {
+    for (const side of ['top', 'side', 'bottom', 'front']) {
       const t = b[side];
+      if (side === 'front' && t === undefined) continue; // only facing blocks have a front
       assert.ok(Number.isInteger(t) && t >= VANILLA_TILES.first && t <= VANILLA_TILES.last, `${b.name} (${id}).${side} = ${t}`);
     }
   }

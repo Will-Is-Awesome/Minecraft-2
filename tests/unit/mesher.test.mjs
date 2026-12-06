@@ -4,6 +4,8 @@ import { buildSectionMesh, blockDefsForMesher, packSection, STRIDE } from '../..
 import { B, BLOCKS } from '../../src/blocks.js';
 import { ColumnStore } from '../../src/sections.js';
 import { NS, WH, idx } from '../../src/consts.js';
+import { shapeBoxes } from '../../src/shapes.js';
+import { ATLAS_TILES } from '../../src/textures.js';
 
 const N = 18;
 const pi = (x, y, z) => ((y + 1) * N + (z + 1)) * N + (x + 1); // x, y, z in -1..16
@@ -320,7 +322,6 @@ test('top-corner tints blend the four columns around each corner, in z as well a
 });
 
 // ---------- slabs and stairs ----------
-import { shapeBoxes } from '../../src/shapes.js';
 
 // The faces of a mesh, one per 6 vertices: the axis it is flat along, its plane, its rectangle
 // on the other two axes, and its vertices.
@@ -497,7 +498,6 @@ test('a wall lined with slabs at its foot is lit like the slabs, not dark; a bar
 });
 
 // ---------- blocks with a front (section 4) ----------
-import { ATLAS_TILES } from '../../src/textures.js';
 
 test('a furnace or chest draws its front tile on the side it faces, the side tile elsewhere', () => {
   // The tile a face samples, from the middle of its uv range.

@@ -3,30 +3,37 @@
 // chest that goes, and world.tickFurnaces steps the furnaces every frame the game is not paused.
 import { LIT, ckey } from './consts.js';
 import { litFurnace } from './blocks.js';
-import { itemDef } from './items.js';
+import { stackLimit, loadStack } from './items.js';
 import { SMELTS, smeltResult, fuelTime, SMELT_SECONDS } from './recipes.js';
-import { loadStack } from './screens.js';
 
 export const CHEST_SLOTS = 27;
 const TYPES = new Set(['furnace', 'chest']);
 
-// smeltResult per input id, so a frame's smelting allocates nothing. Rebuilt if SMELTS grows.
+/** The most game time one stepFurnace call works through (longer steps are cut to this). */
+export const MAX_FURNACE_STEP = 600;
+
+// What an input smelts into, per input id, so a frame's smelting allocates nothing. Rebuilt if SMELTS grows.
 const smeltCache = new Map();
 let smeltCount = SMELTS.length;
-function smelt(id) {
+/** What one of an item smelts into, as { id, n, max } (max: the output's stack limit), or null. Cached. */
+export function smeltOf(id) {
   if (smeltCount !== SMELTS.length) { smeltCache.clear(); smeltCount = SMELTS.length; }
   let r = smeltCache.get(id);
-  if (r === undefined) { r = smeltResult(id); smeltCache.set(id, r); }
+  if (r === undefined) {
+    const s = smeltResult(id);
+    r = s ? { id: s[0], n: s[1], max: stackLimit(s[0]) } : null;
+    smeltCache.set(id, r);
+  }
   return r;
 }
 
 /** Can the furnace's input smelt now, with room in the output for the result? */
 function canSmelt(f) {
   if (!f.input) return null;
-  const r = smelt(f.input.id);
+  const r = smeltOf(f.input.id);
   if (!r) return null;
   const o = f.output;
-  if (o && (o.id !== r[0] || o.count + r[1] > itemDef(r[0]).stack)) return null;
+  if (o && (o.id !== r.id || o.count + r.n > r.max)) return null;
   return r;
 }
 
@@ -48,18 +55,21 @@ function stepOnce(f, dt) {
       if (f.cook >= SMELT_SECONDS - 1e-9) {
         f.cook = 0;
         if (--f.input.count <= 0) f.input = null;
-        if (f.output) f.output.count += r[1];
-        else f.output = { id: r[0], count: r[1] };
+        if (f.output) f.output.count += r.n;
+        else f.output = { id: r.id, count: r.n };
       }
     } else f.cook = 0;
   } else f.cook = 0;
 }
 
 /**
- * Advances a furnace by dt seconds (in steps of at most 1 s). Returns whether it is burning.
- * Fuel is lit only when the input can smelt into the output; progress is lost when it stops.
+ * Advances a furnace by dt seconds (in steps of at most 1 s, and at most MAX_FURNACE_STEP in
+ * all). Returns whether it is burning. A dt that is not a finite number of at least 0 does
+ * nothing. Fuel is lit only when the input can smelt into the output; progress is lost when it stops.
  */
 export function stepFurnace(f, dt) {
+  if (typeof dt !== 'number' || !(dt >= 0) || dt === Infinity) return f.burn > 0;
+  if (dt > MAX_FURNACE_STEP) dt = MAX_FURNACE_STEP;
   while (dt > 1e-9) {
     const s = dt > 1 ? 1 : dt;
     stepOnce(f, s);
@@ -142,10 +152,11 @@ export class BlockData {
     return d.slots.filter(Boolean);
   }
 
-  /** A plain object for the save: { "x,y,z": data }. */
+  /** A plain object for the save: { "x,y,z": data }. Empty chests and idle, empty furnaces are left out. */
   serialize() {
     const o = {};
     for (const [k, d] of this.map) {
+      if (d.type === 'furnace' ? !d.input && !d.fuel && !d.output && !(d.burn > 0) && !(d.cook > 0) : d.slots.every((s) => !s)) continue;
       o[k] = d.type === 'furnace'
         ? { type: d.type, input: copy(d.input), fuel: copy(d.fuel), output: copy(d.output), burn: d.burn, burnMax: d.burnMax, cook: d.cook }
         : { type: d.type, slots: d.slots.map(copy) };
@@ -153,17 +164,23 @@ export class BlockData {
     return o;
   }
 
-  /** Steps every furnace in a loaded chunk; a furnace that lights or goes out swaps its block. */
+  /**
+   * Steps every furnace in a loaded chunk; a furnace that lights or goes out swaps its block.
+   * Returns how many furnaces were stepped.
+   */
   tickFurnaces(dt, world) {
     const list = this.furnaces;
+    let n = 0;
     for (let i = 0; i < list.length; i++) {
       const e = list[i];
       const c = world.chunks.get(e.ck);
       if (!c || c.state < LIT) continue;
+      n++;
       const lit = stepFurnace(e.d, dt);
       const id = world.getBlock(e.x, e.y, e.z);
       const want = litFurnace(id, lit);
       if (want !== id) world.setBlock(e.x, e.y, e.z, want);
     }
+    return n;
   }
 }

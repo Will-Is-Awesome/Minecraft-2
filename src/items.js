@@ -81,6 +81,20 @@ export function itemDef(id) {
 
 export const isKnownItem = (id) => (isBlockId(id) ? id > 0 && BLOCKS[id].shape !== 'none' : !!ITEMS[id]);
 
+/** How many of an item make a full stack, without building an item definition. */
+export const stackLimit = (id) => (isBlockId(id) ? 64 : ITEMS[id].stack);
+
+/**
+ * A stack read from a save, or null when it is missing, its item no longer exists, or its count
+ * is not a number of at least 1. The count becomes a whole number ("3" reads as 3).
+ */
+export function loadStack(s) {
+  if (!s || typeof s !== 'object' || !isKnownItem(s.id)) return null;
+  const n = typeof s.count === 'number' || typeof s.count === 'string' ? Math.floor(Number(s.count)) : NaN;
+  if (!Number.isFinite(n) || n < 1) return null;
+  return { ...s, count: n };
+}
+
 export const isFood = (id) => !!(!isBlockId(id) && ITEMS[id]?.food);
 
 // Items added in 2.5, in this order (ids from 275, sprites from 768).
@@ -121,7 +135,7 @@ export class Inventory {
   constructor(saved, seen) {
     this.slots = new Array(36).fill(null);
     // Skip things that no longer exist (e.g. from a mod that was removed).
-    if (saved) saved.forEach((s, i) => { if (s && i < 36 && isKnownItem(s.id)) this.slots[i] = { ...s }; });
+    if (Array.isArray(saved)) saved.forEach((s, i) => { if (i < 36) this.slots[i] = loadStack(s); });
     // Every item id ever held, for recipe discovery. Saved separately as save.seen.
     this.seen = new Set();
     if (Array.isArray(seen)) for (const id of seen) { if (isKnownItem(id)) this.seen.add(id); }

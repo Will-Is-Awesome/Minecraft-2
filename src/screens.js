@@ -1,6 +1,6 @@
 // Slot rules and crafting logic shared by the inventory, crafting table, furnace and chest
 // screens. No DOM here: ui.js draws the screens on top of these.
-import { itemDef, ITEMS, isKnownItem, matches } from './items.js';
+import { itemDef, ITEMS, matches, loadStack } from './items.js';
 import { matchGrid, recipeMatches, recipeSize, isBulk, smeltResult, fuelTime } from './recipes.js';
 
 const maxStack = (id) => itemDef(id).stack;
@@ -10,10 +10,8 @@ export function makeStack(id, count) {
   return { id, count, ...(tool ? { dur: tool.dur } : {}) };
 }
 const copy = (s) => (s ? { ...s } : null);
-/** A stack read from a save, or null when it is missing or its item no longer exists. */
-export function loadStack(s) {
-  return s && typeof s === 'object' && isKnownItem(s.id) && s.count > 0 ? { ...s } : null;
-}
+// loadStack lives in items.js; kept here for code that imports it from this module.
+export { loadStack };
 
 /** A crafting grid of w×w cells (2 in the inventory, 3 at a crafting table). */
 export class CraftGrid {

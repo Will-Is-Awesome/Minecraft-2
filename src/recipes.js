@@ -43,11 +43,12 @@ for (const t of [...TIERS, GOLD_TOOLS]) {
   for (const type of TOOL_TYPES) toolRecipes.push(shaped([I[toolKey(type, t)], 1], TOOL_SHAPES[type], { M: mat, S: I.STICK }));
 }
 
-// The Crafting Table, Furnace and Chest, once their blocks exist (they are registered in blocks.js).
-const tableRecipes = [];
-if (B.CRAFTING_TABLE !== undefined) tableRecipes.push(square2([B.CRAFTING_TABLE, 1], ANY_PLANKS));
-if (B.FURNACE !== undefined) tableRecipes.push(ring([B.FURNACE, 1], ANY_COBBLE));
-if (B.CHEST !== undefined) tableRecipes.push(ring([B.CHEST, 1], ANY_PLANKS));
+// The Crafting Table, Furnace and Chest (registered in blocks.js).
+const tableRecipes = [
+  square2([B.CRAFTING_TABLE, 1], ANY_PLANKS),
+  ring([B.FURNACE, 1], ANY_COBBLE),
+  ring([B.CHEST, 1], ANY_PLANKS),
+];
 
 const stoneRecipes = [];
 for (const s of STONES) {
@@ -211,8 +212,7 @@ export function smeltResult(id) {
 }
 
 /** Seconds of burning per item. */
-export const FUELS = new Map([[I.COAL, 64], [I.CHARCOAL, 64]]);
-if (STORAGE.some((s) => s.key === 'COAL_BLOCK')) FUELS.set(B.COAL_BLOCK, 576);
+export const FUELS = new Map([[I.COAL, 64], [I.CHARCOAL, 64], [B.COAL_BLOCK, 576]]);
 for (const w of WOODS) {
   FUELS.set(B[w.log], 12);
   FUELS.set(B[planksKey(w)], 6);
