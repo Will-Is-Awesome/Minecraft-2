@@ -5,6 +5,7 @@
 import { mulberry32 } from './noise.js';
 import { T, BLOCKS, isBlockId } from './blocks.js';
 import { I, ITEMS, ITEM_TILE_BASE } from './items.js';
+import { BIOMES, BIOME } from './biomes.js';
 
 export const TILE = 32;
 // The atlas is ATLAS_TILES x ATLAS_TILES tiles: 4096 in all, room for plenty of mods.
@@ -59,6 +60,11 @@ function ramp(stops, t) {
   const i = Math.min(stops.length - 2, Math.floor(t));
   return mix3(stops[i], stops[i + 1], t - i);
 }
+
+// Neutral grey-green with the same lightness, for textures the mesher tints by biome
+// (grass top, grassy plants, most leaves): the biome colour is multiplied in.
+const neutral = (c) => { const v = (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) * 1.6; return [v * 0.94, v, v * 0.9]; };
+const neutralPal = (pal) => pal.map(neutral);
 
 // ---------- palettes ----------
 const P = {
@@ -266,7 +272,7 @@ export function buildAtlas() {
 
   // ---------- terrain ----------
   tile(T.DIRT, dirt);
-  tile(T.GRASS_TOP, (s) => { each((x, y, px, py) => set(x, y, grassAt(s, px, py))); grassBlades(90); });
+  tile(T.GRASS_TOP, (s) => { each((x, y, px, py) => set(x, y, neutral(grassAt(s, px, py)))); grassBlades(90); });
   tile(T.GRASS_SIDE, (s) => capSide(s, grassAt, dirt, [30, 24, 18], 6, 5));
   tile(T.STONE, stone);
   tile(T.SAND, (s) => {
@@ -392,9 +398,9 @@ export function buildAtlas() {
   });
 
   // ---------- foliage ----------
-  tile(T.LEAVES, (s) => leaves(s, P.oakLeaf, 0.22, false));
-  tile(T.BIRCH_LEAVES, (s) => leaves(s, P.birchLeaf, 0.26, false));
-  tile(T.PINE_LEAVES, (s) => leaves(s, P.pineLeaf, 0.14, true));
+  tile(T.LEAVES, (s) => leaves(s, neutralPal(P.oakLeaf), 0.22, false));
+  tile(T.BIRCH_LEAVES, (s) => leaves(s, neutralPal(P.birchLeaf), 0.26, false));
+  tile(T.PINE_LEAVES, (s) => leaves(s, neutralPal(P.pineLeaf), 0.14, true));
   tile(T.TALL_GRASS, () => {
     clear();
     for (let b = 0; b < 16; b++) {
@@ -404,6 +410,7 @@ export function buildAtlas() {
         const t = k / h;
         let c = ramp(P.grass, 0.1 + t * 0.75 + rnd() * 0.1);
         if (olive) c = mix3(c, [126, 124, 64], 0.35);
+        c = neutral(c);
         put(Math.round(x), N - 1 - k, grain(c, 5));
         if (t < 0.2) put(Math.round(x) + 1, N - 1 - k, grain(mul3(c, 0.85), 5));
         x += lean * t;
@@ -735,6 +742,449 @@ export function buildAtlas() {
     return ramp([[38, 20, 60], [70, 38, 106], [112, 72, 162], [168, 132, 216], [222, 204, 250]], 0.2 + (1 - r / 9.5) * 0.55 + sw + (-dx - dy) * 0.01);
   });
 
+  // ---------- natural blocks (2.5) ----------
+  // Drawn after everything else so the tiles above keep their random streams.
+  const NP = {
+    slate: [[40, 46, 58], [52, 59, 72], [64, 72, 86], [78, 87, 100], [96, 104, 116]],
+    deep: [[22, 21, 28], [32, 31, 38], [42, 41, 48], [54, 52, 60], [68, 66, 74]],
+    granite: [[132, 96, 90], [152, 112, 104], [170, 128, 118], [186, 144, 132], [200, 162, 150]],
+    lime: [[164, 156, 130], [180, 172, 146], [194, 186, 160], [208, 202, 178], [222, 216, 196]],
+    basalt: [[28, 28, 32], [40, 40, 44], [52, 52, 57], [66, 66, 71], [82, 82, 87]],
+    marble: [[200, 199, 196], [214, 213, 210], [226, 225, 222], [236, 236, 233], [246, 246, 244]],
+    sandstone: [[168, 146, 100], [186, 164, 116], [202, 182, 132], [214, 196, 148], [226, 212, 168]],
+    redSandstone: [[118, 58, 30], [138, 70, 38], [156, 84, 48], [172, 100, 60], [188, 118, 76]],
+    mud: [[42, 32, 26], [54, 42, 33], [66, 52, 41], [78, 62, 49], [92, 74, 59]],
+    blackSand: [[24, 24, 28], [36, 35, 40], [48, 47, 52], [62, 60, 66], [78, 76, 82]],
+    packed: [[84, 116, 168], [100, 134, 186], [118, 152, 202], [140, 172, 216], [170, 198, 232]],
+    salt: [[196, 188, 188], [212, 206, 205], [226, 222, 221], [238, 236, 235], [250, 249, 248]],
+    moss: [[40, 64, 28], [54, 84, 34], [70, 104, 42], [88, 122, 54], [108, 140, 68]],
+    ash: [[92, 90, 88], [110, 108, 106], [128, 126, 124], [146, 144, 142], [164, 162, 160]],
+    magmaRock: [[34, 22, 20], [48, 30, 25], [64, 40, 31], [80, 50, 38]],
+    glow: [[150, 36, 10], [212, 82, 18], [246, 150, 44], [255, 214, 112], [255, 244, 200]],
+    redwood: [[66, 28, 20], [92, 42, 28], [118, 58, 38], [142, 76, 50], [164, 96, 66]],
+    redwoodEnd: [[150, 72, 50], [172, 90, 62], [190, 108, 76], [204, 124, 90]],
+    acacia: [[84, 78, 70], [100, 94, 84], [116, 110, 98], [132, 126, 114], [148, 142, 130]],
+    acaciaEnd: [[170, 84, 40], [190, 102, 52], [206, 120, 66], [220, 140, 82]],
+    palm: [[112, 90, 64], [132, 108, 78], [152, 126, 92], [170, 144, 108], [186, 162, 124]],
+    palmEnd: [[176, 150, 108], [192, 168, 124], [206, 184, 140], [218, 198, 156]],
+    mangrove: [[58, 36, 30], [76, 48, 38], [94, 60, 46], [112, 74, 56], [130, 90, 68]],
+    mangroveEnd: [[140, 74, 56], [160, 90, 66], [176, 106, 78], [190, 122, 92]],
+    maple: [[82, 70, 62], [98, 84, 74], [114, 100, 88], [130, 116, 102], [146, 132, 118]],
+    mapleEnd: [[176, 132, 92], [194, 150, 106], [208, 166, 120], [220, 182, 136]],
+    amber: [[110, 34, 18], [158, 62, 22], [200, 104, 30], [226, 146, 46], [242, 190, 82]],
+    stem: [[176, 166, 146], [192, 182, 162], [206, 198, 180], [220, 214, 198], [232, 228, 214]],
+    cap: [[16, 76, 90], [26, 108, 120], [44, 142, 150], [86, 186, 186], [168, 236, 226]],
+    petrified: [[96, 90, 84], [114, 106, 98], [132, 122, 110], [150, 138, 122], [168, 156, 138]],
+    agate: [[110, 60, 44], [150, 96, 62], [196, 160, 116], [214, 200, 176], [120, 108, 120]],
+    sky: P.sky,
+    caveCrystal: [[60, 26, 92], [96, 46, 140], [146, 84, 196], [198, 140, 232], [240, 210, 252]],
+    rose: [[120, 32, 58], [160, 52, 80], [196, 82, 106], [222, 120, 140], [240, 170, 184]],
+    azure: [[24, 66, 128], [36, 92, 164], [56, 124, 196], [96, 162, 222], [160, 206, 244]],
+    gold: [[150, 104, 24], [186, 136, 36], [214, 168, 56], [234, 198, 92], [248, 226, 146]],
+    straw: [[128, 104, 56], [154, 128, 70], [178, 152, 88], [200, 176, 110], [218, 198, 136]],
+    reed: [[70, 92, 44], [88, 112, 54], [108, 130, 64], [130, 146, 80], [150, 160, 96]],
+    cattail: [[58, 36, 22], [80, 52, 32], [102, 68, 42], [122, 86, 56]],
+    tan: [[130, 100, 68], [156, 124, 86], [180, 148, 106], [202, 172, 130], [222, 198, 160]],
+    plum: [[60, 24, 40], [86, 36, 56], [112, 52, 74], [136, 70, 92], [158, 92, 110]],
+    caveMoss: [[46, 62, 44], [60, 80, 56], [76, 98, 68], [94, 116, 82], [114, 134, 100]],
+  };
+  // A sand-grain surface (sand, black sand).
+  const sandy = (s, pal, glints) => {
+    each((x, y, px, py) => {
+      const ripple = Math.sin(py * 0.9 + fbm(px, py, 2, 2, s) * 9) * 0.05;
+      set(x, y, grain(ramp(pal, fbm(px, py, 4, 2, s + 1) * 0.35 + rnd() * 0.55 + ripple), 5));
+    });
+    for (let k = 0; k < glints; k++) set(ri(N), ri(N), [190, 192, 200]);
+  };
+  // Bark with vertical ridges (like oak), at a chosen ridge count.
+  const ridged = (s, pal, ridges, sharp = 0.8) => each((x, y, px, py) => {
+    const r = 1 - Math.abs(fbm(px, py, ridges, 3, s, 1) * 2 - 1);
+    const f = Math.pow(r, sharp) * 0.72 + fbm(px, py, 4, 2, s + 1) * 0.12 + rnd() * 0.16;
+    set(x, y, grain(ramp(pal, f), 5));
+  });
+  // Layered rock: strata across the tile with wobbling bedding lines.
+  const strata = (s, pal, bands, lineDark) => {
+    each((x, y, px, py) => {
+      const wob = (fbm(px, py, 2, 2, s + 4) - 0.5) * 3;
+      const band = fbm(px, py + wob, 1, 2, s, bands);
+      let f = band * 0.6 + fbm(px, py, 8, 2, s + 2, 4) * 0.2 + rnd() * 0.2;
+      const ph = (py + wob) * (bands / N) * Math.PI;
+      if (Math.abs(Math.sin(ph)) < 0.08) f -= lineDark;
+      set(x, y, grain(ramp(pal, f), 4));
+    });
+  };
+  // Upright crystal prisms on a transparent tile.
+  const crystals = (pal, list) => {
+    clear();
+    for (const [cx, base, w, h, lean] of list) {
+      for (let y = base; y > base - h; y--) {
+        const t = (base - y) / h;                       // 0 at the foot, 1 at the tip
+        const half = t > 0.72 ? w * (1 - t) / 0.28 : w;
+        const mid = cx + lean * (base - y);
+        for (let x = Math.floor(mid - half); x <= Math.ceil(mid + half); x++) {
+          const u = (x + 0.5 - mid) / Math.max(half, 0.5);
+          if (Math.abs(u) > 1) continue;
+          let f = u < -0.25 ? 0.75 : u > 0.35 ? 0.3 : 0.55; // three facets
+          f += t * 0.15 + rnd() * 0.06;
+          if (Math.abs(Math.abs(u) - 0.3) < 0.12) f += 0.12;
+          put(x, y, grain(ramp(pal, f), 4));
+        }
+      }
+    }
+  };
+  // A small mushroom on a transparent tile (stem, cap, optional spots).
+  const mushroom = (cx, foot, stemH, capW, capH, capPal, stemPal, spots) => {
+    for (let y = foot; y > foot - stemH; y--) for (let x = cx - 1; x <= cx + 1; x++) {
+      put(x, y, grain(ramp(stemPal, 0.55 - (x - cx) * 0.18 + rnd() * 0.08), 4));
+    }
+    const top = foot - stemH;
+    for (let y = top - capH; y <= top + 1; y++) for (let x = cx - capW; x <= cx + capW; x++) {
+      const dx = (x + 0.5 - (cx + 0.5)) / capW, dy = (y + 0.5 - (top + 1)) / capH;
+      if (dy > 0 || dx * dx + dy * dy > 1) continue;
+      let f = 0.35 + (-dy) * 0.25 - dx * 0.2 + rnd() * 0.08;
+      if (y === top + 1 || y === top) f -= 0.2;           // gill shadow under the rim
+      put(x, y, grain(ramp(capPal, f), 4));
+    }
+    for (let k = 0; k < spots; k++) {
+      const a = rnd() * Math.PI, r = rnd() * 0.8;
+      const x = Math.round(cx + Math.cos(a) * r * capW), y = Math.round(top - Math.sin(a) * r * capH);
+      if (get(x, y)[3] > 0) put(x, y, [232, 222, 196]);
+    }
+  };
+
+  // Stone family.
+  tile(T.SLATE, (s) => {
+    strata(s, NP.slate, 9, 0.28);
+    for (let k = 0; k < 7; k++) {                       // thin pale cleavage glints
+      const x = ri(N), y = ri(N), len = 3 + ri(6);
+      for (let i = 0; i < len; i++) tint(x + i, y, [140, 150, 166], 0.35);
+    }
+  });
+  tile(T.DEEPSTONE, (s) => {
+    each((x, y, px, py) => {
+      const f = fbm(px, py, 4, 4, s) * 0.55 + fbm(px, py, 16, 1, s + 3) * 0.2 + rnd() * 0.25;
+      set(x, y, grain(add3(ramp(NP.deep, f), [2, 0, 6]), 4));
+    });
+    stoneCracks(5);
+    for (let k = 0; k < 14; k++) set(ri(N), ri(N), [96, 92, 110]);
+  });
+  tile(T.GRANITE, (s) => each((x, y, px, py) => {
+    const r = rnd();
+    let c;
+    if (r < 0.1) c = grain([48, 42, 44], 10);                     // dark mica
+    else if (r < 0.2) c = grain([224, 216, 210], 8);              // quartz
+    else c = grain(ramp(NP.granite, fbm(px, py, 6, 2, s) * 0.5 + rnd() * 0.5), 6);
+    if (fbm(px, py, 4, 2, s + 8) > 0.62) c = mix3(c, [196, 110, 96], 0.3); // feldspar patches
+    set(x, y, c);
+  }));
+  tile(T.LIMESTONE, (s) => {
+    strata(s, NP.lime, 4, 0.08);
+    for (let k = 0; k < 12; k++) {                      // pits
+      const x = ri(N), y = ri(N), w = 1 + ri(2);
+      for (let i = 0; i < w; i++) { scale(x + i, y, 0.78); scale(x + i, y + 1, 1.06); }
+    }
+    for (let k = 0; k < 4; k++) {                       // shell fragments
+      const x = ri(N), y = ri(N);
+      for (let i = -1; i <= 1; i++) tint(x + i, y - Math.abs(i), [236, 230, 214], 0.6);
+    }
+  });
+  tile(T.BASALT_SIDE, (s) => {
+    const tone = [0, 1, 2, 3, 4].map(() => 0.3 + rnd() * 0.35);
+    const cut = [0, 1, 2, 3, 4].map(() => ri(N));
+    each((x, y, px, py) => {
+      const col = Math.floor(x / 6.4), e = x - col * 6.4;
+      let f = tone[col] + (fbm(px, py, 4, 2, s, 16) - 0.5) * 0.25 + rnd() * 0.1;
+      if (e < 1) f = 0.04 + rnd() * 0.06;                 // joints between columns
+      else if (e < 2) f += 0.08;
+      else if (e > 5.4) f -= 0.08;
+      if (y === cut[col] && e >= 1) f = 0.08;             // cross joint
+      set(x, y, grain(ramp(NP.basalt, f), 4));
+    });
+  });
+  tile(T.BASALT_TOP, (s) => {
+    const pts = [];
+    for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) pts.push({ x: i * 8 + (j % 2) * 4 + rnd() * 1.5, y: j * 8 + rnd() * 1.5, t: 0.3 + rnd() * 0.35 });
+    each((x, y, px, py) => {
+      const [b, d1, d2] = voronoi(pts, px, py);
+      const e = d2 - d1;
+      let f = pts[b].t - d1 * 0.02 + (fbm(px, py, 8, 2, s) - 0.5) * 0.15 + rnd() * 0.08;
+      if (e < 1.1) f = 0.04 + rnd() * 0.05;
+      set(x, y, grain(ramp(NP.basalt, f), 4));
+    });
+  });
+  tile(T.MARBLE, (s) => {
+    each((x, y, px, py) => {
+      const w = fbm(px, py, 3, 3, s) * 9;
+      const v = Math.abs(Math.sin(px * 0.18 + py * 0.32 + w));
+      let c = ramp(NP.marble, fbm(px, py, 4, 2, s + 1) * 0.5 + rnd() * 0.15 + 0.3);
+      if (v < 0.07) c = mix3(c, [112, 116, 126], 0.65);
+      else if (v < 0.16) c = mix3(c, [160, 162, 170], 0.3);
+      set(x, y, grain(c, 3));
+    });
+    walk(ri(N), 0, 30, 0.4, 1, (x, y) => tint(x, y, [138, 136, 132], 0.45));
+  });
+  const sandstoneSide = (s, pal) => {
+    each((x, y, px, py) => {
+      const band = fbm(px, py, 1, 2, s, 6);
+      let f = 0.25 + band * 0.45 + rnd() * 0.12 + (fbm(px, py, 8, 1, s + 2) - 0.5) * 0.1;
+      if (y < 4) f += 0.15;                              // weathered top lip
+      if (y === 4 || y === N - 1) f -= 0.25;
+      set(x, y, grain(ramp(pal, f), 4));
+    });
+  };
+  const sandstoneTop = (s, pal) => {
+    each((x, y, px, py) => set(x, y, grain(ramp(pal, 0.45 + (fbm(px, py, 4, 2, s) - 0.5) * 0.4 + rnd() * 0.18), 4)));
+    each((x, y) => { const e = Math.min(x, y, N - 1 - x, N - 1 - y); if (e === 0) scale(x, y, 0.82); else if (e === 1) scale(x, y, 1.05); });
+  };
+  tile(T.SANDSTONE_SIDE, (s) => sandstoneSide(s, NP.sandstone));
+  tile(T.SANDSTONE_TOP, (s) => sandstoneTop(s, NP.sandstone));
+  tile(T.RED_SANDSTONE_SIDE, (s) => sandstoneSide(s, NP.redSandstone));
+  tile(T.RED_SANDSTONE_TOP, (s) => sandstoneTop(s, NP.redSandstone));
+
+  // Earth.
+  tile(T.COARSE_DIRT, (s) => {
+    dirt(s);
+    for (let k = 0; k < 34; k++) {                      // gravel bits
+      const x = ri(N), y = ri(N), c = ramp(P.gravel, 0.3 + rnd() * 0.6);
+      set(x, y, grain(c, 10)); if (rnd() < 0.5) set(x + 1, y, grain(c, 10));
+      scale(x, y + 1, 0.75);
+    }
+  });
+  tile(T.MUD, (s) => {
+    each((x, y, px, py) => set(x, y, grain(ramp(NP.mud, fbm(px, py, 3, 3, s) * 0.7 + rnd() * 0.15), 3)));
+    for (let k = 0; k < 8; k++) {                       // wet sheen
+      const x = ri(N), y = ri(N), len = 2 + ri(5);
+      for (let i = 0; i < len; i++) tint(x + i, y, [138, 124, 110], 0.4 * Math.sin((i + 0.5) / len * Math.PI));
+    }
+    for (let k = 0; k < 6; k++) { const x = ri(N), y = ri(N); scale(x, y, 0.7); scale(x + 1, y, 0.8); }
+  });
+  tile(T.CLAY, (s) => clay([[124, 130, 142], [140, 146, 158], [154, 160, 172], [168, 174, 186]], s));
+  tile(T.BLACK_SAND, (s) => sandy(s, NP.blackSand, 12));
+  tile(T.PACKED_ICE, (s) => {
+    each((x, y, px, py) => set(x, y, grain(ramp(NP.packed, fbm(px, py, 3, 3, s) * 0.6 + rnd() * 0.1 + 0.1), 3)));
+    for (let k = 0; k < 9; k++) {
+      const dx = (rnd() - 0.5) * 2, dy = (rnd() - 0.5) * 2;
+      walk(ri(N), ri(N), 5 + ri(9), dx, dy, (x, y) => tint(x, y, [214, 230, 246], 0.55));
+    }
+    for (let k = 0; k < 6; k++) { const x = ri(N), y = ri(N); for (let i = 0; i < 3; i++) tint(x + i, y + i, [70, 100, 150], 0.35); }
+  });
+  tile(T.SALT_BLOCK, (s) => {
+    const pts = Array.from({ length: 9 }, () => ({ x: rnd() * N, y: rnd() * N, t: 0.4 + rnd() * 0.4 }));
+    each((x, y, px, py) => {
+      const [b, d1, d2] = voronoi(pts, px, py);
+      let f = pts[b].t + (fbm(px, py, 8, 2, s) - 0.5) * 0.2 + rnd() * 0.12;
+      if (d2 - d1 < 1.2) f -= 0.35;                      // crust ridges
+      else if (d2 - d1 < 2.2) f += 0.12;
+      set(x, y, grain(add3(ramp(NP.salt, f), [4, 0, 0]), 3));
+    });
+    for (let k = 0; k < 10; k++) set(ri(N), ri(N), [255, 255, 255]);
+  });
+  tile(T.MOSS, (s) => {
+    each((x, y, px, py) => set(x, y, grain(ramp(NP.moss, fbm(px, py, 6, 3, s) * 0.6 + rnd() * 0.3), 5)));
+    for (let k = 0; k < 70; k++) { const x = ri(N), y = ri(N); set(x, y, grain(ramp(NP.moss, 0.85 + rnd() * 0.15), 5)); scale(x, y + 1, 0.8); }
+  });
+  tile(T.ASH, (s) => {
+    each((x, y, px, py) => set(x, y, grain(ramp(NP.ash, fbm(px, py, 4, 2, s) * 0.5 + rnd() * 0.35 + 0.1), 4)));
+    for (let k = 0; k < 26; k++) set(ri(N), ri(N), grain([36, 32, 30], 8));
+    for (let k = 0; k < 4; k++) set(ri(N), ri(N), [176, 84, 40]);
+  });
+  tile(T.MAGMA, (s) => {
+    const pts = Array.from({ length: 10 }, () => ({ x: rnd() * N, y: rnd() * N, t: rnd() }));
+    each((x, y, px, py) => {
+      const qx = px + (fbm(px, py, 4, 2, s) - 0.5) * 4, qy = py + (fbm(px, py, 4, 2, s + 1) - 0.5) * 4;
+      const [b, d1, d2] = voronoi(pts, qx, qy);
+      const e = d2 - d1;
+      if (e < 2.2) { set(x, y, ramp(NP.glow, clamp(1 - e / 2.2) * 0.85 + rnd() * 0.1)); return; }
+      set(x, y, grain(ramp(NP.magmaRock, pts[b].t * 0.4 + fbm(px, py, 8, 2, s + 2) * 0.4 + rnd() * 0.2), 5));
+    });
+  });
+
+  // Wood.
+  tile(T.REDWOOD_SIDE, (s) => ridged(s, NP.redwood, 9, 1.2));
+  tile(T.REDWOOD_TOP, (s) => endRings(s, NP.redwoodEnd, NP.redwood, 2.1));
+  tile(T.REDWOOD_LEAVES, (s) => leaves(s, neutralPal([[28, 52, 36], [38, 68, 46], [50, 84, 56], [64, 100, 66], [82, 118, 80]]), 0.16, true));
+  tile(T.ACACIA_SIDE, (s) => {
+    ridged(s, NP.acacia, 5, 0.7);
+    for (let k = 0; k < 6; k++) walk(ri(N), ri(N), 6 + ri(8), (rnd() - 0.5) * 0.3, 1, (x, y) => tint(x, y, [176, 92, 44], 0.7));
+  });
+  tile(T.ACACIA_TOP, (s) => endRings(s, NP.acaciaEnd, NP.acacia, 1.6));
+  tile(T.ACACIA_LEAVES, (s) => leaves(s, neutralPal([[52, 74, 30], [68, 92, 38], [86, 110, 48], [104, 128, 60], [124, 144, 74]]), 0.3, false));
+  tile(T.PALM_SIDE, (s) => {
+    each((x, y, px, py) => {
+      const r = y % 8, f = 0.25 + (r / 8) * 0.5 + (fbm(px, py, 6, 2, s, 4) - 0.5) * 0.25 + rnd() * 0.1;
+      set(x, y, grain(ramp(NP.palm, r === 7 ? 0.05 : f), 4));
+    });
+    for (let b = 0; b < 4; b++) for (let x = 0; x < N; x += 4) put(x + (b % 2) * 2, b * 8 + 3, grain(ramp(NP.palm, 0.15), 4));
+  });
+  tile(T.PALM_TOP, (s) => endRings(s, NP.palmEnd, NP.palm, 1.2));
+  tile(T.PALM_LEAVES, (s) => leaves(s, neutralPal([[44, 74, 32], [58, 94, 40], [74, 114, 50], [92, 132, 62], [114, 150, 78]]), 0.34, true));
+  tile(T.MANGROVE_SIDE, (s) => {
+    each((x, y, px, py) => {
+      const r = 1 - Math.abs(fbm(px + py * 0.35, py, 7, 3, s, 3) * 2 - 1);
+      set(x, y, grain(ramp(NP.mangrove, Math.pow(r, 1.6) * 0.85 + rnd() * 0.15), 5));
+    });
+    for (let k = 0; k < 7; k++) walk(ri(N), ri(N), 8 + ri(10), 0.35, 1, (x, y) => { scale(x, y, 0.7); scale(x + 1, y, 1.08); });
+    for (let k = 0; k < 8; k++) { const x = ri(N), y = ri(N); tint(x, y, [176, 140, 110], 0.6); tint(x + 1, y, [176, 140, 110], 0.4); }
+  });
+  tile(T.MANGROVE_TOP, (s) => endRings(s, NP.mangroveEnd, NP.mangrove, 1.8));
+  tile(T.MANGROVE_LEAVES, (s) => leaves(s, neutralPal([[34, 60, 30], [46, 78, 38], [60, 96, 46], [78, 114, 58], [98, 132, 72]]), 0.18, false));
+  tile(T.MAPLE_SIDE, (s) => {
+    ridged(s, NP.maple, 4, 0.5);
+    for (let k = 0; k < 10; k++) { const x = ri(N), y = ri(N); for (let i = 0; i < 3; i++) tint(x + i, y, [60, 50, 44], 0.6); }
+  });
+  tile(T.MAPLE_TOP, (s) => endRings(s, NP.mapleEnd, NP.maple, 1.5));
+  tile(T.MAPLE_LEAVES, (s) => leaves(s, NP.amber, 0.24, false));
+  tile(T.GLOWCAP_STEM, (s) => ridged(s, NP.stem, 7, 0.4));
+  tile(T.GLOWCAP_STEM_TOP, (s) => endRings(s, NP.stem, NP.stem, 0.9));
+  tile(T.GLOWCAP_CAP, (s) => {
+    each((x, y, px, py) => set(x, y, grain(ramp(NP.cap, fbm(px, py, 4, 3, s) * 0.55 + rnd() * 0.12 + 0.1), 4)));
+    for (let k = 0; k < 9; k++) {
+      const cx = ri(N), cy = ri(N), r = 1.2 + rnd() * 1.8;
+      for (let y = -3; y <= 3; y++) for (let x = -3; x <= 3; x++) {
+        const d = Math.hypot(x, y);
+        if (d < r) set(cx + x, cy + y, ramp(NP.cap, 0.8 + (1 - d / r) * 0.2));
+        else if (d < r + 1) tint(cx + x, cy + y, [120, 220, 210], 0.3);
+      }
+    }
+  });
+  tile(T.PETRIFIED_SIDE, (s) => {
+    ridged(s, NP.petrified, 7, 1.4);
+    each((x, y, px, py) => {
+      const b = fbm(px, py, 1, 2, s + 5, 4);
+      if (b > 0.55) tint(x, y, [158, 84, 48], Math.min(0.6, (b - 0.55) * 2.4));      // rust banding
+      else if (b < 0.42) tint(x, y, [204, 186, 146], Math.min(0.55, (0.42 - b) * 2.4)); // pale silica
+      if (rnd() < 0.08) scale(x, y, rnd() < 0.5 ? 0.8 : 1.15);                         // stony grit
+    });
+    for (let k = 0; k < 3; k++) {                        // cross fractures, as in stone
+      const y0 = ri(N);
+      walk(0, y0, N, 1, 0.1, (x, y) => { scale(x, y, 0.62); scale(x, y + 1, 1.1); });
+    }
+  });
+  tile(T.PETRIFIED_TOP, (s) => endRings(s, NP.agate, NP.petrified, 2.4));
+  tile(T.FOSSIL_STONE, (s) => {
+    stone(s);
+    const cx = 15, cy = 15;                              // a coiled shell
+    for (let t = 0; t < 26; t += 0.08) {
+      const r = 1 + t * 0.42, a = t * 0.95;
+      const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+      put(Math.round(x), Math.round(y), grain(ramp(P.bone, 0.45 + rnd() * 0.3), 6));
+      if (Math.round(t * 2) % 5 === 0) put(Math.round(x + Math.cos(a)), Math.round(y + Math.sin(a)), grain(ramp(P.bone, 0.3), 6));
+    }
+    for (let i = 0; i < 4; i++) for (let x = 0; x < 3; x++) put(24 + x + i, 26 + i * 1, grain(ramp(P.bone, 0.55), 6)); // bone chip
+  });
+
+  // Crystals.
+  tile(T.SKYGLASS_CRYSTAL, () => crystals(NP.sky, [[16, 31, 3.2, 26, 0], [9, 31, 2.4, 17, -0.18], [23, 31, 2.6, 19, 0.2], [5, 31, 1.6, 9, -0.3], [27, 31, 1.6, 11, 0.3]]));
+  tile(T.CAVE_CRYSTAL, () => crystals(NP.caveCrystal, [[14, 31, 3, 22, -0.08], [21, 31, 2.6, 27, 0.12], [7, 31, 2.2, 14, -0.25], [27, 31, 1.6, 9, 0.35]]));
+
+  // Coral.
+  tile(T.CORAL_ROSE, (s) => each((x, y, px, py) => {                 // meandering ridges
+    const w = fbm(px, py, 3, 2, s) * 10;
+    const v = (Math.sin((px + py * 0.5) * 0.9 + w) + 1) / 2;
+    set(x, y, grain(ramp(NP.rose, v * 0.7 + rnd() * 0.15 + 0.05), 4));
+  }));
+  tile(T.CORAL_AZURE, (s) => {
+    each((x, y, px, py) => set(x, y, grain(ramp(NP.azure, fbm(px, py, 4, 2, s) * 0.4 + rnd() * 0.15 + 0.2), 4)));
+    for (let j = 0; j < 6; j++) for (let i = 0; i < 6; i++) {                // polyp cups
+      const cx = Math.round(i * 5.33 + (j % 2) * 2.6 + rnd() * 2), cy = Math.round(j * 5.33 + rnd() * 2);
+      const r = 1.4 + rnd() * 1.1;
+      for (let y = -3; y <= 3; y++) for (let x = -3; x <= 3; x++) {
+        const d = Math.hypot(x, y);
+        if (d < r - 0.9) set(cx + x, cy + y, grain(ramp(NP.azure, 0.08), 4));
+        else if (d < r) tint(cx + x, cy + y, ramp(NP.azure, 0.95), 0.55);
+      }
+    }
+  });
+  tile(T.CORAL_GOLD, (s) => {
+    const pts = Array.from({ length: 22 }, () => ({ x: rnd() * N, y: rnd() * N }));
+    each((x, y, px, py) => {
+      const [, d1] = voronoi(pts, px, py);
+      const f = d1 < 1.3 ? 0.05 : 0.4 + clamp(d1 / 5) * 0.45 + (fbm(px, py, 8, 2, s) - 0.5) * 0.2;
+      set(x, y, grain(ramp(NP.gold, f + rnd() * 0.08), 4));
+    });
+  });
+
+  // Plants.
+  const grassN = neutralPal(P.grass);
+  tile(T.FERN, () => {
+    clear();
+    for (const [x0, ang, len] of [[16, -1.57, 26], [14, -2.2, 18], [18, -0.95, 19], [15, -2.6, 13], [17, -0.5, 12]]) {
+      let x = x0, y = N - 1, a = ang;
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        put(Math.round(x), Math.round(y), grain(ramp(grassN, 0.2 + t * 0.3), 4));
+        if (i > 2 && i % 2 === 0) {                     // leaflets either side
+          const w = Math.round(4 * Math.sin(t * Math.PI) + 1);
+          for (const sd of [-1, 1]) for (let k = 1; k <= w; k++) {
+            put(Math.round(x + Math.cos(a + sd * 1.3) * k), Math.round(y + Math.sin(a + sd * 1.3) * k), grain(ramp(grassN, 0.35 + t * 0.4 + k * 0.03), 5));
+          }
+        }
+        x += Math.cos(a); y += Math.sin(a); a += (a < -1.57 ? -1 : 1) * 0.035;
+      }
+    }
+  });
+  tile(T.REEDS, () => {
+    clear();
+    for (const [x0, h, head] of [[8, 28, true], [13, 22, false], [17, 30, true], [22, 25, true], [26, 18, false]]) {
+      for (let k = 0; k < h; k++) put(x0 + (k > h * 0.7 ? 1 : 0), N - 1 - k, grain(ramp(NP.reed, 0.2 + (k / h) * 0.6), 4));
+      if (head) for (let k = h - 9; k < h - 3; k++) for (let x = 0; x < 3; x++) put(x0 + x, N - 1 - k, grain(ramp(NP.cattail, 0.3 + (2 - x) * 0.2 + rnd() * 0.1), 5));
+    }
+    for (let k = 0; k < 4; k++) {                       // long leaves
+      let x = 6 + ri(20), y = N - 1;
+      const dir = rnd() < 0.5 ? -1 : 1;
+      for (let i = 0; i < 18; i++) { put(Math.round(x), y, grain(ramp(NP.reed, 0.4 + i * 0.02), 4)); y--; x += dir * i * 0.03; }
+    }
+  });
+  tile(T.SHRUB, () => {
+    clear();
+    for (let k = 0; k < 5; k++) {                       // twigs
+      let x = 16 + (rnd() - 0.5) * 3, y = N - 1;
+      const a = -Math.PI / 2 + (k - 2) * 0.4;
+      for (let i = 0; i < 10; i++) { put(Math.round(x), Math.round(y), grain([84, 64, 44], 8)); x += Math.cos(a); y += Math.sin(a); }
+    }
+    for (let k = 0; k < 120; k++) {                     // leaf clumps
+      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 11;
+      const x = 16 + Math.cos(a) * r * 1.2, y = 17 + Math.sin(a) * r * 0.8;
+      const f = 0.25 + (17 - y) * 0.03 + rnd() * 0.3;
+      put(Math.round(x), Math.round(y), grain(ramp(grassN, f), 5));
+      put(Math.round(x) + 1, Math.round(y), grain(ramp(grassN, f - 0.1), 5));
+    }
+  });
+  tile(T.DRY_GRASS, () => {
+    clear();
+    for (let b = 0; b < 18; b++) {
+      let x = 3 + rnd() * 26;
+      const h = 8 + ri(16), lean = (rnd() - 0.5) * 1.4;
+      for (let k = 0; k < h; k++) {
+        const t = k / h;
+        put(Math.round(x), N - 1 - k, grain(ramp(NP.straw, 0.15 + t * 0.7 + rnd() * 0.1), 6));
+        x += lean * t * t;
+      }
+    }
+  });
+  tile(T.FLOWER_BLUE, () => flower([[34, 52, 120], [50, 78, 162], [78, 112, 198], [124, 156, 226]], [[200, 190, 120], [226, 216, 150], [244, 236, 186]], 5));
+  tile(T.FLOWER_WHITE, () => flower([[176, 178, 180], [204, 206, 208], [228, 228, 230], [248, 248, 250]], [[176, 134, 40], [208, 170, 60], [232, 200, 96]], 10));
+  tile(T.FLOWER_VIOLET, () => flower([[70, 30, 96], [100, 46, 132], [132, 70, 168], [170, 112, 202]], [[40, 26, 30], [62, 40, 44], [86, 58, 60]], 4));
+  tile(T.FLOWER_ORANGE, () => flower([[150, 60, 18], [196, 88, 26], [226, 124, 44], [242, 164, 84]], [[96, 30, 22], [130, 46, 30], [160, 70, 44]], 7));
+  tile(T.MUSHROOM_TAN, () => { clear(); mushroom(15, 31, 8, 8, 7, NP.tan, NP.stem, 0); mushroom(24, 31, 4, 4, 4, NP.tan, NP.stem, 0); });
+  tile(T.MUSHROOM_SPOTTED, () => { clear(); mushroom(16, 31, 9, 9, 8, NP.plum, NP.stem, 9); });
+  tile(T.GLOWSHROOM, () => {
+    clear();
+    mushroom(10, 31, 7, 4, 4, NP.cap, NP.stem, 0); mushroom(19, 31, 11, 5, 5, NP.cap, NP.stem, 0); mushroom(26, 31, 4, 3, 3, NP.cap, NP.stem, 0);
+    each((x, y) => { const c = get(x, y); if (c[3] && c[2] > c[0] + 40) set(x, y, mix3(c, [200, 255, 244], 0.25)); });
+  });
+  tile(T.CAVE_MOSS_TUFT, () => {
+    clear();
+    for (let b = 0; b < 40; b++) {
+      let x = 2 + rnd() * 28;
+      const h = 3 + ri(9), lean = (rnd() - 0.5) * 0.8;
+      for (let k = 0; k < h; k++) {
+        put(Math.round(x), N - 1 - k, grain(ramp(NP.caveMoss, 0.15 + (k / h) * 0.7 + rnd() * 0.1), 5));
+        x += lean * 0.3;
+      }
+    }
+  });
+
   // Tiles supplied by mods: 32x32 RGBA pixel arrays keyed by tile index.
   for (const [i, px] of EXTRA_TILES) {
     const tx = tileX(i), ty = tileY(i);
@@ -772,13 +1222,17 @@ function buildMips(level0) {
 }
 
 // ---------- Icons ----------
-function tileCanvas(atlas, tile, shade) {
+// Icons are drawn from the atlas, where grass and leaves are neutral grey-green, so they get a
+// fixed biome colour: the Plains grass and the Forest leaf.
+export const ICON_TINT = Object.freeze({ grass: BIOMES[BIOME.PLAINS].grass, leaf: BIOMES[BIOME.FOREST].leaf });
+function tileCanvas(atlas, tile, shade, tint) {
   const c = document.createElement('canvas');
   c.width = c.height = N;
   const g = c.getContext('2d');
   const src = atlas.getContext('2d').getImageData(tileX(tile), tileY(tile), N, N);
+  const m = ICON_TINT[tint] || [255, 255, 255];
   for (let i = 0; i < src.data.length; i += 4) {
-    src.data[i] *= shade; src.data[i + 1] *= shade; src.data[i + 2] *= shade;
+    src.data[i] *= shade * m[0] / 255; src.data[i + 1] *= shade * m[1] / 255; src.data[i + 2] *= shade * m[2] / 255;
   }
   g.putImageData(src, 0, 0);
   return c;
@@ -795,16 +1249,17 @@ export function itemIcon(atlas, id, size = 64) {
   if (isBlockId(id) && (BLOCKS[id].shape === 'cube' || BLOCKS[id].shape === 'fluid')) {
     const def = BLOCKS[id];
     const s = size, k = s / 2 / N;
-    const face = (tile, shade, a, b, cc, dd, e, f) => {
+    const face = (tile, shade, a, b, cc, dd, e, f, tint) => {
       g.setTransform(a, b, cc, dd, e, f);
-      g.drawImage(tileCanvas(atlas, tile, shade), 0, 0);
+      g.drawImage(tileCanvas(atlas, tile, shade, tint), 0, 0);
     };
-    face(def.side, 0.74, k, k / 2, 0, k, 0, s / 4);
-    face(def.side, 0.56, k, -k / 2, 0, k, s / 2, s / 2);
-    face(def.top, 1.0, k, -k / 2, k, k / 2, 0, s / 4);
+    // Grass tints its top only; leaves tint every face.
+    face(def.side, 0.74, k, k / 2, 0, k, 0, s / 4, def.tint === 'leaf' ? 'leaf' : undefined);
+    face(def.side, 0.56, k, -k / 2, 0, k, s / 2, s / 2, def.tint === 'leaf' ? 'leaf' : undefined);
+    face(def.top, 1.0, k, -k / 2, k, k / 2, 0, s / 4, def.tint);
   } else {
     const tile = isBlockId(id) ? BLOCKS[id].side : ITEMS[id].tile;
-    g.drawImage(tileCanvas(atlas, tile, 1), 0, 0, size, size);
+    g.drawImage(tileCanvas(atlas, tile, 1, isBlockId(id) ? BLOCKS[id].tint : undefined), 0, 0, size, size);
   }
   const url = c.toDataURL();
   iconCache.set(id, url);

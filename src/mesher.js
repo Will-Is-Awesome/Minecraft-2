@@ -1,20 +1,24 @@
 // Turns one 16-block section of a chunk into vertex arrays with smooth lighting,
 // ambient occlusion, cross-shaped plants, torches and variable-height water.
-// Vertex layout (9 floats): x y z  u v  shade  sky block  anim
+// Vertex layout (12 floats): x y z  u v  shade  sky block  anim  r g b (biome tint, 1 = none)
 //
 // packSection copies a section and a one-block border into flat arrays (main
 // thread, reads the World). buildSectionMesh is pure: it reads only its
 // arguments, so a worker can run it with a structured clone of the block defs.
 import { CS, SH, WH, idx } from './consts.js';
 import { tileU, tileV } from './textures.js';
-import { BLOCKS, B, OPAQUE, OCCLUDES, LIGHT_OP, BLOCK_ID_LIMIT, waterLevel } from './blocks.js';
+import { BLOCKS, B, OPAQUE, OCCLUDES, LIGHT_OP, EMIT, BLOCK_ID_LIMIT, waterLevel } from './blocks.js';
+
+const ZERO_EMIT = new Uint8Array(BLOCK_ID_LIMIT);
 
 const PW = SH + 2; // 18: the section plus a border on each side
 const P = new Uint16Array(PW * PW * PW); // block ids
 const L = new Uint8Array(PW * PW * PW);  // sky << 4 | block light
+const G = new Uint16Array(PW * PW);     // grass tint per column (RGB565), border included
+const F = new Uint16Array(PW * PW);     // leaf tint per column
 const pi = (x, y, z) => ((y + 1) * PW + (z + 1)) * PW + (x + 1);
 const DY = PW * PW, DZ = PW;
-export const STRIDE = 9;
+export const STRIDE = 12;
 
 // Each corner: [x, y, z, u, v]  (v = 0 is the top of the texture)
 const FACES = [
@@ -84,7 +88,7 @@ function torch(out, t, wx, y, wz, sk, attach) {
     }
   }
 }
-const vert = (out, x, y, z, u, v, s, sk, bl, an) => out.push(x, y, z, u, v, s, sk, bl, an);
+const vert = (out, x, y, z, u, v, s, sk, bl, an, r = 1, g = 1, b = 1) => out.push(x, y, z, u, v, s, sk, bl, an, r, g, b);
 
 // Shapes, as numbers so the defs clone cheaply.
 const SHAPE = { none: 0, cube: 1, cross: 2, torch: 3, wallTorch: 4, fluid: 5 };
@@ -99,7 +103,8 @@ export function blockDefsForMesher() {
   const d = {
     shape: new Uint8Array(n), top: new Uint16Array(n), side: new Uint16Array(n), bottom: new Uint16Array(n),
     opaque: new Uint8Array(n), occludes: new Uint8Array(n), lightOp: new Uint8Array(n), cutout: new Uint8Array(n),
-    attachX: new Int8Array(n), attachZ: new Int8Array(n), level: new Uint8Array(n),
+    attachX: new Int8Array(n), attachZ: new Int8Array(n), level: new Uint8Array(n), tint: new Uint8Array(n),
+    emit: new Uint8Array(n),
   };
   for (let id = 0; id < n; id++) {
     const b = BLOCKS[id];
@@ -113,6 +118,8 @@ export function blockDefsForMesher() {
     d.cutout[id] = b.cutout ? 1 : 0;
     if (b.attach) { d.attachX[id] = b.attach[0]; d.attachZ[id] = b.attach[1]; }
     d.level[id] = waterLevel(id);
+    d.tint[id] = b.tint === 'grass' ? 1 : b.tint === 'leaf' ? 2 : 0;
+    d.emit[id] = EMIT[id];
   }
   return d;
 }
@@ -121,12 +128,21 @@ export function blockDefsForMesher() {
  * Copies section `sy` of chunk (cx, cz) and a one-block border from its 26
  * neighbours into 18³ arrays (reused between calls). Missing chunks read as
  * stone in the dark, below the world is bedrock, above it is sky-lit air.
+ * Also copies the grass and leaf tints of the 18 x 18 columns (G, F; a missing
+ * neighbour reads as the centre chunk's nearest edge column).
  * Returns null when the section is all air: it has nothing to draw.
  */
 export function packSection(world, cx, sy, cz) {
   const self = world.getChunk(cx, cz);
   if (!self || self.blocks.uniform(sy) === B.AIR) return null;
   const oy = sy * SH;
+  for (let z = -1; z <= CS; z++) for (let x = -1; x <= CS; x++) {
+    const ch = world.getChunk(cx + (x < 0 ? -1 : x >= CS ? 1 : 0), cz + (z < 0 ? -1 : z >= CS ? 1 : 0)) || self;
+    const lx = ch === self ? Math.min(CS - 1, Math.max(0, x)) : (x + CS) % CS, lz = ch === self ? Math.min(CS - 1, Math.max(0, z)) : (z + CS) % CS;
+    const q = (z + 1) * PW + (x + 1);
+    G[q] = ch.grassTint[lz * CS + lx];
+    F[q] = ch.leafTint[lz * CS + lx];
+  }
   for (let ncz = 0; ncz < 3; ncz++) for (let ncx = 0; ncx < 3; ncx++) {
     const ch = world.getChunk(cx + ncx - 1, cz + ncz - 1);
     // The part of this neighbour inside the padded box, in section-local coordinates.
@@ -155,7 +171,7 @@ export function packSection(world, cx, sy, cz) {
       }
     }
   }
-  return { P, L };
+  return { P, L, G, F };
 }
 
 /**
@@ -163,11 +179,25 @@ export function packSection(world, cx, sy, cz) {
  * arguments. (ox, oy, oz) is the section's world origin; defs comes from
  * blockDefsForMesher().
  */
-export function buildSectionMesh(P, L, ox, oy, oz, defs) {
+export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
+  const { tint: TNT } = defs;
+  const tc = [1, 1, 1];
+  // The tint at a column corner: the average of the four columns touching it. cx, cz are 0/1
+  // (the corner's side of the block); with no tint arrays the result is white.
+  const cornerTint = (T, x, z, cx, cz) => {
+    if (!T) { tc[0] = tc[1] = tc[2] = 1; return; }
+    const q = (z + cz) * PW + (x + cx); // column (x + cx - 1, z + cz - 1) in the padded grid
+    let r = 0, g = 0, b = 0;
+    for (const t of [T[q], T[q + 1], T[q + PW], T[q + PW + 1]]) { r += (t >> 11) & 31; g += (t >> 5) & 63; b += t & 31; }
+    tc[0] = r / 124; tc[1] = g / 252; tc[2] = b / 124;
+  };
   const { shape: SHP, opaque: OPQ, occludes: OCC, lightOp: LOP, cutout: CUT, level: LVL } = defs;
+  // A glowing block's own faces are lit at least by its own light, whatever lies beside them.
+  const EMT = defs.emit || ZERO_EMIT;
   const solid = [];
   const water = [];
   const sky = [0, 0, 0, 0], blk = [0, 0, 0, 0], shade = [0, 0, 0, 0], aos = [0, 0, 0, 0];
+  const tr = [1, 1, 1, 1], tg = [1, 1, 1, 1], tb = [1, 1, 1, 1];
 
   for (let y = 0; y < SH; y++) for (let z = 0; z < CS; z++) for (let x = 0; x < CS; x++) {
     const p = pi(x, y, z);
@@ -178,14 +208,17 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs) {
 
     if (shape === CROSS) {
       const l = L[p];
-      const sk = (l >> 4) / 15, bl = (l & 15) / 15;
+      const sk = (l >> 4) / 15, bl = Math.max(l & 15, EMT[id]) / 15;
       const t = defs.side[id];
+      // Plants take their own column's tint on every quad.
+      const tk = TNT[id], T = tk === 1 ? G : tk === 2 ? F : null, tv = T ? T[(z + 1) * PW + (x + 1)] : 0xffff;
+      const cr = T ? ((tv >> 11) & 31) / 31 : 1, cg = T ? ((tv >> 5) & 63) / 63 : 1, cb = T ? (tv & 31) / 31 : 1;
       const quads = [[0.15, 0.15, 0.85, 0.85], [0.15, 0.85, 0.85, 0.15]];
       for (const [ax, az, bx, bz] of quads) {
         const c = [[ax, 1, az, 0, 0], [bx, 1, bz, 16, 0], [bx, 0, bz, 16, 16], [ax, 0, az, 0, 16]];
         for (const k of QUAD) {
           const q = c[k];
-          vert(solid, wx + q[0], wy + q[1], wz + q[2], uvx(t, q[3] ? 16 - EPS : EPS), uvy(t, q[4] ? 16 - EPS : EPS), 0.95, sk, bl, q[1] ? 3 : 0);
+          vert(solid, wx + q[0], wy + q[1], wz + q[2], uvx(t, q[3] ? 16 - EPS : EPS), uvy(t, q[4] ? 16 - EPS : EPS), 0.95, sk, bl, q[1] ? 3 : 0, cr, cg, cb);
         }
       }
       continue;
@@ -225,12 +258,16 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs) {
     // Cubes
     const cutout = CUT[id];
     const anim = cutout ? 2 : 0;
+    const tk = TNT[id];
+    const TA = tk === 1 ? G : tk === 2 ? F : null;
+    const glow = EMT[id];
     for (let fi = 0; fi < 6; fi++) {
       const f = FACES[fi];
       const nb = P[p + f.nd];
       if (OPQ[nb] || (nb === id && !cutout)) continue;
       const tile = fi === 2 ? defs.top[id] : fi === 3 ? defs.bottom[id] : defs.side[id];
       const pn = p + f.nd;
+      const tinted = TA && (tk === 2 || fi === 2); // grass: the top face only
       for (let k = 0; k < 4; k++) {
         const o = f.ao[k];
         const a1 = p + o[0], a2 = p + o[1], a3 = p + o[2];
@@ -244,15 +281,16 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs) {
         if (!(s1 && s2)) add(a3);
         if (!n) { const l = L[pn]; ss = l >> 4; sb = l & 15; n = 1; }
         sky[k] = ss / n / 15;
-        blk[k] = sb / n / 15;
+        blk[k] = Math.max(sb / n, glow) / 15;
         shade[k] = f.s * AO_CURVE[ao];
+        if (tinted) { cornerTint(TA, x, z, f.c[k][0], f.c[k][2]); tr[k] = tc[0]; tg[k] = tc[1]; tb[k] = tc[2]; } else { tr[k] = tg[k] = tb[k] = 1; }
       }
       const order = aos[0] + aos[2] < aos[1] + aos[3] ? QUAD_FLIP : QUAD;
       for (let q = 0; q < 6; q++) {
         const k = order[q];
         const c = f.c[k];
         vert(solid, wx + c[0], wy + c[1], wz + c[2],
-          uvx(tile, c[3] ? 16 - EPS : EPS), uvy(tile, c[4] ? 16 - EPS : EPS), shade[k], sky[k], blk[k], anim);
+          uvx(tile, c[3] ? 16 - EPS : EPS), uvy(tile, c[4] ? 16 - EPS : EPS), shade[k], sky[k], blk[k], anim, tr[k], tg[k], tb[k]);
       }
     }
   }

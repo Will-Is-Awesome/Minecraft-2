@@ -5,20 +5,23 @@
 //   - entrypoints.content: a JSON file with { blocks, items, recipes, ores }
 //   - entrypoints.main:    an ES module exporting `default` or `init`, called with the API
 // Full documentation: the Minecraft-2-Modding-Support repository (docs/api.md).
-import { B, BLOCKS, FLOW_BASE, defineBlock, refreshBlockTables, isBlockId, HIGH_BLOCK_IDS } from './blocks.js';
+import { B, BLOCKS, FLOW_BASE, defineBlock, refreshBlockTables, isBlockId, MOD_HIGH_BLOCK_IDS, VANILLA_TILES } from './blocks.js';
 import { I, ITEMS, RECIPES, CREATIVE_ITEMS } from './items.js';
-import { EXTRA_ORES, GEN_HOOKS, BIOME_NAMES } from './world.js';
+import { EXTRA_ORES, GEN_HOOKS } from './world.js';
+import { BIOME_KEYS } from './biomes.js';
 import { blockDrops } from './blocks.js';
 import { EXTRA_TILES, TILE, MAX_TILE } from './textures.js';
 import { modStoreKey } from './worlds.js';
 
 export const MOD_API_VERSION = '1.2.0';
 
-// Ids handed to mods, in order. Blocks: 64..255, then 16384..65535 (the world stores 16-bit
+// Ids handed to mods, in order. Blocks: 64..255, then 24576..65535 (the world stores 16-bit
 // block ids). Items: 1024..16383, then 65536 and up. Textures: the rest of the atlas.
-const BLOCK_IDS = [{ first: 64, last: 255 }, HIGH_BLOCK_IDS];
+// Mods' high block ids start above the game's own (VANILLA_HIGH). A saved id that is no
+// longer in these ranges (say one inside VANILLA_HIGH from snapshot 1) gets a fresh id.
+const BLOCK_IDS = [{ first: 64, last: 255 }, MOD_HIGH_BLOCK_IDS];
 const ITEM_IDS = [{ first: 1024, last: 16383 }, { first: 65536, last: 2 ** 31 - 1 }];
-const TILES = { first: 112, last: MAX_TILE };
+const TILES = { first: VANILLA_TILES.last + 1, last: MAX_TILE }; // after the game's own tiles
 const ID_KEY = 'blockhaven-mod-ids-v2';
 const KEY_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const TOOLS = ['pickaxe', 'axe', 'shovel', 'sword'];
@@ -330,7 +333,7 @@ function createApi(mod, base, pending) {
       dropItem: (x, y, z, ref, count = 1) => need().entities.spawnItem(resolve(ref), count | 0, x, y, z),
       /** Height of the highest solid block in a column. */
       topY: (x, z) => need().world.topSolidY(fl(x), fl(z)),
-      /** Biome name: ocean, plains, forest, birch_forest, taiga, tundra, desert, badlands, mountains. */
+      /** Biome key, one of the 31 in BIOME_KEYS (biomes.js): ocean, plains, forest, ..., skyreach. */
       biome: (x, z) => biomeKey(need().world.biomeAt(fl(x), fl(z))),
       light: (x, y, z) => need().world.getLight(fl(x), fl(y), fl(z)),
       /** Time of day, 0..1: 0 = sunrise, 0.25 = noon, 0.5 = sunset, 0.75 = midnight. */
@@ -430,7 +433,7 @@ function resolve(ref) {
   throw new Error(`Unknown block/item "${ref}"`);
 }
 
-const biomeKey = (b) => (BIOME_NAMES[b] || 'plains').toLowerCase().replace(/ /g, '_');
+const biomeKey = (b) => BIOME_KEYS[b] || 'plains';
 function nameOf(id) {
   for (const [k, v] of names) if (v === id) return k;
   for (const k in B) if (B[k] === id) return k;

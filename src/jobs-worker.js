@@ -1,7 +1,7 @@
 // Module worker for WorkerPool (workers.js). Messages:
-//   { type: 'init', seed, extraOres, defs }
-//   { type: 'gen', id, cx, cz }            -> { id, blocks, surf, ground, biome }
-//   { type: 'mesh', id, P, L, ox, oy, oz } -> { id, solid, water }
+//   { type: 'init', seed, extraOres, defs, settings }   (settings: the world's generation settings)
+//   { type: 'gen', id, cx, cz }            -> { id, blocks, surf, ground, biome, grassTint, leafTint }
+//   { type: 'mesh', id, P, L, G, F, ox, oy, oz } -> { id, solid, water }
 // A failed job answers { id, error }.
 import { runJob } from './workers.js';
 

@@ -2,7 +2,8 @@
 import { SEA } from './consts.js';
 
 export class Weather {
-  constructor(saved) {
+  constructor(saved, sea = SEA) {
+    this.sea = sea;             // the world's sea level; bolts span it
     this.type = saved?.type ?? 'clear';
     this.timer = saved?.timer ?? 120 + Math.random() * 240;
     this.amount = this.type === 'clear' ? 0 : 1; // smoothed 0..1
@@ -44,7 +45,7 @@ export class Weather {
     const x = eye[0] + Math.sin(a) * r, z = eye[2] + Math.cos(a) * r;
     const segs = [];
     let px = x, pz = z;
-    for (let y = SEA + 102; y > SEA - 28; y -= 8) {
+    for (let y = this.sea + 102; y > this.sea - 28; y -= 8) {
       const nx = px + (Math.random() - 0.5) * 5, nz = pz + (Math.random() - 0.5) * 5;
       segs.push([px, y, pz, nx, y - 8, nz]);
       px = nx; pz = nz;

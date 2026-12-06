@@ -7,7 +7,11 @@ import {
 import { ColumnStore } from './sections.js';
 import { CS, WH, SEA, NS, ALL_SECTIONS, idx, ckey, GENERATED, POPULATED, LIT } from './consts.js';
 import { LightEngine } from './light.js';
-import { BIOME, BIOME_NAMES, climate, generateColumn } from './gen.js';
+import { generateColumn } from './gen.js';
+import { BIOME, BIOME_NAMES, BIOMES, SURFACE_BIOME_KEYS } from './biomes.js';
+import { Terrain } from './terrain.js';
+import { normalizeGen } from './gensettings.js';
+import { FEATURES, STRUCTURES, structureAt, pickFeature, decorRank } from './features.js';
 
 export { CS, WH, SEA, idx, GENERATED, POPULATED, LIT, BIOME, BIOME_NAMES };
 
@@ -15,19 +19,6 @@ export { CS, WH, SEA, idx, GENERATED, POPULATED, LIT, BIOME, BIOME_NAMES };
 export const EXTRA_ORES = [];
 // Called for every newly populated chunk with a chunk-local editor (see modding.js).
 export const GEN_HOOKS = [];
-
-// Decoration chance tables per biome: [feature, chance per column]
-const DECOR = {
-  [BIOME.PLAINS]: [['oak', 0.002], ['flower_r', 0.012], ['flower_y', 0.012], ['grass', 0.18]],
-  [BIOME.FOREST]: [['oak', 0.035], ['birch', 0.008], ['flower_y', 0.004], ['grass', 0.08]],
-  [BIOME.BIRCH]: [['birch', 0.03], ['flower_r', 0.006], ['flower_y', 0.006], ['grass', 0.08]],
-  [BIOME.TAIGA]: [['pine', 0.035], ['grass', 0.04]],
-  [BIOME.TUNDRA]: [['pine', 0.003]],
-  [BIOME.DESERT]: [['cactus', 0.006], ['deadbush', 0.008]],
-  [BIOME.BADLANDS]: [['cactus', 0.002], ['deadbush', 0.012]],
-  [BIOME.MOUNTAINS]: [['pine', 0.008], ['grass', 0.03]],
-  [BIOME.OCEAN]: [],
-};
 
 // A column is kept while within this many chunks of the player beyond the render
 // distance. Meshing a chunk needs its 3x3 lit, lighting a column its 3x3
@@ -38,6 +29,11 @@ export const KEEP_MARGIN = 5;
 export const keepDistance = (renderDist) => renderDist + KEEP_MARGIN;
 
 const COMPACT_EVERY = 10000; // ms between compactions of one edited chunk
+// A structure claims the cells of its columns from FOUNDATION below its anchor's top to
+// CLAIM_UP above it: only the structure writes there (see structuresOf).
+const FOUNDATION = 8, CLAIM_UP = 14;
+// What a structure's foundation stops on: solid ground, not plants, leaves, logs or water.
+const isGround = (id) => SOLID[id] === 1 && !REPLACEABLE[id] && !BLOCKS[id].cutout && !isWater(id);
 
 export class Chunk {
   constructor(cx, cz) {
@@ -49,6 +45,8 @@ export class Chunk {
     this.surf = new Int16Array(CS * CS);       // generated surface height
     this.ground = new Uint16Array(CS * CS);    // generated surface block
     this.biome = new Uint8Array(CS * CS);
+    this.grassTint = new Uint16Array(CS * CS); // per column, RGB565
+    this.leafTint = new Uint16Array(CS * CS);
     this.state = GENERATED;
     this.meshes = new Array(NS).fill(null); // per section: renderer parts, or null
     this.dirty = ALL_SECTIONS;               // bit s set: section s needs a rebuild
@@ -58,13 +56,19 @@ export class Chunk {
     this.meshJobs = 0;                       // mesh jobs in the worker pool
     this.uncompacted = false;                // edited since the stores were last compacted
     this.compactedAt = 0;                    // performance.now() of the last compaction
+    this.anchors = null;                     // decoration anchors, worked out when first needed
+    this.structs = null;                     // structures and their claims (see World.structuresOf)
   }
 }
 
 export class World {
-  constructor(seed, mods = {}) {
+  // settings: the world's generation settings (normalised here; see gensettings.js).
+  constructor(seed, mods = {}, settings) {
     this.seed = seed >>> 0;
-    this.noise = new Noise(this.seed);
+    this.settings = normalizeGen(settings, SURFACE_BIOME_KEYS);
+    this.sea = this.settings.sea;
+    this.terrain = new Terrain(this.seed, this.settings);
+    this.noise = new Noise(this.seed); // for the sky (clouds)
     this.chunks = new Map();
     this.mods = new Map(); // "cx,cz" -> Map(localIndex -> blockId)
     for (const k in mods) this.mods.set(k, new Map(mods[k]));
@@ -182,12 +186,13 @@ export class World {
   }
 
   // ---------- Terrain ----------
-  climate(x, z) { return climate(this.noise, x, z); }
+  // { height, biome, temp, hum, river, amp, island } of a column (see terrain.js).
+  climate(x, z) { return this.terrain.sample(x, z); }
 
-  biomeAt(x, z) { return this.climate(x, z).biome; }
+  biomeAt(x, z) { return this.terrain.biomeAt(x, z); }
 
   generate(cx, cz) {
-    return this.addColumn(cx, cz, generateColumn(this.seed, cx, cz, EXTRA_ORES));
+    return this.addColumn(cx, cz, generateColumn(this.seed, cx, cz, EXTRA_ORES, this.settings));
   }
 
   // Starts generating a column in the pool unless it exists or is on its way.
@@ -203,7 +208,9 @@ export class World {
       this.generating.delete(key);
       if (this.chunks.has(key) || !this.wanted(cx, cz)) return;
       const t0 = performance.now();
-      this.addColumn(cx, cz, { blocks: ColumnStore.fromTransfer(r.blocks), surf: r.surf, ground: r.ground, biome: r.biome });
+      this.addColumn(cx, cz, {
+        blocks: ColumnStore.fromTransfer(r.blocks), surf: r.surf, ground: r.ground, biome: r.biome, grassTint: r.grassTint, leafTint: r.leafTint,
+      });
       if (this.onWork) this.onWork(t0, performance.now());
     }, (e) => {
       this.generating.delete(key);
@@ -227,6 +234,8 @@ export class World {
     c.surf = col.surf;
     c.ground = col.ground;
     c.biome = col.biome;
+    c.grassTint = col.grassTint;
+    c.leafTint = col.leafTint;
 
     // Player edits
     const m = this.mods.get(cx + ',' + cz);
@@ -245,78 +254,151 @@ export class World {
     return c;
   }
 
-  // Place a decoration block, never overwriting the player's edits.
+  // Place a decoration block, never overwriting the player's edits. Overlaps resolve by
+  // block rank (see decorRank in features.js), so the result does not depend on the order
+  // in which features or chunks are decorated. Nothing but a structure writes inside a
+  // structure's claim (see structuresOf). `trunk` is kept for callers; the rank decides.
   decor(wx, y, wz, id, trunk, only) {
-    if (y <= 0 || y >= WH) return;
+    if (y < 1 || y > WH - 2) return;
     const c = this.chunks.get(ckey(wx >> 4, wz >> 4));
     if (!c || (only && c !== only)) return;
+    const ci = (wz & 15) * CS + (wx & 15);
+    const st = this.structuresOf(c);
+    if (y >= st.lo[ci] && y <= st.hi[ci]) return;
     const i = idx(wx & 15, y, wz & 15);
     const m = this.mods.get(c.cx + ',' + c.cz);
     if (m && m.has(i)) return;
-    const cur = c.blocks.get(i);
-    if (cur === B.AIR || (trunk && (REPLACEABLE[cur] && !isWater(cur) || BLOCKS[cur].cutout))) c.blocks.set(i, id);
+    if (decorRank(id) > decorRank(c.blocks.get(i))) c.blocks.set(i, id);
   }
 
-  populate(c, only = null) {
-    const seed = this.seed;
+  // Generated surface height of a loaded column, or null.
+  surfAt(wx, wz) {
+    const c = this.chunks.get(ckey(wx >> 4, wz >> 4));
+    return c ? c.surf[(wz & 15) * CS + (wx & 15)] : null;
+  }
+
+  // The structures anchored in a chunk ([{ name, ci }]), the columns they take, and their
+  // claims: per column, the cells lo..hi that only the structure may write. Depends only on
+  // the chunk's own generated columns, so it is the same whenever it is worked out.
+  structuresOf(c) {
+    if (c.structs) return c.structs;
+    const seed = this.seed, sea = this.sea, s = this.settings;
     const x0 = c.cx * CS, z0 = c.cz * CS;
-    for (let lz = 0; lz < CS; lz++) for (let lx = 0; lx < CS; lx++) {
-      const ci = lz * CS + lx;
-      const top = c.surf[ci];
-      if (top < SEA || top >= WH - 14) continue;
-      const wx = x0 + lx, wz = z0 + lz;
-      const table = DECOR[c.biome[ci]];
-      const ground = c.ground[ci];
-      let r = hash3(wx, 0, wz, seed + 101);
-      let feature = null;
-      for (const [f, ch] of table) { if (r < ch) { feature = f; break; } r -= ch; }
-      if (!feature) continue;
-      const h = (k) => hash3(wx, k, wz, seed + 7);
-      const grassy = ground === B.GRASS || ground === B.SNOW || ground === B.DIRT;
-      const sandy = ground === B.SAND || ground === B.RED_SAND;
-      const place = (dx, dy, dz, id, trunk) => this.decor(wx + dx, top + dy, wz + dz, id, trunk, only);
-      if (feature === 'oak' && grassy) {
-        const th = 4 + Math.floor(h(2) * 3);
-        for (let y = 1; y <= th; y++) place(0, y, 0, B.LOG, true);
-        for (let dy = th - 2; dy <= th + 1; dy++) {
-          const rad = dy >= th ? 1 : 2;
-          for (let dx = -rad; dx <= rad; dx++) for (let dz = -rad; dz <= rad; dz++) {
-            if (dx === 0 && dz === 0 && dy < th) continue;
-            if (rad === 2 && Math.abs(dx) === 2 && Math.abs(dz) === 2 && hash3(wx + dx, dy, wz + dz, seed + 5) < 0.6) continue;
-            if (dy === th + 1 && Math.abs(dx) + Math.abs(dz) === 2) continue;
-            place(dx, dy, dz, B.LEAVES, false);
-          }
+    const list = [], taken = new Uint8Array(CS * CS);
+    const lo = new Int16Array(CS * CS).fill(WH), hi = new Int16Array(CS * CS).fill(-1);
+    if (s.structures) {
+      for (let ci = 0; ci < CS * CS; ci++) {
+        const wx = x0 + (ci & 15), wz = z0 + (ci >> 4);
+        const name = structureAt(hash3(wx, 3, wz, seed + 211), c.biome[ci], ci & 15, ci >> 4, s.treeDensity);
+        if (!name) continue;
+        const f = FEATURES[name], top = c.surf[ci];
+        const h = (k) => hash3(wx, k, wz, seed + 7);
+        if (top < sea || !f.on(c.ground[ci]) || !this.footFits(c, f, ci, h, taken)) continue;
+        for (const [dx, dz] of f.foot(h)) {
+          const n = ci + dz * CS + dx;
+          taken[n] = 1; lo[n] = top - FOUNDATION; hi[n] = top + CLAIM_UP;
         }
-      } else if (feature === 'birch' && grassy) {
-        const th = 5 + Math.floor(h(2) * 3);
-        for (let y = 1; y <= th; y++) place(0, y, 0, B.BIRCH_LOG, true);
-        for (let dy = th - 3; dy <= th + 1; dy++) {
-          const rad = dy >= th ? 1 : 2;
-          for (let dx = -rad; dx <= rad; dx++) for (let dz = -rad; dz <= rad; dz++) {
-            if (dx === 0 && dz === 0 && dy < th) continue;
-            if (Math.abs(dx) === rad && Math.abs(dz) === rad && (rad === 1 || hash3(wx + dx, dy, wz + dz, seed + 6) < 0.7)) continue;
-            place(dx, dy, dz, B.BIRCH_LEAVES, false);
-          }
-        }
-      } else if (feature === 'pine' && grassy) {
-        const th = 6 + Math.floor(h(2) * 5);
-        for (let y = 1; y <= th; y++) place(0, y, 0, B.PINE_LOG, true);
-        for (let dy = 3; dy <= th + 1; dy++) {
-          const k = th + 1 - dy;
-          const rad = k === 0 ? 0 : k <= 2 ? 1 : k % 2 === 0 ? 2 : 1;
-          for (let dx = -rad; dx <= rad; dx++) for (let dz = -rad; dz <= rad; dz++) {
-            if (Math.abs(dx) + Math.abs(dz) > rad + (rad === 2 ? 1 : 0)) continue;
-            if (dx === 0 && dz === 0 && dy <= th) continue;
-            place(dx, dy, dz, B.PINE_LEAVES, false);
-          }
-        }
-      } else if (feature === 'cactus' && sandy) {
-        const ch = 1 + Math.floor(h(2) * 3);
-        for (let y = 1; y <= ch; y++) place(0, y, 0, B.CACTUS, false);
-      } else if (feature === 'deadbush' && sandy) place(0, 1, 0, B.DEAD_BUSH, false);
-      else if (feature === 'grass' && ground === B.GRASS) place(0, 1, 0, B.TALL_GRASS, false);
-      else if (feature === 'flower_r' && ground === B.GRASS) place(0, 1, 0, B.FLOWER_RED, false);
-      else if (feature === 'flower_y' && ground === B.GRASS) place(0, 1, 0, B.FLOWER_YELLOW, false);
+        list.push({ name, ci });
+      }
+    }
+    c.structs = { list, taken, lo, hi };
+    return c.structs;
+  }
+
+  // Does a footprinted feature anchored at column ci fit: every foot column in the chunk,
+  // not taken, above the sea and within the feature's tolerance of the anchor's top.
+  footFits(c, f, ci, h, taken) {
+    if (!f.foot) return true;
+    const top = c.surf[ci], lx = ci & 15, lz = ci >> 4;
+    for (const [dx, dz] of f.foot(h)) {
+      const x = lx + dx, z = lz + dz;
+      if (x < 0 || x >= CS || z < 0 || z >= CS) return false;
+      const n = z * CS + x, t = c.surf[n];
+      if (taken[n] || t < this.sea || t < top - f.tol[0] || t > top + f.tol[1]) return false;
+      if (f.footGround && !f.on(c.ground[n])) return false;
+    }
+    return true;
+  }
+
+  // The features anchored in a chunk: [{ name, ci }], structures first. Depends only on
+  // the chunk's own generated columns (and, for reeds, whether a neighbouring column is
+  // under water), so it is the same whenever it is worked out. Cached on the chunk.
+  anchorsOf(c) {
+    if (c.anchors) return c.anchors;
+    const seed = this.seed, sea = this.sea, s = this.settings;
+    const x0 = c.cx * CS, z0 = c.cz * CS;
+    const st = this.structuresOf(c);
+    const out = [...st.list];
+    let complete = true; // false if a neighbour needed for the reed test is not loaded: not cached
+    for (let ci = 0; ci < CS * CS; ci++) {
+      if (st.taken[ci]) continue;
+      const wx = x0 + (ci & 15), wz = z0 + (ci >> 4);
+      const name = pickFeature(BIOMES[c.biome[ci]].decor, hash3(wx, 0, wz, seed + 101), s.treeDensity);
+      if (!name) continue;
+      const f = FEATURES[name], top = c.surf[ci];
+      if (!f.on(c.ground[ci])) continue;
+      if (f.water === 'reef') { if (sea - top < 2) continue; } else if (f.water === 'shallow') { if (sea - top > 2) continue; } else if (f.water === 'shore') {
+        if (top !== sea) continue;
+        let wet = false;
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const t = this.surfAt(wx + dx, wz + dz); if (t === null) complete = false; else if (t < sea) wet = true; }
+        if (!wet) continue;
+      } else if (top < sea) continue;
+      if (f.foot && !this.footFits(c, f, ci, (k) => hash3(wx, k, wz, seed + 7), st.taken)) continue;
+      out.push({ name, ci });
+    }
+    if (complete) c.anchors = out;
+    return out;
+  }
+
+  // Writes a structure (only ever into its own chunk, inside its claim): its blocks replace
+  // whatever was generated there, and each column's lowest block reaches down to solid
+  // ground, so walls never stand on air. Player edits are kept.
+  placeStructure(c, wx, wz, top, buf) {
+    const m = this.mods.get(c.cx + ',' + c.cz);
+    const st = this.structuresOf(c);
+    const low = new Map();
+    for (let i = 0; i < buf.length; i += 5) {
+      const x = wx + buf[i], y = top + 1 + buf[i + 1], z = wz + buf[i + 2], id = buf[i + 3];
+      if (y < 1 || y > WH - 2 || (x >> 4) !== c.cx || (z >> 4) !== c.cz) continue;
+      const k = (z & 15) * CS + (x & 15);
+      const li = idx(x & 15, y, z & 15);
+      if (!(m && m.has(li))) c.blocks.set(li, id);
+      const l = low.get(k);
+      if (l === undefined || y < l[0]) low.set(k, [y, id]);
+    }
+    for (const [k, [y0, id]] of low) {
+      const lx = k & 15, lz = k >> 4;
+      for (let y = y0 - 1; y >= Math.max(1, st.lo[k]); y--) {
+        const li = idx(lx, y, lz);
+        if ((m && m.has(li)) || isGround(c.blocks.get(li))) break;
+        c.blocks.set(li, id);
+      }
+    }
+  }
+
+  // Decorates a chunk: every feature anchored in it, written into it and its neighbours.
+  // With `only`, writes only into that chunk (a neighbour arriving after `c` was decorated).
+  populate(c, only = null) {
+    const seed = this.seed, sea = this.sea;
+    const x0 = c.cx * CS, z0 = c.cz * CS;
+    const buf = [];
+    for (const { name, ci } of this.anchorsOf(c)) {
+      const f = FEATURES[name];
+      const structure = STRUCTURES.has(name);
+      if (only && structure) continue; // structures stay inside their own chunk
+      const wx = x0 + (ci & 15), wz = z0 + (ci >> 4);
+      if (only) {
+        const ox = only.cx * CS, oz = only.cz * CS;
+        if (Math.max(ox - wx, wx - ox - 15, oz - wz, wz - oz - 15) > f.reach) continue;
+      }
+      const top = c.surf[ci], biome = c.biome[ci];
+      buf.length = 0;
+      let hi = 0;
+      f.build((dx, dy, dz, id, trunk) => { buf.push(dx, dy, dz, id, trunk ? 1 : 0); if (dy > hi) hi = dy; },
+        (k) => hash3(wx, k, wz, seed + 7), { sea, top, biome });
+      if (top + 1 + hi > WH - 2) continue; // does not fit under the top of the world: skipped whole
+      if (structure) { this.placeStructure(c, wx, wz, top, buf); continue; }
+      for (let i = 0; i < buf.length; i += 5) this.decor(wx + buf[i], top + 1 + buf[i + 1], wz + buf[i + 2], buf[i + 3], buf[i + 4] === 1, only);
     }
     if (!only) {
       if (GEN_HOOKS.length) this.runGenHooks(c);

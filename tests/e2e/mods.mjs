@@ -1,6 +1,7 @@
 // Loads the Blockhaven mods the way the launcher does and checks them.
 // BLOCKHAVEN_MODS=/path/to/mods node tests/e2e/mods.mjs
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startGame, check, summary } from './lib.mjs';
@@ -51,7 +52,13 @@ const hostFor = (base) => ({
   playerName: 'Tester',
   gameVersion: VERSION,
 });
-const g = await startGame({ query: '?seed=e2e', host: hostFor, modsDir: path.resolve(MODS) });
+// Block keys of the mods in the load set, from their content files.
+const contentOf = (id) => (man[id].entrypoints.content ? JSON.parse(fs.readFileSync(path.join(MODS, id, man[id].entrypoints.content), 'utf8')) : null);
+const allBlockKeys = order.flatMap((id) => Object.keys(contentOf(id)?.blocks || {}).map((k) => `${id}:${k}`));
+// A mod block saved (by snapshot 1) with an id that the game's own blocks now use gets a fresh id.
+const STALE_ID = 16400, staleKey = allBlockKeys[0];
+const init = (k) => { if (k) localStorage.setItem('blockhaven-mod-ids-v2', JSON.stringify({ blocks: { [k[0]]: k[1] }, items: {} })); };
+const g = await startGame({ query: '?seed=e2e', host: hostFor, modsDir: path.resolve(MODS), init: `(${init})(${JSON.stringify(staleKey ? [staleKey, STALE_ID] : null)})` });
 try {
   const loaded = await g.page.evaluate(async () => (await import('/src/modding.js')).loadedMods.map((m) => ({ id: m.id, ok: m.ok, error: m.error })));
   const bad = loaded.filter((m) => !m.ok);
@@ -78,6 +85,18 @@ try {
     }
   }
   check(`all ${declared} declared blocks and items are registered`, missing.length === 0, missing.slice(0, 6).join(', '));
+  const vanilla = await g.page.evaluate(async (stale) => {
+    const { BLOCKS, VANILLA_HIGH } = await import('/src/blocks.js');
+    return { range: VANILLA_HIGH, staleName: BLOCKS[stale].name, staleMod: !!BLOCKS[stale].key };
+  }, STALE_ID);
+  const inVanilla = (i) => i >= vanilla.range.first && i <= vanilla.range.last;
+  if (staleKey) {
+    check('a mod block saved with an id the game now uses gets a fresh one', ids[staleKey] !== undefined && ids[staleKey] !== STALE_ID && !inVanilla(ids[staleKey]),
+      `${staleKey} -> ${ids[staleKey]}; ${STALE_ID} is ${vanilla.staleName}`);
+    check('the game keeps its own block at that id', !vanilla.staleMod && vanilla.staleName !== 'Air', vanilla.staleName);
+  }
+  const clash = blockKeys.filter((k) => inVanilla(ids[k]));
+  check('no mod block id is in the game\'s high range', clash.length === 0, clash.slice(0, 4).join(', '));
 
   // Every mod block can be placed in a cleared area and read back.
   const blockIds = blockKeys.map((k) => [k, ids[k]]).filter(([, i]) => i !== undefined);
@@ -98,4 +117,33 @@ try {
   check(`all ${blockIds.length} mod blocks can be placed and read back`, notPlaced.length === 0, notPlaced.slice(0, 5).join(', '));
   check('no page errors', g.errors.length === 0, g.errors.slice(0, 4).join(' | '));
 } finally { await g.close(); }
+// A test mod asks api.world.biome() (and chunkGenerated's c.biome()) in Single Biome worlds.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-probe-'));
+  fs.mkdirSync(path.join(dir, 'probe'));
+  fs.writeFileSync(path.join(dir, 'probe', 'main.js'),
+    `export default function (api) {
+  window.__probe = { fromChunk: new Set(), at: (x, z) => api.world.biome(x, z) };
+  api.events.on('chunkGenerated', (c) => window.__probe.fromChunk.add(c.biome(c.x0 + 8, c.z0 + 8)));
+}\n`);
+  const probeHost = (base) => ({ mods: [{ id: 'probe', name: 'Probe', version: '1.0.0', base: `${base}_mods/probe/`, entrypoints: { main: 'main.js' } }], playerName: 'Tester', gameVersion: VERSION });
+  let n = 5000;
+  for (const [biome, key] of [['desert', 'desert'], ['meadow', 'meadow']]) {
+    n++;
+    const entry = [{ id: `seed-${n}`, name: key, mode: 'survival', difficulty: 'normal', seed: n, lastPlayed: 1, format: 2, gen: { type: 'single_biome', biomes: [biome] } }];
+    const init = `(() => { if (!sessionStorage.seeded) { sessionStorage.seeded = '1'; localStorage.setItem('blockhaven-worlds-v2', ${JSON.stringify(JSON.stringify(entry))}); } })();`;
+    const pg = await startGame({ query: `?seed=${n}`, host: probeHost, modsDir: dir, init });
+    try {
+      const r = await pg.page.evaluate(() => {
+        const { player } = window.game;
+        return { at: window.__probe.at(player.pos[0], player.pos[2]), chunks: [...window.__probe.fromChunk] };
+      });
+      check(`Single Biome ${key}: api.world.biome at the spawn is '${key}'`, r.at === key, r.at);
+      check(`Single Biome ${key}: chunkGenerated sees only '${key}'`, r.chunks.length > 0 && r.chunks.every((k) => k === key), r.chunks.join(','));
+      check(`Single Biome ${key}: no page errors`, pg.errors.length === 0, pg.errors.slice(0, 3).join(' | '));
+    } finally { await pg.close(); }
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 summary();

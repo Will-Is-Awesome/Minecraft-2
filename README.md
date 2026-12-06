@@ -43,6 +43,8 @@ When the launcher starts the game, it passes `--game-dir`, `--player-name`, `--w
 
 Snapshots of 2.5 (`2.5.0-snapshot.N`) have a 512-block-tall world with sea level at 192. Worlds made in 2.4 or earlier are not opened by 2.5 (they stay in storage, greyed out, and play in 2.4). Run the tests with `npm test` (unit) and `npm run test:e2e` (browser).
 
+Snapshot 2 (`2.5.0-snapshot.2`) brings the new world generator: 31 biomes, mountains up to about y 420, rivers, three kinds of cave with layered stone and three underground biomes, sky islands, eight tree species and small structures, biome-tinted grass and leaves, and world types (Standard, Large Biomes, Towering, Archipelago, Flat, Single Biome, Custom) on the Create World screen. A world made in snapshot 1 opens as a Standard world with all of its terrain made by the new generator: only the player's block edits are saved, so they stay where they were and may now float or be buried. `node tools/biome-map.mjs --out map.png` draws a world's biomes and heights.
+
 ## Mods
 
 Since 2.2.0 the desktop game loads mods (mod API **1.0**). Mods can add blocks (with PNG or colour textures, light, tools and drops), items (food and tools), crafting recipes and ore veins. They can do this with a JSON file, with JavaScript, or both. Scripted mods also get events (`ready`, `tick`, `blockBroken`, `blockPlaced`). Mod blocks and items keep stable ids per installation, so saves survive mod changes.
@@ -62,12 +64,44 @@ The 16-mod [Haven Unbound](https://github.com/Will-Is-Awesome/Blockhaven-Modpack
 
 Players install mods in the launcher. Mod authors should start in the [Modding Support repo](https://github.com/Will-Is-Awesome/Minecraft-2-Modding-Support), which has the format, the API reference, templates and the `bhmod` tool. In the game, `src/boot.js` loads mods before `src/main.js` starts, and `src/modding.js` implements the API. A failing mod is skipped and listed in the main menu.
 
+`api.world.biome(x, z)` (and `c.biome(x, z)` in `chunkGenerated`) returns one of these 31 keys. The first nine are the ones mods have always seen, and they keep their meaning:
+
+`ocean`, `plains`, `forest`, `birch_forest`, `taiga`, `tundra`, `desert`, `badlands`, `mountains`, `deep_ocean`, `warm_reef`, `frozen_ocean`, `river`, `beach`, `meadow`, `redwood_rainforest`, `swamp`, `savanna`, `shrubland`, `salt_flats`, `rainforest`, `mangrove_coast`, `glacier`, `alpine_peaks`, `highland_steppe`, `skyglass_spires`, `glowcap_hollow`, `ashlands`, `amber_woods`, `petrified_forest`, `skyreach`
+
+Sky islands report `skyreach`. Treat a key you don't know as "somewhere else", since later versions may add more.
+
+## World generation
+
+You pick a world type when you create a world. It is saved with the world and can't be changed later.
+
+- **Standard:** the full world: every biome, caves and mountains.
+- **Large Biomes:** each biome covers four times the area.
+- **Towering:** much taller, steeper land that uses the whole height.
+- **Archipelago:** mostly ocean, with many islands.
+- **Flat:** flat grass at sea level, for building.
+- **Single Biome:** the whole world is one biome you choose.
+- **Custom:** sea level (64 to 320), height, roughness, biome size, temperature and humidity, caves, ore and tree amounts, structures, sky islands, and which biomes may appear.
+
+The biomes come in groups:
+- **Water:** Ocean, Deep Ocean, Warm Reef, Frozen Ocean, River
+- **Shore:** Beach, Mangrove Coast
+- **Temperate:** Plains, Meadow, Forest, Birch Forest, Amber Woods, Shrubland
+- **Wet:** Swamp, Rainforest, Redwood Rainforest
+- **Dry and hot:** Desert, Savanna, Badlands, Salt Flats, Petrified Forest, Ashlands
+- **Cold:** Taiga, Tundra, Glacier
+- **High:** Mountains, Alpine Peaks, Highland Steppe
+- **Strange:** Skyglass Spires, Glowcap Hollow, Skyreach (floating islands)
+
+Underground there are three more places, found by depth and how wet the land above is: Crystal Caverns, Mossy Hollows and Ember Depths. The debug screen (`F3`) shows the biome you are in, the cave biome if you are in one, and the world type.
+
+New worlds start you on dry ground, never on a sky island. If there is no land nearby (Archipelago, or a world of only ocean biomes), you start swimming at the water surface. Rain and snow follow the biome: snow in cold biomes and high on mountains, no rain in dry ones.
+
 ## Features
 
 **World**
-- Infinite 3D terrain, 128 blocks tall, with cliffs, overhangs, winding caves and underground pockets
-- Biomes: plains, forest, birch forest, taiga, snowy tundra with frozen lakes, desert, banded-clay badlands, snow-capped mountains and oceans
-- Oak, birch and pine trees, cacti, tall grass, flowers and dry shrubs; coal and skyglass ore veins
+- Infinite 3D terrain, 512 blocks tall, with cliffs, overhangs, winding caves and underground pockets (see World generation below)
+- 31 biomes, from oceans and reefs to rainforests, salt flats and floating sky islands
+- Eight kinds of tree, cacti, ferns, mushrooms, flowers and shrubs; coal and skyglass ore veins
 
 **A living world**
 - Real flood-fill lighting: sunlight and warm torch/lamp light spread and fade, so caves and nights are genuinely dark

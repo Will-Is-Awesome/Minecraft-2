@@ -10,11 +10,24 @@ export const B = {
   // Torches on the side of a block, named by the side of the torch the wall is on.
   WALL_TORCH_E: 34, WALL_TORCH_W: 35, WALL_TORCH_S: 36, WALL_TORCH_N: 37,
 };
+// Natural blocks added in 2.5 for the new generator: ids from 16384, in this order.
+const NATURAL = ['SLATE', 'DEEPSTONE', 'GRANITE', 'LIMESTONE', 'BASALT', 'MARBLE', 'SANDSTONE', 'RED_SANDSTONE',
+  'COARSE_DIRT', 'MUD', 'CLAY', 'BLACK_SAND', 'PACKED_ICE', 'SALT_BLOCK', 'MOSS', 'ASH', 'MAGMA', 'REDWOOD_LOG',
+  'REDWOOD_LEAVES', 'ACACIA_LOG', 'ACACIA_LEAVES', 'PALM_LOG', 'PALM_LEAVES', 'MANGROVE_LOG', 'MANGROVE_LEAVES',
+  'MAPLE_LOG', 'MAPLE_LEAVES', 'GLOWCAP_STEM', 'GLOWCAP_CAP', 'PETRIFIED_LOG', 'FOSSIL_STONE', 'SKYGLASS_CRYSTAL',
+  'CAVE_CRYSTAL', 'CORAL_ROSE', 'CORAL_AZURE', 'CORAL_GOLD', 'FERN', 'REEDS', 'SHRUB', 'DRY_GRASS', 'FLOWER_BLUE',
+  'FLOWER_WHITE', 'FLOWER_VIOLET', 'FLOWER_ORANGE', 'MUSHROOM_TAN', 'MUSHROOM_SPOTTED', 'GLOWSHROOM', 'CAVE_MOSS_TUFT'];
+NATURAL.forEach((name, i) => { B[name] = 16384 + i; });
+/** The ids of the natural blocks above, in order. */
+export const NATURAL_BLOCKS = NATURAL.map((n) => B[n]);
 
 // Block ids. A world stores each block in 16 bits, so ids go up to 65535. Item ids sit
 // in 256..16383 (and 65536 and up, see items.js), so blocks use 0..255 and 16384..65535.
 export const BLOCK_ID_LIMIT = 65536;
 export const HIGH_BLOCK_IDS = { first: 16384, last: 65535 };
+// The high ids are split: the game's own blocks use the first part, mods the rest.
+export const VANILLA_HIGH = { first: 16384, last: 24575 };
+export const MOD_HIGH_BLOCK_IDS = { first: 24576, last: 65535 };
 /** Is this id a block (as opposed to an item)? */
 export const isBlockId = (id) => Number.isInteger(id) && id >= 0 && id < BLOCK_ID_LIMIT && (id < 256 || id >= HIGH_BLOCK_IDS.first);
 
@@ -33,12 +46,27 @@ export const T = {
   TALL_GRASS: 33, FLOWER_RED: 34, FLOWER_YELLOW: 35, DEAD_BUSH: 36, TORCH: 37,
   CRACK0: 48, // 48..57
   BUCK_HIDE: 64, BUCK_FACE: 65, BUCK_BELLY: 66, ANTLER: 67, HOLLOW_SKIN: 68, HOLLOW_FACE: 69,
-  // item sprites start at 80 (see items.js)
+  // item sprites use 80..111 (see items.js)
+  // Natural blocks (2.5) use 112..255; mods' textures start at 256 (see modding.js).
+  SLATE: 112, DEEPSTONE: 113, GRANITE: 114, LIMESTONE: 115, BASALT_SIDE: 116, BASALT_TOP: 117, MARBLE: 118,
+  SANDSTONE_SIDE: 119, SANDSTONE_TOP: 120, RED_SANDSTONE_SIDE: 121, RED_SANDSTONE_TOP: 122, COARSE_DIRT: 123,
+  MUD: 124, CLAY: 125, BLACK_SAND: 126, PACKED_ICE: 127, SALT_BLOCK: 128, MOSS: 129, ASH: 130, MAGMA: 131,
+  REDWOOD_SIDE: 132, REDWOOD_TOP: 133, REDWOOD_LEAVES: 134, ACACIA_SIDE: 135, ACACIA_TOP: 136, ACACIA_LEAVES: 137,
+  PALM_SIDE: 138, PALM_TOP: 139, PALM_LEAVES: 140, MANGROVE_SIDE: 141, MANGROVE_TOP: 142, MANGROVE_LEAVES: 143,
+  MAPLE_SIDE: 144, MAPLE_TOP: 145, MAPLE_LEAVES: 146, GLOWCAP_STEM: 147, GLOWCAP_STEM_TOP: 148, GLOWCAP_CAP: 149,
+  PETRIFIED_SIDE: 150, PETRIFIED_TOP: 151, FOSSIL_STONE: 152, SKYGLASS_CRYSTAL: 153, CAVE_CRYSTAL: 154,
+  CORAL_ROSE: 155, CORAL_AZURE: 156, CORAL_GOLD: 157, FERN: 158, REEDS: 159, SHRUB: 160, DRY_GRASS: 161,
+  FLOWER_BLUE: 162, FLOWER_WHITE: 163, FLOWER_VIOLET: 164, FLOWER_ORANGE: 165, MUSHROOM_TAN: 166,
+  MUSHROOM_SPOTTED: 167, GLOWSHROOM: 168, CAVE_MOSS_TUFT: 169,
 };
+/** Atlas tiles the game draws itself (textures.js); mods get the tiles after these. */
+export const VANILLA_TILES = { first: 0, last: 255 };
 
 const AIR_DEF = {
   name: 'Air', shape: 'none', opaque: false, solid: false, cutout: false, emit: 0, lightOp: 0,
   hardness: -1, tool: null, tier: 0, drop: null, replaceable: true, gravity: false, support: false, sound: 'stone',
+  // Biome colour multiplied into the texture: 'none', 'grass' (grass top, grassy plants) or 'leaf'.
+  tint: 'none',
 };
 
 function def(name, top, side = top, bottom = top, opts = {}) {
@@ -52,7 +80,7 @@ const plant = (name, tile, opts = {}) => def(name, tile, tile, tile, {
 });
 
 export const BLOCKS = new Array(BLOCK_ID_LIMIT).fill(AIR_DEF);
-BLOCKS[B.GRASS] = def('Grass', T.GRASS_TOP, T.GRASS_SIDE, T.DIRT, { hardness: 0.6, tool: 'shovel', drop: B.DIRT, sound: 'grass' });
+BLOCKS[B.GRASS] = def('Grass', T.GRASS_TOP, T.GRASS_SIDE, T.DIRT, { hardness: 0.6, tool: 'shovel', drop: B.DIRT, sound: 'grass', tint: 'grass' });
 BLOCKS[B.DIRT] = def('Dirt', T.DIRT, T.DIRT, T.DIRT, { hardness: 0.5, tool: 'shovel', sound: 'dirt' });
 BLOCKS[B.STONE] = def('Stone', T.STONE, T.STONE, T.STONE, { hardness: 1.5, tool: 'pickaxe', tier: 1, drop: B.COBBLE });
 BLOCKS[B.SAND] = def('Sand', T.SAND, T.SAND, T.SAND, { hardness: 0.5, tool: 'shovel', gravity: true, sound: 'sand' });
@@ -60,9 +88,8 @@ BLOCKS[B.WATER] = def('Water', T.WATER, T.WATER, T.WATER, {
   shape: 'fluid', opaque: false, solid: false, lightOp: 2, hardness: -1, replaceable: true, drop: null,
 });
 BLOCKS[B.LOG] = def('Oak Log', T.LOG_TOP, T.LOG_SIDE, T.LOG_TOP, { hardness: 2, tool: 'axe', sound: 'wood' });
-BLOCKS[B.LEAVES] = def('Oak Leaves', T.LEAVES, T.LEAVES, T.LEAVES, {
-  opaque: false, cutout: true, lightOp: 1, hardness: 0.2, sound: 'grass', drop: 'leaves',
-});
+const LEAF = { opaque: false, cutout: true, lightOp: 1, hardness: 0.2, sound: 'grass', drop: 'leaves', tint: 'leaf' };
+BLOCKS[B.LEAVES] = def('Oak Leaves', T.LEAVES, T.LEAVES, T.LEAVES, LEAF);
 BLOCKS[B.PLANKS] = def('Planks', T.PLANKS, T.PLANKS, T.PLANKS, { hardness: 2, tool: 'axe', sound: 'wood' });
 BLOCKS[B.COBBLE] = def('Cobblestone', T.COBBLE, T.COBBLE, T.COBBLE, { hardness: 2, tool: 'pickaxe', tier: 1 });
 BLOCKS[B.GLASS] = def('Glass', T.GLASS, T.GLASS, T.GLASS, { opaque: false, lightOp: 0, hardness: 0.3, drop: null, sound: 'glass' });
@@ -75,20 +102,16 @@ BLOCKS[B.LAMP] = def('Sun Lamp', T.LAMP, T.LAMP, T.LAMP, { emit: 15, hardness: 0
 BLOCKS[B.GRAVEL] = def('Gravel', T.GRAVEL, T.GRAVEL, T.GRAVEL, { hardness: 0.6, tool: 'shovel', gravity: true, sound: 'dirt' });
 BLOCKS[B.COAL_ORE] = def('Coal Ore', T.COAL_ORE, T.COAL_ORE, T.COAL_ORE, { hardness: 2.5, tool: 'pickaxe', tier: 1, drop: 257 });
 BLOCKS[B.BIRCH_LOG] = def('Birch Log', T.BIRCH_TOP, T.BIRCH_SIDE, T.BIRCH_TOP, { hardness: 2, tool: 'axe', sound: 'wood' });
-BLOCKS[B.BIRCH_LEAVES] = def('Birch Leaves', T.BIRCH_LEAVES, T.BIRCH_LEAVES, T.BIRCH_LEAVES, {
-  opaque: false, cutout: true, lightOp: 1, hardness: 0.2, sound: 'grass', drop: 'leaves',
-});
+BLOCKS[B.BIRCH_LEAVES] = def('Birch Leaves', T.BIRCH_LEAVES, T.BIRCH_LEAVES, T.BIRCH_LEAVES, LEAF);
 BLOCKS[B.PINE_LOG] = def('Pine Log', T.PINE_TOP, T.PINE_SIDE, T.PINE_TOP, { hardness: 2, tool: 'axe', sound: 'wood' });
-BLOCKS[B.PINE_LEAVES] = def('Pine Needles', T.PINE_LEAVES, T.PINE_LEAVES, T.PINE_LEAVES, {
-  opaque: false, cutout: true, lightOp: 1, hardness: 0.2, sound: 'grass', drop: null,
-});
+BLOCKS[B.PINE_LEAVES] = def('Pine Needles', T.PINE_LEAVES, T.PINE_LEAVES, T.PINE_LEAVES, { ...LEAF, drop: null });
 BLOCKS[B.RED_SAND] = def('Red Sand', T.RED_SAND, T.RED_SAND, T.RED_SAND, { hardness: 0.5, tool: 'shovel', gravity: true, sound: 'sand' });
 BLOCKS[B.CLAY_ORANGE] = def('Amber Clay', T.CLAY_ORANGE, T.CLAY_ORANGE, T.CLAY_ORANGE, { hardness: 1.25, tool: 'pickaxe', tier: 1 });
 BLOCKS[B.CLAY_CREAM] = def('Cream Clay', T.CLAY_CREAM, T.CLAY_CREAM, T.CLAY_CREAM, { hardness: 1.25, tool: 'pickaxe', tier: 1 });
 BLOCKS[B.CLAY_BROWN] = def('Umber Clay', T.CLAY_BROWN, T.CLAY_BROWN, T.CLAY_BROWN, { hardness: 1.25, tool: 'pickaxe', tier: 1 });
 BLOCKS[B.ICE] = def('Ice', T.ICE, T.ICE, T.ICE, { lightOp: 1, hardness: 0.5, drop: null, sound: 'glass', slippery: true });
 BLOCKS[B.SNOW_BLOCK] = def('Snow', T.SNOW, T.SNOW, T.SNOW, { hardness: 0.3, tool: 'shovel', sound: 'snow' });
-BLOCKS[B.TALL_GRASS] = plant('Tall Grass', T.TALL_GRASS, { drop: null });
+BLOCKS[B.TALL_GRASS] = plant('Tall Grass', T.TALL_GRASS, { drop: null, tint: 'grass' });
 BLOCKS[B.FLOWER_RED] = plant('Emberbloom', T.FLOWER_RED);
 BLOCKS[B.FLOWER_YELLOW] = plant('Sunpetal', T.FLOWER_YELLOW);
 BLOCKS[B.DEAD_BUSH] = plant('Dry Shrub', T.DEAD_BUSH, { drop: 'deadbush' });
@@ -100,6 +123,62 @@ BLOCKS[B.TORCH] = def('Torch', T.TORCH, T.TORCH, T.TORCH, {
 for (const [id, attach] of [[B.WALL_TORCH_E, [1, 0]], [B.WALL_TORCH_W, [-1, 0]], [B.WALL_TORCH_S, [0, 1]], [B.WALL_TORCH_N, [0, -1]]]) {
   BLOCKS[id] = { ...BLOCKS[B.TORCH], shape: 'wallTorch', support: false, attach, drop: B.TORCH };
 }
+
+// ---------- natural blocks (2.5) ----------
+const one = (name, tile, opts) => def(name, tile, tile, tile, opts);
+const rock = (name, tile, hardness, opts = {}) => one(name, tile, { hardness, tool: 'pickaxe', tier: 1, ...opts });
+const log = (name, top, side) => def(name, top, side, top, { hardness: 2, tool: 'axe', sound: 'wood' });
+const leaf = (name, tile, opts = {}) => one(name, tile, { ...LEAF, ...opts });
+BLOCKS[B.SLATE] = rock('Slate', T.SLATE, 1.8);
+BLOCKS[B.DEEPSTONE] = rock('Deepstone', T.DEEPSTONE, 3);
+BLOCKS[B.GRANITE] = rock('Granite', T.GRANITE, 1.8);
+BLOCKS[B.LIMESTONE] = rock('Limestone', T.LIMESTONE, 1.2);
+BLOCKS[B.BASALT] = def('Basalt', T.BASALT_TOP, T.BASALT_SIDE, T.BASALT_TOP, { hardness: 2, tool: 'pickaxe', tier: 1 });
+BLOCKS[B.MARBLE] = rock('Marble', T.MARBLE, 1.8);
+BLOCKS[B.SANDSTONE] = def('Sandstone', T.SANDSTONE_TOP, T.SANDSTONE_SIDE, T.SANDSTONE_TOP, { hardness: 1, tool: 'pickaxe', tier: 1 });
+BLOCKS[B.RED_SANDSTONE] = def('Red Sandstone', T.RED_SANDSTONE_TOP, T.RED_SANDSTONE_SIDE, T.RED_SANDSTONE_TOP, { hardness: 1, tool: 'pickaxe', tier: 1 });
+BLOCKS[B.COARSE_DIRT] = one('Coarse Dirt', T.COARSE_DIRT, { hardness: 0.6, tool: 'shovel', sound: 'dirt' });
+BLOCKS[B.MUD] = one('Mud', T.MUD, { hardness: 0.5, tool: 'shovel', sound: 'dirt' });
+BLOCKS[B.CLAY] = one('Clay', T.CLAY, { hardness: 0.6, tool: 'shovel', sound: 'dirt' });
+BLOCKS[B.BLACK_SAND] = one('Black Sand', T.BLACK_SAND, { hardness: 0.5, tool: 'shovel', gravity: true, sound: 'sand' });
+BLOCKS[B.PACKED_ICE] = one('Packed Ice', T.PACKED_ICE, { hardness: 0.5, tool: 'pickaxe', sound: 'glass', slippery: true });
+BLOCKS[B.SALT_BLOCK] = one('Salt Block', T.SALT_BLOCK, { hardness: 0.8, tool: 'pickaxe' });
+BLOCKS[B.MOSS] = one('Moss', T.MOSS, { hardness: 0.3, tool: 'shovel', sound: 'grass' });
+BLOCKS[B.ASH] = one('Ash', T.ASH, { hardness: 0.4, tool: 'shovel', sound: 'sand' });
+BLOCKS[B.MAGMA] = rock('Magma Rock', T.MAGMA, 2, { emit: 10 });
+BLOCKS[B.REDWOOD_LOG] = log('Redwood Log', T.REDWOOD_TOP, T.REDWOOD_SIDE);
+BLOCKS[B.REDWOOD_LEAVES] = leaf('Redwood Needles', T.REDWOOD_LEAVES, { drop: null });
+BLOCKS[B.ACACIA_LOG] = log('Acacia Log', T.ACACIA_TOP, T.ACACIA_SIDE);
+BLOCKS[B.ACACIA_LEAVES] = leaf('Acacia Leaves', T.ACACIA_LEAVES);
+BLOCKS[B.PALM_LOG] = log('Palm Log', T.PALM_TOP, T.PALM_SIDE);
+BLOCKS[B.PALM_LEAVES] = leaf('Palm Fronds', T.PALM_LEAVES);
+BLOCKS[B.MANGROVE_LOG] = log('Mangrove Log', T.MANGROVE_TOP, T.MANGROVE_SIDE);
+BLOCKS[B.MANGROVE_LEAVES] = leaf('Mangrove Leaves', T.MANGROVE_LEAVES);
+BLOCKS[B.MAPLE_LOG] = log('Amber Maple Log', T.MAPLE_TOP, T.MAPLE_SIDE);
+BLOCKS[B.MAPLE_LEAVES] = leaf('Amber Maple Leaves', T.MAPLE_LEAVES, { tint: 'none' });
+BLOCKS[B.GLOWCAP_STEM] = def('Glowcap Stem', T.GLOWCAP_STEM_TOP, T.GLOWCAP_STEM, T.GLOWCAP_STEM_TOP, { hardness: 1, tool: 'axe', sound: 'wood' });
+BLOCKS[B.GLOWCAP_CAP] = one('Glowcap Cap', T.GLOWCAP_CAP, { hardness: 0.4, tool: 'axe', emit: 11, sound: 'wood' });
+BLOCKS[B.PETRIFIED_LOG] = def('Petrified Log', T.PETRIFIED_TOP, T.PETRIFIED_SIDE, T.PETRIFIED_TOP, { hardness: 2.5, tool: 'pickaxe', tier: 1, sound: 'stone' });
+BLOCKS[B.FOSSIL_STONE] = rock('Fossil Stone', T.FOSSIL_STONE, 1.5);
+const CRYSTAL = { opaque: false, cutout: true, lightOp: 1, sound: 'glass' };
+BLOCKS[B.SKYGLASS_CRYSTAL] = one('Skyglass Crystal', T.SKYGLASS_CRYSTAL, { ...CRYSTAL, emit: 7, hardness: 3, tool: 'pickaxe', tier: 2, drop: 258 });
+BLOCKS[B.CAVE_CRYSTAL] = one('Cave Crystal', T.CAVE_CRYSTAL, { ...CRYSTAL, emit: 12, hardness: 1, tool: 'pickaxe' });
+BLOCKS[B.CORAL_ROSE] = one('Rose Coral', T.CORAL_ROSE, { hardness: 0.6 });
+BLOCKS[B.CORAL_AZURE] = one('Azure Coral', T.CORAL_AZURE, { hardness: 0.6 });
+BLOCKS[B.CORAL_GOLD] = one('Gold Coral', T.CORAL_GOLD, { hardness: 0.6 });
+BLOCKS[B.FERN] = plant('Fern', T.FERN, { drop: null, tint: 'grass' });
+BLOCKS[B.REEDS] = plant('Reeds', T.REEDS);
+BLOCKS[B.SHRUB] = plant('Shrub', T.SHRUB, { drop: 'deadbush', tint: 'grass' });
+BLOCKS[B.DRY_GRASS] = plant('Dry Grass', T.DRY_GRASS, { drop: null });
+BLOCKS[B.FLOWER_BLUE] = plant('Skybell', T.FLOWER_BLUE);
+BLOCKS[B.FLOWER_WHITE] = plant('Frostpetal', T.FLOWER_WHITE);
+BLOCKS[B.FLOWER_VIOLET] = plant('Duskbloom', T.FLOWER_VIOLET);
+BLOCKS[B.FLOWER_ORANGE] = plant('Embercup', T.FLOWER_ORANGE);
+BLOCKS[B.MUSHROOM_TAN] = plant('Tan Mushroom', T.MUSHROOM_TAN);
+BLOCKS[B.MUSHROOM_SPOTTED] = plant('Spotted Mushroom', T.MUSHROOM_SPOTTED);
+BLOCKS[B.GLOWSHROOM] = plant('Glowshroom', T.GLOWSHROOM, { emit: 11 });
+BLOCKS[B.CAVE_MOSS_TUFT] = plant('Cave Moss', T.CAVE_MOSS_TUFT, { drop: null });
+
 /** The wall torch held up by the block in direction [dx, dz] (one of the four sides). */
 export const wallTorchFacing = (dx, dz) => (dx > 0 ? B.WALL_TORCH_E : dx < 0 ? B.WALL_TORCH_W : dz > 0 ? B.WALL_TORCH_S : B.WALL_TORCH_N);
 // The box you aim at and see outlined, for blocks smaller than a full cube:
@@ -131,6 +210,9 @@ export const LIGHT_OP = new Uint8Array(BLOCK_ID_LIMIT);    // light attenuation 
 export const EMIT = new Uint8Array(BLOCK_ID_LIMIT);
 export const SOLID = new Uint8Array(BLOCK_ID_LIMIT);
 export const REPLACEABLE = new Uint8Array(BLOCK_ID_LIMIT);
+// What ores and caves treat as rock.
+export const STONE_FAMILY = new Uint8Array(BLOCK_ID_LIMIT);
+const STONES = [B.STONE, B.SLATE, B.DEEPSTONE, B.GRANITE, B.LIMESTONE, B.BASALT, B.MARBLE];
 // Rebuilt after mods register blocks (see modding.js).
 export function refreshBlockTables() {
   for (let i = 0; i < BLOCK_ID_LIMIT; i++) {
@@ -142,6 +224,8 @@ export function refreshBlockTables() {
     SOLID[i] = b.solid ? 1 : 0;
     REPLACEABLE[i] = b.replaceable ? 1 : 0;
   }
+  STONE_FAMILY.fill(0);
+  for (const id of STONES) STONE_FAMILY[id] = 1;
 }
 refreshBlockTables();
 
