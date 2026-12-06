@@ -8,7 +8,7 @@ import { I } from '../../src/items.js';
 import { CROPS } from '../../src/content.js';
 import { scoop, pour } from '../../src/buckets.js';
 import {
-  WET_RANGE, CROP_LIGHT, CROP_CHANCE_WET, CROP_CHANCE_DRY, TRAMPLE_FALL, isFarmland, isWet, tillAt, tickFarmland, tickCrop, trample,
+  WET_RANGE, CROP_LIGHT, CROP_CHANCE_WET, CROP_CHANCE_DRY, TRAMPLE_FALL, isFarmland, isWet, tillAt, TILL_THROUGH, tickFarmland, tickCrop, trample,
 } from '../../src/farming.js';
 
 // Flat world: grass at y 192 (G), plants cleared above it. Everything happens inside chunk 0, 0.
@@ -85,6 +85,26 @@ test('a hoe target becomes farmland', () => {
   w.setBlock(X + 5, Y, Z, B.WATER);
   assert.equal(tillAt(w, X + 5, G, Z), false);
   assert.equal(w.getBlock(X + 5, Y, Z), B.WATER);
+});
+
+test('a hoe tills through tall grass, flowers and wild crops only', () => {
+  const w = flatWorld();
+  const through = [B.TALL_GRASS, B.FERN, B.TALL_FERN, B.DRY_GRASS, B.FLOWER_RED, B.FLOWER_PINK, B.CACTUS_FLOWER, B.WILD_WHEAT, B.WILD_FLAX];
+  const stays = [B.OAK_SAPLING, B.REDWOOD_SAPLING, B.MUSHROOM_TAN, B.SHRUB, B.DEAD_BUSH, B.REEDS, B.WHEAT_CROP_0, B.TORCH];
+  for (const id of through) assert.ok(TILL_THROUGH.has(id), BLOCKS[id].name);
+  for (const id of stays) assert.ok(!TILL_THROUGH.has(id), BLOCKS[id].name);
+  // A sapling stays where it is, and the grass under it is not tilled.
+  const out = broken(w);
+  w.setBlock(X, Y, Z, B.OAK_SAPLING);
+  assert.equal(tillAt(w, X, G, Z), false);
+  assert.equal(w.getBlock(X, Y, Z), B.OAK_SAPLING);
+  assert.equal(w.getBlock(X, G, Z), B.GRASS);
+  // Tall grass goes, once, and the soil is tilled.
+  w.setBlock(X + 1, Y, Z, B.TALL_GRASS);
+  assert.equal(tillAt(w, X + 1, G, Z), true);
+  assert.equal(w.getBlock(X + 1, Y, Z), B.AIR);
+  assert.equal(w.getBlock(X + 1, G, Z), B.FARMLAND);
+  assert.deepEqual(out, [[X + 1, Y, Z, B.TALL_GRASS]]);
 });
 
 test('water within 4 blocks wets farmland', () => {

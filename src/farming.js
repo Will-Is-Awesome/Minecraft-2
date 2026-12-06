@@ -2,7 +2,8 @@
 // light, and farmland trampled back to dirt. Growth and wetness change only in random ticks
 // (World.randomTicks): this module sets onRandomTick on the farmland and crop blocks when loaded.
 // The crop blocks and their drops are registered in blocks.js and items.js from CROPS (content.js).
-import { B, BLOCKS, REPLACEABLE, isWater, isFluid } from './blocks.js';
+import { B, BLOCKS, REPLACEABLE, isWater } from './blocks.js';
+import { CROPS } from './content.js';
 
 /** Water this far away (|dx|, |dz|), level with the farmland or one above, keeps it wet. */
 export const WET_RANGE = 4;
@@ -25,19 +26,30 @@ export function isWet(world, x, y, z) {
   return false;
 }
 
+/**
+ * Plants a hoe tills through (it clears them first): the grasses (Tall Grass, Fern, Tall Fern, Dry
+ * Grass), the flowers (every FLOWER_ key and the Cactus Bloom) and the wild crops. Any other plant
+ * on top (a sapling, a mushroom, a shrub, reeds, a crop) stops the hoe and stays.
+ */
+export const TILL_THROUGH = new Set([
+  B.TALL_GRASS, B.FERN, B.TALL_FERN, B.DRY_GRASS, B.CACTUS_FLOWER,
+  ...Object.keys(B).filter((k) => k.startsWith('FLOWER_')).map((k) => B[k]),
+  ...CROPS.map((c) => B[c.wild]).filter((id) => REPLACEABLE[id]),
+]);
+
 const farmlandFor = (world, x, y, z) => (isWet(world, x, y, z) ? B.FARMLAND_WET : B.FARMLAND);
 
 /**
  * Hoe the block at x, y, z: grass or dirt becomes farmland (wet near water). The cell above must
- * be air or a replaceable block that is not a fluid; a plant there is removed first and reported
- * through world.onBlockBroken (for its drops). Returns whether it tilled.
+ * be air or a plant in TILL_THROUGH; that plant is removed first and reported through
+ * world.onBlockBroken (for its drops). Returns whether it tilled.
  */
 export function tillAt(world, x, y, z) {
   const id = world.getBlock(x, y, z);
   if (id !== B.GRASS && id !== B.DIRT) return false;
   const above = world.getBlock(x, y + 1, z);
   if (above !== B.AIR) {
-    if (!REPLACEABLE[above] || isFluid(above)) return false;
+    if (!TILL_THROUGH.has(above)) return false;
     if (!world.setBlock(x, y + 1, z, B.AIR)) return false;
     if (world.onBlockBroken) world.onBlockBroken(x, y + 1, z, above);
   }
