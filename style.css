@@ -34,6 +34,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-f
 .statrow { display: flex; justify-content: space-between; min-height: 16px; }
 .statrow img { width: 16px; height: 16px; margin-right: 1px; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .35)); }
 .rev { display: inline-flex; flex-direction: row-reverse; }
+#air { margin-left: auto; }
 #hotbar { display: flex; gap: 2px; padding: 3px; background: rgba(14, 15, 17, .5); border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(8px); box-shadow: 0 6px 24px rgba(0, 0, 0, .25); }
 
 .slot { position: relative; width: 46px; height: 46px; border-radius: 7px; display: grid; place-items: center; background: rgba(255, 255, 255, .035); border: 1px solid transparent; transition: background .12s, border-color .12s; }
@@ -102,6 +103,9 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 2p
 .slots { display: grid; grid-template-columns: repeat(9, 46px); gap: 3px; }
 .slots .slot { background: rgba(255, 255, 255, .045); border-color: rgba(255, 255, 255, .04); }
 #inv-grid { max-height: 52vh; overflow-y: auto; padding-right: 4px; }
+.inv-body { display: flex; gap: 12px; align-items: flex-start; }
+.slots.armor-col { grid-template-columns: 46px; padding-right: 12px; border-right: 1px solid var(--line); }
+.armor-slot img.ghost { opacity: .16; filter: grayscale(1); }
 #palette-bar { width: 438px; margin-bottom: 10px; }
 #palette-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
 #palette-tabs button { padding: 4px 9px; font-size: 12px; border-radius: 6px; background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .08); color: inherit; cursor: pointer; }

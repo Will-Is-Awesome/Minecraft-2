@@ -2,7 +2,7 @@
 // Loaded after items.js (it imports from it); items.js does not import this module.
 import { B, BLOCKS, BLOCK_KEYS } from './blocks.js';
 import { I, matches } from './items.js';
-import { STONES, WOODS, COLOURS, STORAGE, SMELTING, TIERS, GOLD_TOOLS, TOOL_TYPES, toolKey, planksKey } from './content.js';
+import { STONES, WOODS, COLOURS, STORAGE, SMELTING, TIERS, GOLD_TOOLS, TOOL_TYPES, ARMOR_SETS, toolKey, planksKey, armorKey } from './content.js';
 
 // ---------- ingredients ----------
 // An ingredient is an item or block id, or { any: [ids], label }.
@@ -42,6 +42,13 @@ for (const t of [...TIERS, GOLD_TOOLS]) {
   const mat = TOOL_MATERIAL[material] ?? I[material];
   for (const type of TOOL_TYPES) toolRecipes.push(shaped([I[toolKey(type, t)], 1], TOOL_SHAPES[type], { M: mat, S: I.STICK }));
 }
+
+// Armor, in slot order: helmet, chestplate, leggings, boots. Leather pieces put one Flax Fibre in a gap.
+const ARMOR_SHAPES = [['MMM', 'M M'], ['M M', 'MMM', 'MMM'], ['MMM', 'M M', 'M M'], ['M M', 'M M']];
+const LEATHER_SHAPES = [['LLL', 'LFL'], ['LFL', 'LLL', 'LLL'], ['LLL', 'LFL', 'L L'], ['LFL', 'L L']];
+const armorRecipes = ARMOR_SETS.flatMap((set) => [0, 1, 2, 3].map((slot) => (set.key === 'LEATHER'
+  ? shaped([I[armorKey(slot, set)], 1], LEATHER_SHAPES[slot], { L: I.LEATHER, F: I.FLAX_FIBRE })
+  : shaped([I[armorKey(slot, set)], 1], ARMOR_SHAPES[slot], { M: I[set.material] }))));
 
 // The Crafting Table, Furnace and Chest (registered in blocks.js).
 const tableRecipes = [
@@ -107,6 +114,7 @@ export const RECIPES = [
   shapeless([I.TOMATO_SOUP, 1], [[I.BOWL, 1], [I.TOMATO, 3]]),
   shapeless([I.PUMPKIN_PIE, 1], [[B.PUMPKIN, 1], [I.WHEAT, 2]]),
   shapeless([I.PUMPKIN_SEEDS, 4], [[B.PUMPKIN, 1]]),
+  ...armorRecipes,
 ];
 
 // ---------- sizes ----------

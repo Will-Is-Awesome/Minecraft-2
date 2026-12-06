@@ -1,6 +1,6 @@
 // Items (tools, food, materials) and the inventory model. Recipes are in recipes.js.
 import { B, BLOCKS, BLOCK_KEYS, isBlockId } from './blocks.js';
-import { TIERS, GOLD_TOOLS, TOOL_TYPES, TOOL_LABEL, ORES, CROPS, toolKey, toolStats } from './content.js';
+import { TIERS, GOLD_TOOLS, TOOL_TYPES, TOOL_LABEL, ORES, CROPS, ARMOR_SETS, ARMOR_LABEL, toolKey, toolStats, armorKey, armorStats } from './content.js';
 
 export const I = {
   STICK: 256, COAL: 257, SHARD: 258, APPLE: 259, MEAT_RAW: 260, MEAT_COOKED: 261, ESSENCE: 262,
@@ -97,6 +97,15 @@ export function loadStack(s) {
 
 export const isFood = (id) => !!(!isBlockId(id) && ITEMS[id]?.food);
 
+/** A tool's or an armor piece's full durability; undefined for anything that does not wear. */
+export function maxDur(id) {
+  if (isBlockId(id)) return undefined;
+  const it = ITEMS[id];
+  return it?.tool?.dur ?? it?.armor?.dur;
+}
+/** Is this item armor worn in armor slot `slot` (0 helmet .. 3 boots)? */
+export const isArmorFor = (id, slot) => !isBlockId(id) && ITEMS[id]?.armor?.slot === slot;
+
 // Items added in 2.5, in this order (ids from 275, sprites from 768).
 addItem('CLAY_BALL', 'Clay Ball');
 addItem('BRICK_ITEM', 'Brick');
@@ -156,6 +165,13 @@ addItem('BOWL', 'Bowl');
 addItem('TOMATO_SOUP', 'Tomato Soup', { food: 7, sat: 8.4, stack: 16, returns: I.BOWL });
 addItem('PUMPKIN_PIE', 'Pumpkin Pie', { food: 8, sat: 6.4 });
 
+// Armor (section 5, task 3): set by set, piece by piece. A piece has `armor: { slot, points, dur }`.
+for (const set of ARMOR_SETS) {
+  for (let slot = 0; slot < 4; slot++) {
+    addItem(armorKey(slot, set), `${set.name} ${ARMOR_LABEL[slot]}`, { stack: 1, category: 'tools', armor: armorStats(slot, set) });
+  }
+}
+
 // ---------- Crafting ----------
 // Recipes live in recipes.js (which imports this module). A recipe input is
 // [itemId or { any: [ids], label }, count].
@@ -164,11 +180,29 @@ export function matches(ing, id) {
 }
 
 export class Inventory {
-  /** saved: the slots from a save; seen: item ids ever held (save.seen), or none to seed it from the slots. */
-  constructor(saved, seen) {
+  /**
+   * saved: the slots from a save; seen: item ids ever held (save.seen), or none to seed it from the
+   * slots; armor: the four armor slots from a save (save.armor), or none.
+   */
+  constructor(saved, seen, armor) {
     this.slots = new Array(36).fill(null);
     // Skip things that no longer exist (e.g. from a mod that was removed).
     if (Array.isArray(saved)) saved.forEach((s, i) => { if (i < 36) this.slots[i] = loadStack(s); });
+    // The worn armor: helmet, chestplate, leggings, boots. Separate from the 36 slots: take, remove
+    // and countOf never touch it. What a save had in an armor slot that is not armor for that slot
+    // goes to `misplaced`, for the caller to give back.
+    this.armor = [null, null, null, null];
+    this.misplaced = [];
+    if (Array.isArray(armor)) {
+      armor.slice(0, 4).forEach((saved, i) => {
+        const s = loadStack(saved);
+        if (!s) return;
+        if (!isArmorFor(s.id, i)) { this.misplaced.push(s); return; }
+        const dur = typeof s.dur === 'number' && s.dur > 0 ? s.dur : maxDur(s.id);
+        this.armor[i] = { ...s, count: 1, dur };
+        if (s.count > 1) this.misplaced.push({ ...s, count: s.count - 1, dur });
+      });
+    }
     // Every item id ever held, for recipe discovery. Saved separately as save.seen.
     this.seen = new Set();
     if (Array.isArray(seen)) for (const id of seen) { if (isKnownItem(id)) this.seen.add(id); }
@@ -177,8 +211,11 @@ export class Inventory {
 
   serialize() { return this.slots.map((s) => (s ? { ...s } : null)); }
 
-  /** Add everything the slots hold now to `seen`. */
-  noteHeld() { for (const s of this.slots) if (s) this.seen.add(s.id); }
+  /** The four armor slots, for save.armor. */
+  serializeArmor() { return this.armor.map((s) => (s ? { ...s } : null)); }
+
+  /** Add everything the slots and the armor slots hold now to `seen`. */
+  noteHeld() { for (const s of [...this.slots, ...(this.armor || [])]) if (s) this.seen.add(s.id); }
 
   /** How many of an item would fit. */
   room(id) {
@@ -232,8 +269,8 @@ export class Inventory {
     }
     for (let i = 0; i < 36 && count > 0; i++) {
       if (!this.slots[i]) {
-        const tool = ITEMS[id]?.tool;
-        this.slots[i] = { id, count: 1, ...(tool ? { dur: dur ?? tool.dur } : {}) };
+        const full = maxDur(id);
+        this.slots[i] = { id, count: 1, ...(full !== undefined ? { dur: dur ?? full } : {}) };
         count--;
       }
     }

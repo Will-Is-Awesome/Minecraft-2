@@ -164,3 +164,28 @@ export function toolStats(type, t) {
     dmg: type === 'hoe' ? 1 : (type === 'sword' ? 4 : 2) + t.dmg,
   };
 }
+
+// ---------- armor (section 5, task 3) ----------
+
+/** The four armor pieces, in armor-slot order; each set's items are <PIECE>_<set key>. */
+export const ARMOR_PIECES = ['HELMET', 'CHESTPLATE', 'LEGGINGS', 'BOOTS'];
+export const ARMOR_LABEL = ['Helmet', 'Chestplate', 'Leggings', 'Boots'];
+/** A piece's durability is its set's `dur` times its factor, rounded. */
+export const ARMOR_DUR_FACTOR = [1, 1.5, 1.3, 1.1];
+/**
+ * Armor sets, weakest first. `material` is the I key the pieces are crafted from (leather pieces
+ * also take one Flax Fibre); `points` per piece in slot order (each point takes 4% off a hit);
+ * `dur` is the helmet's durability.
+ */
+export const ARMOR_SETS = [
+  { key: 'LEATHER', name: 'Leather', material: 'LEATHER', points: [1, 2, 2, 1], dur: 50 },
+  { key: 'COPPER', name: 'Copper', material: 'COPPER_INGOT', points: [1, 3, 3, 1], dur: 90 },
+  { key: 'BRONZE', name: 'Bronze', material: 'BRONZE_INGOT', points: [2, 4, 3, 1], dur: 140 },
+  { key: 'IRON', name: 'Iron', material: 'IRON_INGOT', points: [2, 5, 4, 2], dur: 200 },
+  { key: 'SKY', name: 'Skyglass', material: 'SHARD', points: [3, 6, 5, 2], dur: 340 },
+  { key: 'EMBER', name: 'Emberforged', material: 'EMBERSTEEL_INGOT', points: [4, 7, 6, 3], dur: 520 },
+];
+/** The I key of a set's piece: armorKey(0, ARMOR_SETS[0]) === 'HELMET_LEATHER'. */
+export const armorKey = (slot, set) => `${ARMOR_PIECES[slot]}_${set.key}`;
+/** A piece's stats: its slot, armor points and durability. */
+export const armorStats = (slot, set) => ({ slot, points: set.points[slot], dur: Math.round(set.dur * ARMOR_DUR_FACTOR[slot]) });

@@ -6,7 +6,7 @@ import { mulberry32 } from './noise.js';
 import { T, BLOCKS, BOXES, isBlockId } from './blocks.js';
 import { I, ITEMS, TOOL_TIERS } from './items.js';
 import { BIOMES, BIOME } from './biomes.js';
-import { STONES, WOODS, COLOURS, ORES, STORAGE, TOOL_TYPES, CROPS, planksKey, toolKey } from './content.js';
+import { STONES, WOODS, COLOURS, ORES, STORAGE, TOOL_TYPES, CROPS, ARMOR_SETS, planksKey, toolKey, armorKey } from './content.js';
 
 export const TILE = 32;
 // The atlas is ATLAS_TILES x ATLAS_TILES tiles: 4096 in all, room for plenty of mods.
@@ -1874,6 +1874,73 @@ export function buildAtlas() {
     }
   }
 
+  // Armor (section 5, task 3): four pieces seen from the front, in each set's colours. A shape
+  // gives each pixel a part: 'body', 'trim' (a lighter band or edge), 'seam' (a dark line) or null.
+  const ARMOR_PAL = {
+    LEATHER: [[66, 38, 20], [100, 60, 32], [134, 86, 50], [166, 116, 74], [198, 152, 106]],
+    COPPER: MP.copper, BRONZE: MP.bronze, IRON: MP.iron, SKY: P.sky, EMBER: MP.ember,
+  };
+  const ARMOR_SHAPES = [
+    (dx, py) => {                                   // helmet: a dome with a brow band, cheek guards round an open face
+      const ax = Math.abs(dx);
+      if (py <= 19) {
+        if ((dx / 12) ** 2 + ((py - 19) / 13) ** 2 > 1) return null;
+        if (py > 15.5) return 'trim';
+        return ax < 0.8 && py > 8 ? 'seam' : 'body';
+      }
+      if (py > 27 || ax < 6.5 || ax > 12 - (py - 19) * 0.35) return null;
+      return ax < 7.6 ? 'trim' : 'body';
+    },
+    (dx, py) => {                                   // chestplate: shoulders, a scooped neck, a tapered body
+      const ax = Math.abs(dx);
+      if (py < 4 || py > 28) return null;
+      if ((dx / 5.5) ** 2 + ((py - 4) / 4.5) ** 2 < 1) return null;            // neck
+      if (py < 12 && ax <= 14.5 - Math.max(0, py - 9) * 0.6) {                  // shoulders
+        if (ax > 10.5 && py > 10) return null;
+        return py < 5.6 || ax > 13 ? 'trim' : ax > 9.5 && ax < 10.5 ? 'seam' : 'body';
+      }
+      const half = 10.5 - Math.max(0, py - 20) * 0.25;
+      if (ax > half) return null;
+      if (py > 26.4) return 'trim';
+      return ax < 0.6 ? 'seam' : 'body';
+    },
+    (dx, py) => {                                   // leggings: a waistband, two legs with a gap between
+      const ax = Math.abs(dx);
+      if (py < 4 || py > 29) return null;
+      if (py < 8.5) return ax <= 11 ? 'trim' : null;
+      if (ax > 11 - (py - 8.5) * 0.08) return null;
+      if (py > 12 && ax < 1.6 + (py - 12) * 0.05) return null;
+      if (py > 27) return 'trim';
+      return ax > 5.8 && ax < 6.6 && py > 13 ? 'seam' : 'body';
+    },
+    (dx, py) => {                                   // boots: a pair, toes outwards, cuffs at the top
+      const ax = Math.abs(dx);
+      if (py < 8 || py > 28) return null;
+      if (py < 20) {
+        if (ax < 3.5 || ax > 11.5) return null;
+        return py < 10.5 ? 'trim' : 'body';
+      }
+      const toe = 15 - Math.max(0, py - 24) * 0.6 - (py < 22 ? (22 - py) * 1.2 : 0);
+      if (ax < 3.5 || ax > toe) return null;
+      return py > 26.4 ? 'seam' : 'body';
+    },
+  ];
+  for (const set of ARMOR_SETS) {
+    const pal = ARMOR_PAL[set.key];
+    ARMOR_SHAPES.forEach((shape, slot) => sprite(I[armorKey(slot, set)], (px, py) => {
+      const dx = px - 16, part = shape(dx, py);
+      if (!part) return null;
+      // Lit from the top left, rounded towards the edges.
+      let f = 0.55 - dx * 0.018 - (py - 16) * 0.012 + rnd() * 0.05;
+      if (part === 'trim') f += 0.2;
+      else if (part === 'seam') f -= 0.3;
+      if (set.key === 'LEATHER' && part === 'trim' && Math.floor(px) % 3 === 0) return [222, 200, 160];       // stitching
+      if (set.key === 'SKY' && part === 'body' && Math.abs(((px + py) % 9) - 4.5) < 0.6) f += 0.3;            // glints in the glass
+      if (set.key === 'EMBER' && part === 'seam') return ramp(pal, 0.92);                                      // glowing seams
+      return ramp(pal, clamp(f));
+    }));
+  }
+
   // Lava: molten orange churning around darker crusted patches, with bright seams.
   tile(T.LAVA, (s) => {
     const LAVA_PAL = [[120, 26, 6], [186, 56, 10], [232, 104, 18], [252, 160, 40], [255, 222, 120]];
@@ -2395,11 +2462,12 @@ export function itemIcon(atlas, id, size = 64) {
   return url;
 }
 
-// Small vector HUD icons (health, hunger, air).
+// Small vector HUD icons (health, hunger, air, armor).
 const HUD_STYLE = {
   heart: { fill: ['#d8675c', '#a63a33'] },
   food: { fill: ['#d9a066', '#9c6234'] },
   air: { fill: ['rgba(190,222,245,.9)', 'rgba(110,160,205,.9)'] },
+  shield: { fill: ['#d6dde4', '#7f8c99'] },
 };
 function hudPath(g, kind) {
   g.beginPath();
@@ -2419,6 +2487,14 @@ function hudPath(g, kind) {
     g.quadraticCurveTo(28, 26, 26, 26);
     g.lineTo(6, 26);
     g.quadraticCurveTo(4, 26, 4, 24);
+  } else if (kind === 'shield') {
+    // a heater shield: flat top with rounded corners, sides curving to a point
+    g.moveTo(16, 3.5);
+    g.lineTo(26, 5.5);
+    g.quadraticCurveTo(28, 6, 28, 8.5);
+    g.bezierCurveTo(28, 18, 23, 24.5, 16, 29);
+    g.bezierCurveTo(9, 24.5, 4, 18, 4, 8.5);
+    g.quadraticCurveTo(4, 6, 6, 5.5);
   } else {
     g.arc(16, 16, 11, 0, Math.PI * 2);
   }
@@ -2445,6 +2521,10 @@ export function hudIcon(kind, fill) {
     if (kind === 'food') {
       g.strokeStyle = 'rgba(90,50,20,.55)'; g.lineWidth = 1.6;
       for (const x of [11, 16, 21]) { g.beginPath(); g.moveTo(x - 2, 13); g.lineTo(x + 2, 18); g.stroke(); }
+    }
+    if (kind === 'shield') {
+      g.strokeStyle = 'rgba(255,255,255,.6)'; g.lineWidth = 1.6;
+      g.beginPath(); g.moveTo(16, 7); g.lineTo(16, 24); g.stroke();
     }
     if (kind === 'air') {
       g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 2;

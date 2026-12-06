@@ -145,7 +145,10 @@ export class EntityManager {
   killMob(m) {
     this.mobs.splice(this.mobs.indexOf(m), 1);
     const [x, y, z] = m.pos;
-    if (m.type === 'buck') this.spawnItem(I.MEAT_RAW, 1 + Math.floor(Math.random() * 2), x, y + 0.5, z);
+    if (m.type === 'buck') {
+      this.spawnItem(I.MEAT_RAW, 1 + Math.floor(Math.random() * 2), x, y + 0.5, z);
+      this.spawnItem(I.HIDE, 1 + Math.floor(Math.random() * 2), x, y + 0.5, z);
+    }
     if (m.type === 'hollow') {
       if (Math.random() < 0.6) this.spawnItem(I.ESSENCE, 1, x, y + 0.8, z);
       if (Math.random() < 0.3) this.spawnItem(I.COAL, 1, x, y + 0.8, z);
@@ -194,7 +197,7 @@ export class EntityManager {
         mx = dx / (dist || 1); mz = dz / (dist || 1);
         if (dist < 1.3 && Math.abs(dy) < 1.6 && m.attackCd <= 0) {
           m.attackCd = 1;
-          p.damage(ctx.mobDamage ?? 3, [mx, 0, mz]);
+          p.damage(ctx.mobDamage ?? 3, [mx, 0, mz], 'mob');
           this.audio.play('hollowAttack', { pos: m.pos });
         }
         if (dist < 0.9) { mx = 0; mz = 0; }

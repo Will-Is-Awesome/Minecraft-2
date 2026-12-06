@@ -424,3 +424,14 @@ test('useUp: an apple leaves nothing behind, and an empty slot gives nothing', (
   assert.deepEqual(inv.slots[3], { id: I.APPLE, count: 4 });
   assert.equal(inv.useUp(9), null);
 });
+
+test('a crafted or added armor piece comes at full durability; a worn one keeps its own', () => {
+  const g = new CraftGrid(3);
+  for (const i of [0, 2, 3, 5]) g.cells[i] = { id: I.IRON_INGOT, count: 2 };
+  assert.deepEqual(g.result()?.out, [I.BOOTS_IRON, 1]);
+  const inv = new Inventory();
+  assert.equal(g.takeAll(inv), 2);
+  assert.deepEqual(inv.slots.filter(Boolean), [{ id: I.BOOTS_IRON, count: 1, dur: 220 }, { id: I.BOOTS_IRON, count: 1, dur: 220 }]);
+  inv.add(I.HELMET_SKY, 1, 5);
+  assert.deepEqual(inv.slots.filter(Boolean)[2], { id: I.HELMET_SKY, count: 1, dur: 5 });
+});

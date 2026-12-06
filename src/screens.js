@@ -1,13 +1,13 @@
 // Slot rules and crafting logic shared by the inventory, crafting table, furnace and chest
 // screens. No DOM here: ui.js draws the screens on top of these.
-import { itemDef, ITEMS, matches, loadStack } from './items.js';
+import { itemDef, matches, loadStack, maxDur } from './items.js';
 import { matchGrid, recipeMatches, recipeSize, isBulk, smeltResult, fuelTime } from './recipes.js';
 
 const maxStack = (id) => itemDef(id).stack;
-/** A new stack of an item; a tool comes at full durability. */
+/** A new stack of an item; a tool or an armor piece comes at full durability. */
 export function makeStack(id, count) {
-  const tool = ITEMS[id]?.tool;
-  return { id, count, ...(tool ? { dur: tool.dur } : {}) };
+  const full = maxDur(id);
+  return { id, count, ...(full !== undefined ? { dur: full } : {}) };
 }
 const copy = (s) => (s ? { ...s } : null);
 

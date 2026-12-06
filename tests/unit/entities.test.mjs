@@ -33,3 +33,23 @@ test('the entity mesh carries the tint: 12 floats a vertex, leaf particles and i
   assert.ok(leaf >= 3 * 6 + 36, `${leaf} leaf-tinted vertices`);
   assert.ok(grass >= 6, `${grass} grass-tinted vertices`);
 });
+
+test('a Bramblebuck drops 1 or 2 Hide as well as its meat', async () => {
+  const { I } = await import('../../src/items.js');
+  const world = { getLight: () => ({ sky: 15, block: 0 }), getBlock: () => B.AIR };
+  const em = new EntityManager(world);
+  const seen = new Set();
+  for (let k = 0; k < 200; k++) {
+    em.items.length = 0;
+    const m = { type: 'buck', pos: [0, 70, 0] };
+    em.mobs.push(m);
+    em.killMob(m);
+    const hide = em.items.filter((it) => it.id === I.HIDE).reduce((n, it) => n + it.count, 0);
+    const meat = em.items.filter((it) => it.id === I.MEAT_RAW).reduce((n, it) => n + it.count, 0);
+    assert.ok(hide === 1 || hide === 2, `kill ${k}: ${hide} hide`);
+    assert.ok(meat === 1 || meat === 2, `kill ${k}: ${meat} meat`);
+    seen.add(hide);
+  }
+  assert.deepEqual([...seen].sort(), [1, 2]);
+  assert.equal(em.mobs.length, 0);
+});

@@ -11,6 +11,7 @@ import { ITEMS, Inventory, itemDef, isFood, I, canHarvest as canHarvestWith, loa
 import { tillAt, trample, isFarmland } from './farming.js';
 import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
 import { Player, safeFromLava } from './player.js';
+import { Armor } from './armor.js';
 import { raycast } from './physics.js';
 import { fromFrame } from './tilt.js';
 import { EntityManager } from './entities.js';
@@ -91,7 +92,9 @@ const DIFFICULTIES = {
 };
 let difficulty = DIFFICULTIES[save?.difficulty] ? save.difficulty : DIFFICULTIES[pending?.difficulty] ? pending.difficulty : 'normal';
 // save.seen: item ids ever held (recipe discovery); older saves have none and seed it from the inventory.
-const inv = new Inventory(save?.inv, save?.seen);
+// save.armor: the four worn pieces; older saves have none.
+const inv = new Inventory(save?.inv, save?.seen, save?.armor);
+player.armor = new Armor(inv.armor);
 if (!save) {
   if (player.mode === 'creative') DEFAULT_HOTBAR.forEach((id, i) => { inv.slots[i] = { id, count: 64 }; });
 }
@@ -153,6 +156,7 @@ function writeSave() {
       format: worlds.FORMAT, seed, spawn, mode: player.mode, difficulty, inv: inv.serialize(), selected, time: timeOfDay, weather: weather.serialize(),
       // The inventory's crafting grid, and a stack held on the cursor, so nothing is lost if the page closes.
       seen: [...inv.seen], grid: ui.grid.serialize(), ...(ui.cursor ? { cursor: { ...ui.cursor } } : {}),
+      armor: inv.serializeArmor(),
       // What sits in an open crafting table's grid (the table keeps nothing): given back on load.
       ...(ui.tableGrid.isEmpty() ? {} : { spill: ui.tableGrid.serialize().filter(Boolean) }),
       player: {
@@ -340,6 +344,11 @@ for (const s of [save?.cursor, ...(Array.isArray(save?.spill) ? save.spill : [])
     else if (held.count > 0) dropAtFeet(held.id, held.count, held.dur);
   }
 }
+// What a save had in an armor slot that cannot be worn there goes into the inventory, else at the feet.
+for (const s of inv.misplaced.splice(0)) {
+  const left = inv.add(s.id, s.count, s.dur);
+  if (left > 0) dropAtFeet(s.id, left, s.dur);
+}
 // Creative has no grid: give its items back.
 if (player.mode === 'creative') ui.returnAll();
 
@@ -363,6 +372,11 @@ player.onHurt = () => {
   const el = $('hurt-overlay');
   el.classList.add('on');
   setTimeout(() => el.classList.remove('on'), 120);
+};
+player.onArmorBreak = (stacks) => {
+  for (const s of stacks) ui.toast(`Your ${itemDef(s.id).name} broke!`);
+  audio.play('break', { mat: 'stone' });
+  if (ui.screen === 'inventory') ui.renderInventory();
 };
 player.onDeath = () => {
   if (ui.screen) ui.closeScreen();
@@ -1110,7 +1124,7 @@ function frame(now) {
       wasInWater = player.inWater;
     }
     if (player.pos[1] < -40) {
-      if (player.survival) player.damage(1000); else placeAtSpawn();
+      if (player.survival) player.damage(1000, null, 'void'); else placeAtSpawn();
     }
     mouse.attackCd -= dt;
     if (active && !player.dead) {

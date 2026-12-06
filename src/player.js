@@ -56,6 +56,8 @@ export class Player extends Body {
     this.dead = false;
     this.bob = 0;
     this.onHurt = null; // (amount) callback
+    this.armor = null;  // an Armor (armor.js) over the inventory's armor slots
+    this.onArmorBreak = null; // (stacks) callback: worn pieces that just broke
     this.onDeath = null;
     this.onLand = null;
   }
@@ -72,20 +74,31 @@ export class Player extends Body {
     return [-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp];
   }
 
-  // force: lands even while invulnerable from another hurt (lava keeps its own clock).
+  /**
+   * A hit. cause: 'mob', 'fall', 'cactus', 'lava' (armor reduces these), 'drown', 'starve', 'void',
+   * or none (a mod's damage). force: lands even while invulnerable from another hurt (lava keeps its
+   * own clock). A hit the armor takes all of still knocks back, wears the armor and makes the player
+   * invulnerable for a moment, but does not flash or sound.
+   */
   damage(amount, knock, cause = null, force = false) {
     if (!this.survival || this.dead || (this.invuln > 1e-6 && !force) || amount <= 0) return;
+    let dealt = amount;
+    if (this.armor) {
+      const r = this.armor.absorb(amount, cause);
+      dealt = r.dealt;
+      if (r.broke.length && this.onArmorBreak) this.onArmorBreak(r.broke);
+    }
     this.deathCause = cause;
-    this.health = Math.max(0, this.health - amount);
+    this.health = Math.max(0, this.health - dealt);
     this.invuln = 0.5;
-    this.hurtTime = 0.4;
+    if (dealt > 0) this.hurtTime = 0.4;
     this.exhaustion += 0.1;
     if (knock) {
       this.vel[0] += knock[0] * 6;
       this.vel[2] += knock[2] * 6;
       this.vel[1] = Math.max(this.vel[1], 4.5);
     }
-    if (this.onHurt) this.onHurt(amount);
+    if (dealt > 0 && this.onHurt) this.onHurt(dealt);
     if (this.health <= 0) {
       this.dead = true;
       if (this.onDeath) this.onDeath();
@@ -175,9 +188,9 @@ export class Player extends Body {
     if (!this.survival) { this.air = 10; return; }
 
     // Fall damage
-    if (this.landedFall > 3.4) this.damage(Math.floor(this.landedFall - 3));
+    if (this.landedFall > 3.4) this.damage(Math.floor(this.landedFall - 3), null, 'fall');
     // Cactus
-    if (this.touching(B.CACTUS)) this.damage(1);
+    if (this.touching(B.CACTUS)) this.damage(1, null, 'cactus');
     // Lava: at once on contact, then every LAVA_EVERY seconds, whatever else has just hurt.
     if (this.touchingLava()) {
       this.lavaTimer -= dt;
@@ -189,7 +202,7 @@ export class Player extends Body {
       if (this.air <= 0) {
         this.air = 0;
         this.drownTimer += dt;
-        if (this.drownTimer >= 1) { this.drownTimer = 0; this.damage(2); }
+        if (this.drownTimer >= 1) { this.drownTimer = 0; this.damage(2, null, 'drown'); }
       }
     } else {
       this.air = Math.min(10, this.air + dt * 5);
@@ -208,7 +221,7 @@ export class Player extends Body {
     } else this.regenTimer = 0;
     if (this.hunger <= 0) {
       this.starveTimer += dt;
-      if (this.starveTimer >= 4) { this.starveTimer = 0; if (this.health > 1) this.damage(1); }
+      if (this.starveTimer >= 4) { this.starveTimer = 0; if (this.health > 1) this.damage(1, null, 'starve'); }
     }
   }
 }

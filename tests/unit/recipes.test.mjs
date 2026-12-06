@@ -235,3 +235,50 @@ test('foods: potatoes bake and carrots roast', () => {
   assert.deepEqual(smeltResult(I.CARROT), [I.ROASTED_CARROT, 1]);
   assert.equal(smeltResult(I.TOMATO), null);
 });
+
+// ---------- armor (section 5, task 3) ----------
+
+test('armor: all 24 pieces match their pattern and nothing else does; a crafted piece has full durability', async () => {
+  const { ITEMS } = await import('../../src/items.js');
+  const { ARMOR_SETS, ARMOR_PIECES } = await import('../../src/content.js');
+  const { recipeMatches } = await import('../../src/recipes.js');
+  const { CraftGrid } = await import('../../src/screens.js');
+  const SHAPES = [['MMM', 'M M'], ['M M', 'MMM', 'MMM'], ['MMM', 'M M', 'M M'], ['M M', 'M M']];
+  const LEATHER = [['LLL', 'LFL'], ['LFL', 'LLL', 'LLL'], ['LLL', 'LFL', 'L L'], ['LFL', 'L L']];
+  const ids = { L: I.LEATHER, F: I.FLAX_FIBRE };
+  // A pattern laid out in a 3×3 grid at row `oy`.
+  const lay = (pattern, key, oy = 0) => {
+    const cells = new Array(9).fill(null);
+    pattern.forEach((row, y) => [...row].forEach((ch, x) => { if (ch !== ' ') cells[(y + oy) * 3 + x] = key[ch]; }));
+    return cells;
+  };
+  let n = 0;
+  for (const set of ARMOR_SETS) {
+    const M = I[set.material];
+    assert.ok(M, set.material);
+    for (let slot = 0; slot < 4; slot++) {
+      const id = I[`${ARMOR_PIECES[slot]}_${set.key}`];
+      const r = find(id);
+      assert.ok(r, `recipe for ${ITEMS[id].name}`);
+      assert.deepEqual(r.out, [id, 1]);
+      const pattern = set.key === 'LEATHER' ? LEATHER[slot] : SHAPES[slot];
+      const key = set.key === 'LEATHER' ? ids : { M };
+      assert.deepEqual(r.pattern, pattern, ITEMS[id].name);
+      for (let oy = 0; oy + pattern.length <= 3; oy++) {
+        const cells = lay(pattern, key, oy);
+        assert.equal(matchGrid(cells, 3), r, `${ITEMS[id].name} at row ${oy}`);
+        const others = RECIPES.filter((x) => x !== r && recipeMatches(x, cells, 3));
+        assert.deepEqual(others.map((x) => x.out[0]), [], `${ITEMS[id].name}: nothing else matches`);
+      }
+      // Two-row pieces fit the inventory's 2×2 grid? No: they are three wide.
+      assert.equal(needsTable(r), true);
+      const g = new CraftGrid(3);
+      lay(pattern, key).forEach((c, i) => { if (c) g.cells[i] = { id: c, count: 1 }; });
+      assert.deepEqual(g.take(), { id, count: 1, dur: ITEMS[id].armor.dur }, `${ITEMS[id].name} crafted whole`);
+      n++;
+    }
+  }
+  assert.equal(n, 24);
+  // Leather without its flax fibre makes nothing.
+  assert.equal(matchGrid(lay(SHAPES[0], { M: I.LEATHER }), 3), null);
+});
