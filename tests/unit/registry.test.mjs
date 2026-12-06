@@ -41,14 +41,17 @@ test('addBlock hands out the next ids in VANILLA_HIGH and records the key', () =
 });
 
 test('addItem hands out ids from 275 and sprite tiles from 768', () => {
+  // The game's own added items come first (CLAY_BALL is the first, at 275 with sprite 768).
+  assert.equal(I.CLAY_BALL, 275);
+  assert.equal(ITEMS[I.CLAY_BALL].tile, ADDED_ITEM_TILES.first);
+  const last = Math.max(...Object.values(I));
   const first = addItem('TEST_ITEM_A', 'Test Item A');
-  assert.equal(first, I.SWORD_SKY + 1);
-  assert.equal(first, 275);
-  assert.equal(ITEMS[first].tile, ADDED_ITEM_TILES.first);
+  assert.equal(first, last + 1);
+  assert.equal(ITEMS[first].tile, ITEMS[last].tile + 1);
   assert.equal(ADDED_ITEM_TILES.first, 768);
   const tool = addItem('TEST_ITEM_B', 'Test Tool', { tool: { type: 'pickaxe', tier: 2, speed: 4, dur: 10, dmg: 2 } });
   assert.equal(tool, first + 1);
-  assert.equal(ITEMS[tool].tile, 769);
+  assert.equal(ITEMS[tool].tile, ITEMS[first].tile + 1);
   assert.equal(ITEMS[tool].stack, 1);
   assert.equal(ITEMS[tool].category, 'tools');
   assert.equal(I.TEST_ITEM_B, tool);

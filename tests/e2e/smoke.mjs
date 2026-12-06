@@ -115,6 +115,58 @@ try {
   await g.page.screenshot({ path: shot2 });
   console.log(`  screenshot: ${shot2}`);
 
+  // Every block in the creative palette, placed in walls of 72 (18 by 4) in front of the player:
+  // each reads back, and each wall is photographed (BLOCKHAVEN_SHOTS) to look at the textures.
+  const allBlocks = await g.page.evaluate(async () => {
+    const { BLOCKS, BLOCK_KEYS } = await import('/src/blocks.js');
+    return BLOCK_KEYS.map((k, id) => (k && id > 0 && BLOCKS[id].creative !== false ? id : 0)).filter(Boolean);
+  });
+  const allBad = [];
+  for (let w = 0; w * 72 < allBlocks.length; w++) {
+    const ids = allBlocks.slice(w * 72, w * 72 + 72);
+    const res = await g.page.evaluate(async (ids) => {
+      const { B } = await import('/src/blocks.js');
+      const { world, player } = window.game;
+      const frame = () => new Promise((r) => requestAnimationFrame(r));
+      window.__wall ||= { px: Math.floor(player.pos[0]) - 6, pz: Math.floor(player.pos[2]) - 6, oy: Math.floor(player.pos[1]) - 2 };
+      const { px, pz, oy } = window.__wall;
+      for (let x = -1; x <= 18; x++) for (let y = -1; y < 13; y++) {
+        world.setBlock(px + x, oy + y, pz - 1, B.STONE);
+        for (let z = pz; z <= pz + 2; z++) world.setBlock(px + x, oy + y, z, B.AIR);
+      }
+      const bad = [];
+      ids.forEach((id, n) => {
+        const x = px + (n % 18), y = oy + 3 * Math.floor(n / 18);
+        world.setBlock(x, y - 1, pz, B.STONE);
+        if (!world.setBlock(x, y, pz, id) || world.getBlock(x, y, pz) !== id) bad.push(id);
+      });
+      const back = { pos: [...player.pos], yaw: player.yaw, pitch: player.pitch };
+      player.pos[0] = px + 9; player.pos[1] = oy + 8; player.pos[2] = pz + 13;
+      player.vel && player.vel.fill(0);
+      player.yaw = -0.08; player.pitch = -0.22; player.fly = true;
+      let clean = false;
+      for (let n = 0; n < 1500 && !clean; n++) {
+        await frame();
+        clean = true;
+        for (const c of world.chunks.values()) if (c.meshed && c.dirty) clean = false;
+      }
+      for (let n = 0; n < 20; n++) await frame();
+      window.__back = back;
+      document.getElementById('hud').style.visibility = 'hidden';
+      return { bad };
+    }, ids);
+    allBad.push(...res.bad);
+    const wshot = path.join(SHOTS, `s3-task3-blocks-${w + 1}.png`);
+    await g.page.screenshot({ path: wshot });
+    console.log(`  screenshot: ${wshot}`);
+    await g.page.evaluate(() => {
+      const { player } = window.game, b = window.__back;
+      document.getElementById('hud').style.visibility = '';
+      player.pos[0] = b.pos[0]; player.pos[1] = b.pos[1]; player.pos[2] = b.pos[2]; player.yaw = b.yaw; player.pitch = b.pitch;
+    });
+  }
+  check(`all ${allBlocks.length} palette blocks place and read back`, allBlocks.length >= 210 && allBad.length === 0, allBad.join(','));
+
   // Creative palette: category tabs and a search field. Opened the way a player does (E while playing).
   await g.page.evaluate(() => { window.game.player.mode = 'creative'; document.getElementById('menu').hidden = false; });
   await g.page.click('#play');

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TIERS, GOLD_TOOLS, TOOL_TYPES, modTier } from '../../src/content.js';
-import { B, T, BLOCKS, BLOCK_KEYS, VANILLA_TILES, VANILLA_HIGH, NATURAL_BLOCKS } from '../../src/blocks.js';
-import { I, ITEMS, ITEM_TILE_BASE, creativeItems, CREATIVE_ITEMS, canHarvest } from '../../src/items.js';
+import { TIERS, GOLD_TOOLS, TOOL_TYPES, modTier, STONES, WOODS, COLOURS, planksKey } from '../../src/content.js';
+import { B, T, BLOCKS, BLOCK_KEYS, VANILLA_TILES, VANILLA_HIGH, NATURAL_BLOCKS, STONE_FAMILY, blockDrops } from '../../src/blocks.js';
+import { I, ITEMS, ITEM_TILE_BASE, creativeItems, CREATIVE_ITEMS, canHarvest, RECIPES, isKnownItem, itemDef } from '../../src/items.js';
+import { buildAtlasImage, tileDrawn } from '../../tools/atlas-node.mjs';
 
 // Every block, item and tile id as it was at f37f1e0 (2.5.0-snapshot.2). Ids are append-only.
 const B_AT_F37 = {
@@ -115,7 +116,10 @@ test('blocks and items carry a category; the creative palette lists them in regi
     ...Array.from({ length: 34 }, (_, i) => i).filter((id) => id !== B.AIR && id !== B.BEDROCK),
     ...NATURAL_BLOCKS,
     B.STONE_SLAB, B.STONE_STAIRS_N, B.PLANKS_SLAB, B.PLANKS_STAIRS_N,
+    // Section 3 task 3's blocks, in id order, without the hidden slab and stair variants.
+    ...BLOCK_KEYS.map((k, id) => (k && id > B.PLANKS_STAIRS_W && BLOCKS[id].creative !== false ? id : -1)).filter((id) => id >= 0),
     ...Object.values(I_AT_F37),
+    I.CLAY_BALL, I.BRICK_ITEM, I.CHARCOAL, I.HIDE, I.LEATHER,
   ];
   assert.deepEqual(ids, before);
   for (const e of list) assert.ok([...blockCats, 'tools', 'materials', 'food'].includes(e.category), String(e.id));
@@ -157,3 +161,185 @@ function loadProbeMod() {
   })();
   return probe;
 }
+
+// ---------- families (section 3, task 3) ----------
+const PARTS = (key) => [`${key}_SLAB`, `${key}_SLAB_TOP`, ...['N', 'E', 'S', 'W'].map((f) => `${key}_STAIRS_${f}`)];
+
+test('every stone family yields polished, bricks, slabs and stairs with the base\'s tool and tier', () => {
+  assert.deepEqual(STONES.map((s) => s.key), ['STONE', 'SLATE', 'DEEPSTONE', 'GRANITE', 'LIMESTONE', 'BASALT', 'MARBLE',
+    'SANDSTONE', 'RED_SANDSTONE']);
+  assert.equal(B.STONE_BRICKS > 0, true);
+  for (const s of STONES) {
+    const base = BLOCKS[B[s.base]];
+    const keys = [`POLISHED_${s.key}`, `${s.key}_BRICKS`, ...PARTS(s.key), ...PARTS(`${s.key}_BRICKS`)];
+    if (s.cobbled) keys.push(s.cobbled, ...PARTS(s.cobbled));
+    for (const k of keys) {
+      assert.ok(B[k] !== undefined, `B.${k}`);
+      const d = BLOCKS[B[k]];
+      assert.equal(d.tool, base.tool, `${k}.tool`);
+      assert.equal(d.tier, base.tier, `${k}.tier`);
+      assert.equal(d.category, 'stone', `${k}.category`);
+    }
+    assert.equal(BLOCKS[B[`POLISHED_${s.key}`]].name, `Polished ${s.name}`);
+    assert.equal(BLOCKS[B[`${s.key}_BRICKS`]].name, `${s.name} Bricks`);
+    assert.equal(BLOCKS[B[`${s.key}_BRICKS_SLAB`]].shape, 'slab');
+    assert.equal(BLOCKS[B[`${s.key}_BRICKS_STAIRS_N`]].shape, 'stairs');
+  }
+  assert.equal(BLOCKS[B.COBBLED_SLATE].name, 'Cobbled Slate');
+  assert.equal(BLOCKS[B.COBBLED_DEEPSTONE].name, 'Cobbled Deepstone');
+  assert.equal(B.COBBLE_SLAB > B.STONE_BRICKS_SLAB, true);
+  // Polished, bricks and cobbled forms are building blocks, not rock for ores and caves.
+  for (const k of ['POLISHED_SLATE', 'SLATE_BRICKS', 'COBBLED_SLATE', 'STONE_BRICKS']) assert.equal(STONE_FAMILY[B[k]], 0, k);
+});
+
+test('every wood yields planks, a sapling, a slab and stairs', () => {
+  assert.deepEqual(WOODS.map((w) => w.key), ['OAK', 'BIRCH', 'PINE', 'REDWOOD', 'ACACIA', 'PALM', 'MANGROVE', 'MAPLE']);
+  for (const w of WOODS) {
+    const pk = planksKey(w);
+    assert.equal(BLOCKS[B[pk]].name, `${w.name} Planks`, pk);
+    assert.equal(BLOCKS[B[pk]].category, 'wood');
+    assert.equal(BLOCKS[B[pk]].tool, 'axe');
+    const sap = BLOCKS[B[`${w.key}_SAPLING`]];
+    assert.ok(sap && sap.shape === 'cross' && sap.category === 'plants' && sap.drop === undefined, `${w.key}_SAPLING`);
+    assert.equal(sap.name, `${w.name} Sapling`);
+    for (const k of PARTS(pk)) assert.ok(B[k] !== undefined && BLOCKS[B[k]].category === 'wood', k);
+    // Leaves drop their own sapling sometimes (and never anything else's).
+    const always = blockDrops(B[w.leaves], () => 0).map(([id]) => id);
+    assert.ok(always.includes(B[`${w.key}_SAPLING`]), `${w.leaves} drops its sapling`);
+    assert.deepEqual(blockDrops(B[w.leaves], () => 0.99), []);
+    for (const o of WOODS) if (o !== w) assert.ok(!always.includes(B[`${o.key}_SAPLING`]));
+  }
+  assert.equal(B.PLANKS, 8);
+  assert.ok(blockDrops(B.LEAVES, () => 0).some(([id]) => id === I.APPLE), 'oak leaves keep the apple');
+  assert.ok(!blockDrops(B.BIRCH_LEAVES, () => 0).some(([id]) => id === I.APPLE));
+});
+
+test('colours: twelve stained glasses and terracottas', () => {
+  assert.deepEqual(COLOURS.map((c) => c.key), ['WHITE', 'GREY', 'BLACK', 'RED', 'ORANGE', 'YELLOW', 'GREEN', 'CYAN', 'BLUE',
+    'VIOLET', 'PINK', 'BROWN']);
+  for (const c of COLOURS) {
+    assert.ok(c.rgb.length === 3 && c.rgb.every((v) => Number.isInteger(v) && v >= 0 && v <= 255), c.key);
+    const g = BLOCKS[B[`GLASS_${c.key}`]], t = BLOCKS[B[`TERRACOTTA_${c.key}`]];
+    assert.equal(g.name, `${c.name} Stained Glass`);
+    assert.ok(!g.opaque && g.drop === undefined && g.sound === 'glass' && g.category === 'colour');
+    assert.equal(t.name, `${c.name} Terracotta`);
+    assert.ok(t.hardness === 1.25 && t.tool === 'pickaxe' && t.tier === 1 && t.category === 'colour');
+  }
+  assert.deepEqual(blockDrops(B.GLASS), [[B.GLASS, 1]], 'glass drops itself');
+});
+
+test('building blocks, plants and items of task 3', () => {
+  const names = {
+    MOSSY_COBBLE: 'Mossy Cobblestone', MUD_BRICKS: 'Mud Bricks', SALT_BRICKS: 'Salt Bricks', SNOW_BRICKS: 'Snow Bricks',
+    ICE_BRICKS: 'Ice Bricks', LANTERN_COPPER: 'Copper Lantern', LANTERN_SILVER: 'Silver Lantern', GLOW_LAMP: 'Glowcap Lamp',
+    FLOWER_PINK: 'Rosette', FLOWER_CYAN: 'Tidebloom', TALL_FERN: 'Tall Fern', CATTAIL: 'Cattail', CACTUS_FLOWER: 'Cactus Bloom',
+    BARREL_CACTUS: 'Barrel Cactus', VINE_TUFT: 'Hanging Vines', MUSHROOM_RED: 'Russet Mushroom', CORAL_VIOLET: 'Violet Coral',
+  };
+  for (const [k, n] of Object.entries(names)) assert.equal(BLOCKS[B[k]]?.name, n, k);
+  assert.equal(BLOCKS[B.LANTERN_COPPER].emit, 14);
+  assert.equal(BLOCKS[B.LANTERN_SILVER].emit, 15);
+  assert.equal(BLOCKS[B.GLOW_LAMP].emit, 13);
+  assert.ok(BLOCKS[B.LANTERN_COPPER].cutout && BLOCKS[B.LANTERN_COPPER].shape === 'cube' && BLOCKS[B.LANTERN_COPPER].hardness === 0.5);
+  for (const k of ['FLOWER_PINK', 'FLOWER_CYAN', 'TALL_FERN', 'CATTAIL', 'CACTUS_FLOWER', 'VINE_TUFT', 'MUSHROOM_RED']) {
+    assert.equal(BLOCKS[B[k]].shape, 'cross', k);
+    assert.equal(BLOCKS[B[k]].category, 'plants', k);
+  }
+  assert.equal(BLOCKS[B.BARREL_CACTUS].shape, 'cube');
+  assert.equal(BLOCKS[B.CORAL_VIOLET].shape, 'cube');
+  const items = { CLAY_BALL: 'Clay Ball', BRICK_ITEM: 'Brick', CHARCOAL: 'Charcoal', HIDE: 'Hide', LEATHER: 'Leather' };
+  for (const [k, n] of Object.entries(items)) {
+    assert.equal(ITEMS[I[k]]?.name, n, k);
+    assert.ok(I[k] >= 275 && I[k] < 1024 && ITEMS[I[k]].tile >= 768 && ITEMS[I[k]].tile <= 1023, k);
+  }
+  assert.deepEqual(blockDrops(B.CLAY), [[I.CLAY_BALL, 4]]);
+  // Ids continue after Task 2's, in the order of the plan.
+  assert.equal(B.POLISHED_STONE, B.PLANKS_STAIRS_W + 1);
+  assert.ok(B.COBBLED_SLATE < B.POLISHED_SLATE && B.POLISHED_SLATE < B.SLATE_BRICKS && B.SLATE_BRICKS < B.SLATE_SLAB);
+  assert.ok(B.RED_SANDSTONE_BRICKS_STAIRS_W < B.BIRCH_PLANKS && B.MAPLE_PLANKS_STAIRS_W < B.GLASS_WHITE);
+  assert.ok(B.TERRACOTTA_BROWN < B.MOSSY_COBBLE && B.GLOW_LAMP < B.FLOWER_PINK && B.CORAL_VIOLET === B.FLOWER_PINK + 8);
+});
+
+test('names are unique and never empty', () => {
+  const seen = new Map();
+  const add = (name, what) => {
+    assert.ok(typeof name === 'string' && name.trim().length > 0, `${what} has no name`);
+    assert.ok(!seen.has(name), `${what} and ${seen.get(name)} are both "${name}"`);
+    seen.set(name, what);
+  };
+  // Hidden variants (top slabs, turned stairs, wall torches) share their item's name.
+  BLOCK_KEYS.forEach((k, id) => { if (k && id !== B.AIR && BLOCKS[id].creative !== false) add(BLOCKS[id].name, `B.${k}`); });
+  for (const it of Object.values(ITEMS)) if (!it.mod) add(it.name, `item ${it.id}`);
+});
+
+test('every visible block and item uses tiles the atlas draws (tile 0 included)', async () => {
+  const img = await buildAtlasImage();
+  BLOCK_KEYS.forEach((k, id) => {
+    const b = BLOCKS[id];
+    if (!k || b.shape === 'none' || b.mod) return;
+    for (const f of ['top', 'side', 'bottom']) {
+      const t = b[f];
+      assert.ok(Number.isInteger(t) && t >= 0 && t <= 1023, `${k}.${f} = ${t}`);
+      assert.ok(tileDrawn(img, t), `${k}.${f}: tile ${t} is not drawn`);
+    }
+  });
+  for (const it of Object.values(ITEMS)) if (!it.mod) assert.ok(tileDrawn(img, it.tile), `${it.name}: sprite ${it.tile} is not drawn`);
+  // Tiles nothing draws stay empty, so the check can tell them apart.
+  assert.equal(tileDrawn(img, 1023), false);
+  // New block tiles sit in 256..767.
+  for (const v of Object.values(T)) if (v >= 256) assert.ok(v <= 767, String(v));
+});
+
+test('recipes use known items, and every family member can be made from natural blocks', () => {
+  const ids = (ing) => (typeof ing === 'number' ? [ing] : ing.any);
+  for (const r of RECIPES) {
+    assert.ok(isKnownItem(r.out[0]) && r.out[1] > 0, `output ${r.out}`);
+    for (const [ing, n] of r.in) {
+      assert.ok(n > 0);
+      for (const id of ids(ing)) assert.ok(isKnownItem(id), `input ${id} of recipe for ${itemDef(r.out[0]).name}`);
+    }
+  }
+  // What a player can collect: what the generator's blocks drop (every chance taken, or none).
+  const natural = [B.GRASS, B.DIRT, B.STONE, B.SAND, B.LOG, B.LEAVES, B.GRAVEL, B.COAL_ORE, B.ORE, B.BIRCH_LOG, B.BIRCH_LEAVES,
+    B.PINE_LOG, B.PINE_LEAVES, B.RED_SAND, B.CLAY_ORANGE, B.CLAY_CREAM, B.CLAY_BROWN, B.ICE, B.SNOW, B.SNOW_BLOCK, B.TALL_GRASS,
+    B.FLOWER_RED, B.FLOWER_YELLOW, B.DEAD_BUSH, B.CACTUS, ...NATURAL_BLOCKS];
+  const have = new Set();
+  for (const id of natural) for (const rnd of [() => 0, () => 0.999]) for (const [d] of blockDrops(id, rnd)) have.add(d);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const r of RECIPES) {
+      if (have.has(r.out[0]) || !r.in.every(([ing]) => ids(ing).some((id) => have.has(id)))) continue;
+      have.add(r.out[0]); grew = true;
+    }
+  }
+  const want = [];
+  for (const s of STONES) {
+    want.push(`POLISHED_${s.key}`, `${s.key}_BRICKS`, `${s.key}_SLAB`, `${s.key}_STAIRS_N`, `${s.key}_BRICKS_SLAB`, `${s.key}_BRICKS_STAIRS_N`);
+    if (s.cobbled) want.push(s.cobbled, `${s.cobbled}_SLAB`, `${s.cobbled}_STAIRS_N`);
+  }
+  for (const w of WOODS) want.push(planksKey(w), `${planksKey(w)}_SLAB`, `${planksKey(w)}_STAIRS_N`, `${w.key}_SAPLING`);
+  for (const c of COLOURS) want.push(`GLASS_${c.key}`, `TERRACOTTA_${c.key}`);
+  want.push('MOSSY_COBBLE', 'MUD_BRICKS', 'SALT_BRICKS', 'SNOW_BRICKS', 'ICE_BRICKS', 'GLOW_LAMP', 'BRICK', 'TORCH', 'CLAY');
+  const missing = want.filter((k) => !have.has(B[k]));
+  assert.deepEqual(missing, []);
+  for (const k of ['STICK', 'CHARCOAL', 'BRICK_ITEM', 'CLAY_BALL', 'PICK_WOOD']) assert.ok(have.has(I[k]), k);
+  // Any species' planks make sticks and wooden tools; any log makes charcoal.
+  const sticks = RECIPES.find((r) => r.out[0] === I.STICK);
+  assert.ok(ids(sticks.in[0][0]).includes(B.MAPLE_PLANKS));
+  const pick = RECIPES.find((r) => r.out[0] === I.PICK_WOOD);
+  assert.ok(ids(pick.in[0][0]).includes(B.PALM_PLANKS));
+  const torch = RECIPES.find((r) => r.out[0] === B.TORCH);
+  assert.ok(torch.in.some(([ing]) => ids(ing).includes(I.COAL) && ids(ing).includes(I.CHARCOAL)));
+  const birch = RECIPES.find((r) => r.out[0] === B.BIRCH_PLANKS);
+  assert.deepEqual(birch, { out: [B.BIRCH_PLANKS, 4], in: [[B.BIRCH_LOG, 1]] });
+  assert.deepEqual(RECIPES.find((r) => r.out[0] === B.SLATE_SLAB), { out: [B.SLATE_SLAB, 6], in: [[B.SLATE, 3]] });
+  assert.deepEqual(RECIPES.find((r) => r.out[0] === B.SLATE_STAIRS_N), { out: [B.SLATE_STAIRS_N, 4], in: [[B.SLATE, 6]] });
+  assert.deepEqual(RECIPES.find((r) => r.out[0] === B.GLASS_RED), { out: [B.GLASS_RED, 8], in: [[B.GLASS, 8], [B.FLOWER_RED, 1]] });
+  assert.deepEqual(RECIPES.find((r) => r.out[0] === B.TERRACOTTA_BLACK), { out: [B.TERRACOTTA_BLACK, 8], in: [[B.CLAY, 8], [I.COAL, 1]] });
+});
+
+test('the creative palette has at least 210 blocks, and the registry at least 230', () => {
+  const blocks = creativeItems().filter((e) => BLOCKS[e.id] && e.id < 65536 && !ITEMS[e.id]);
+  assert.ok(blocks.length >= 210, `${blocks.length} blocks in the palette`);
+  const registered = BLOCK_KEYS.filter((k, id) => k && id !== B.AIR).length;
+  assert.ok(registered >= 230, `${registered} blocks registered`);
+});

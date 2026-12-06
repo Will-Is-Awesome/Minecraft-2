@@ -1,5 +1,6 @@
 // Block and texture-tile registry.
 import { shapeBoxes, coverMask, FACINGS } from './shapes.js';
+import { STONES as STONE_ROWS, WOODS, COLOURS, planksKey } from './content.js';
 
 export const B = {
   AIR: 0, GRASS: 1, DIRT: 2, STONE: 3, SAND: 4, WATER: 5, LOG: 6, LEAVES: 7,
@@ -184,11 +185,11 @@ BLOCKS[B.WATER] = def('Water', T.WATER, T.WATER, T.WATER, {
 BLOCKS[B.LOG] = def('Oak Log', T.LOG_TOP, T.LOG_SIDE, T.LOG_TOP, { hardness: 2, tool: 'axe', sound: 'wood' });
 const LEAF = { opaque: false, cutout: true, lightOp: 1, hardness: 0.2, sound: 'grass', drop: 'leaves', tint: 'leaf' };
 BLOCKS[B.LEAVES] = def('Oak Leaves', T.LEAVES, T.LEAVES, T.LEAVES, LEAF);
-BLOCKS[B.PLANKS] = def('Planks', T.PLANKS, T.PLANKS, T.PLANKS, { hardness: 2, tool: 'axe', sound: 'wood' });
+BLOCKS[B.PLANKS] = def('Oak Planks', T.PLANKS, T.PLANKS, T.PLANKS, { hardness: 2, tool: 'axe', sound: 'wood' });
 BLOCKS[B.COBBLE] = def('Cobblestone', T.COBBLE, T.COBBLE, T.COBBLE, { hardness: 2, tool: 'pickaxe', tier: 1 });
-BLOCKS[B.GLASS] = def('Glass', T.GLASS, T.GLASS, T.GLASS, { opaque: false, lightOp: 0, hardness: 0.3, drop: null, sound: 'glass' });
+BLOCKS[B.GLASS] = def('Glass', T.GLASS, T.GLASS, T.GLASS, { opaque: false, lightOp: 0, hardness: 0.3, sound: 'glass' });
 BLOCKS[B.SNOW] = def('Snowy Turf', T.SNOW, T.SNOW_SIDE, T.DIRT, { hardness: 0.6, tool: 'shovel', drop: B.DIRT, sound: 'snow' });
-BLOCKS[B.BRICK] = def('Brick', T.BRICK, T.BRICK, T.BRICK, { hardness: 2, tool: 'pickaxe', tier: 1 });
+BLOCKS[B.BRICK] = def('Bricks', T.BRICK, T.BRICK, T.BRICK, { hardness: 2, tool: 'pickaxe', tier: 1 });
 BLOCKS[B.ORE] = def('Skyglass Ore', T.ORE, T.ORE, T.ORE, { hardness: 3, tool: 'pickaxe', tier: 5, drop: 258 });
 BLOCKS[B.BEDROCK] = def('Bedrock', T.BEDROCK, T.BEDROCK, T.BEDROCK, { hardness: -1, creative: false });
 BLOCKS[B.CACTUS] = def('Cactus', T.CACTUS_TOP, T.CACTUS_SIDE, T.CACTUS_TOP, { hardness: 0.4, sound: 'grass' });
@@ -198,7 +199,7 @@ BLOCKS[B.COAL_ORE] = def('Coal Ore', T.COAL_ORE, T.COAL_ORE, T.COAL_ORE, { hardn
 BLOCKS[B.BIRCH_LOG] = def('Birch Log', T.BIRCH_TOP, T.BIRCH_SIDE, T.BIRCH_TOP, { hardness: 2, tool: 'axe', sound: 'wood' });
 BLOCKS[B.BIRCH_LEAVES] = def('Birch Leaves', T.BIRCH_LEAVES, T.BIRCH_LEAVES, T.BIRCH_LEAVES, LEAF);
 BLOCKS[B.PINE_LOG] = def('Pine Log', T.PINE_TOP, T.PINE_SIDE, T.PINE_TOP, { hardness: 2, tool: 'axe', sound: 'wood' });
-BLOCKS[B.PINE_LEAVES] = def('Pine Needles', T.PINE_LEAVES, T.PINE_LEAVES, T.PINE_LEAVES, { ...LEAF, drop: null });
+BLOCKS[B.PINE_LEAVES] = def('Pine Needles', T.PINE_LEAVES, T.PINE_LEAVES, T.PINE_LEAVES, LEAF);
 BLOCKS[B.RED_SAND] = def('Red Sand', T.RED_SAND, T.RED_SAND, T.RED_SAND, { hardness: 0.5, tool: 'shovel', gravity: true, sound: 'sand' });
 BLOCKS[B.CLAY_ORANGE] = def('Amber Clay', T.CLAY_ORANGE, T.CLAY_ORANGE, T.CLAY_ORANGE, { hardness: 1.25, tool: 'pickaxe', tier: 1 });
 BLOCKS[B.CLAY_CREAM] = def('Cream Clay', T.CLAY_CREAM, T.CLAY_CREAM, T.CLAY_CREAM, { hardness: 1.25, tool: 'pickaxe', tier: 1 });
@@ -223,6 +224,8 @@ const one = (name, tile, opts) => def(name, tile, tile, tile, opts);
 const rock = (name, tile, hardness, opts = {}) => one(name, tile, { hardness, tool: 'pickaxe', tier: 1, ...opts });
 const log = (name, top, side) => def(name, top, side, top, { hardness: 2, tool: 'axe', sound: 'wood' });
 const leaf = (name, tile, opts = {}) => one(name, tile, { ...LEAF, ...opts });
+// Oak leaves also drop apples (see blockDrops); every species' leaves drop its sapling (set below).
+BLOCKS[B.LEAVES].apple = true;
 BLOCKS[B.SLATE] = rock('Slate', T.SLATE, 1.8);
 BLOCKS[B.DEEPSTONE] = rock('Deepstone', T.DEEPSTONE, 3);
 BLOCKS[B.GRANITE] = rock('Granite', T.GRANITE, 1.8);
@@ -241,7 +244,7 @@ BLOCKS[B.MOSS] = one('Moss', T.MOSS, { hardness: 0.3, tool: 'shovel', sound: 'gr
 BLOCKS[B.ASH] = one('Ash', T.ASH, { hardness: 0.4, tool: 'shovel', sound: 'sand' });
 BLOCKS[B.MAGMA] = rock('Magma Rock', T.MAGMA, 2, { emit: 10 });
 BLOCKS[B.REDWOOD_LOG] = log('Redwood Log', T.REDWOOD_TOP, T.REDWOOD_SIDE);
-BLOCKS[B.REDWOOD_LEAVES] = leaf('Redwood Needles', T.REDWOOD_LEAVES, { drop: null });
+BLOCKS[B.REDWOOD_LEAVES] = leaf('Redwood Needles', T.REDWOOD_LEAVES);
 BLOCKS[B.ACACIA_LOG] = log('Acacia Log', T.ACACIA_TOP, T.ACACIA_SIDE);
 BLOCKS[B.ACACIA_LEAVES] = leaf('Acacia Leaves', T.ACACIA_LEAVES);
 BLOCKS[B.PALM_LOG] = log('Palm Log', T.PALM_TOP, T.PALM_SIDE);
@@ -260,7 +263,7 @@ BLOCKS[B.CAVE_CRYSTAL] = one('Cave Crystal', T.CAVE_CRYSTAL, { ...CRYSTAL, emit:
 BLOCKS[B.CORAL_ROSE] = one('Rose Coral', T.CORAL_ROSE, { hardness: 0.6 });
 BLOCKS[B.CORAL_AZURE] = one('Azure Coral', T.CORAL_AZURE, { hardness: 0.6 });
 BLOCKS[B.CORAL_GOLD] = one('Gold Coral', T.CORAL_GOLD, { hardness: 0.6 });
-BLOCKS[B.FERN] = plant('Fern', T.FERN, { drop: null, tint: 'grass' });
+BLOCKS[B.FERN] = plant('Fern', T.FERN, { tint: 'grass' });
 BLOCKS[B.REEDS] = plant('Reeds', T.REEDS);
 BLOCKS[B.SHRUB] = plant('Shrub', T.SHRUB, { drop: 'deadbush', tint: 'grass' });
 BLOCKS[B.DRY_GRASS] = plant('Dry Grass', T.DRY_GRASS, { drop: null });
@@ -300,7 +303,7 @@ function partOf(baseKey, name, opts) {
   const baseId = B[baseKey], b = BLOCKS[baseId];
   if (baseId === undefined || b.shape !== 'cube') throw new Error(`${baseKey} is not a full block`);
   return {
-    ...AIR_DEF, name: `${b.name} ${name}`, top: b.top, side: b.side, bottom: b.bottom, hardness: b.hardness, tool: b.tool,
+    ...AIR_DEF, name: `${b.name.replace(/ (Brick|Plank)s$/, ' $1')} ${name}`, top: b.top, side: b.side, bottom: b.bottom, hardness: b.hardness, tool: b.tool,
     tier: b.tier, sound: b.sound, category: b.category, tint: b.tint,
     opaque: false, solid: true, lightOp: 15, replaceable: false, drop: undefined, base: baseId, ...opts,
   };
@@ -334,6 +337,86 @@ addStairs('STONE');
 addSlab('PLANKS');
 addStairs('PLANKS');
 
+// ---------- families (section 3) ----------
+// New blocks' tiles are handed out from 256 in registration order, recorded as T[key].
+let nextTile = 256;
+const newTile = (key) => {
+  if (key in T) throw new Error(`Tile ${key} already exists`);
+  if (nextTile > 767) throw new Error('No block tiles left in 256..767');
+  T[key] = nextTile++;
+  return T[key];
+};
+// A block whose look is one new tile on every face.
+function tiledDef(key, name, opts) { const t = newTile(key); return def(name, t, t, t, opts); }
+const rockLike = (baseKey) => {
+  const b = BLOCKS[B[baseKey]];
+  return { hardness: b.hardness, tool: b.tool, tier: b.tier, sound: b.sound, category: 'stone' };
+};
+const slabsAndStairs = (key) => { addSlab(key); addStairs(key); };
+
+// 1. Stones: the cobbled form (if new), polished, bricks, then slabs and stairs.
+for (const s of STONE_ROWS) {
+  if (s.cobbled && !(s.cobbled in B)) {
+    addBlock(s.cobbled, tiledDef(s.cobbled, `Cobbled ${s.name}`, { ...rockLike(s.base), hardness: BLOCKS[B[s.base]].hardness + 0.5 }));
+  }
+  addBlock(`POLISHED_${s.key}`, tiledDef(`POLISHED_${s.key}`, `Polished ${s.name}`, rockLike(s.base)));
+  addBlock(`${s.key}_BRICKS`, tiledDef(`${s.key}_BRICKS`, `${s.name} Bricks`, rockLike(s.base)));
+  if (!(`${s.key}_SLAB` in B)) slabsAndStairs(s.key);
+  slabsAndStairs(`${s.key}_BRICKS`);
+  if (s.cobbled) slabsAndStairs(s.cobbled);
+}
+
+// 2. Woods: planks, sapling, plank slabs and stairs.
+const SAPLINGS = [];
+for (const w of WOODS) {
+  const pk = planksKey(w);
+  if (!(pk in B)) addBlock(pk, tiledDef(pk, `${w.name} Planks`, { hardness: 2, tool: 'axe', sound: 'wood', category: 'wood' }));
+  const sap = addBlock(`${w.key}_SAPLING`, plant(`${w.name} Sapling`, newTile(`${w.key}_SAPLING`), { category: 'plants' }));
+  SAPLINGS.push(sap);
+  BLOCKS[B[w.leaves]].sapling = sap;
+  if (!(`${pk}_SLAB` in B)) slabsAndStairs(pk);
+}
+
+// 3. Colours: stained glass (like Glass, tinted) and terracotta.
+for (const c of COLOURS) {
+  addBlock(`GLASS_${c.key}`, tiledDef(`GLASS_${c.key}`, `${c.name} Stained Glass`, { opaque: false, lightOp: 0, hardness: 0.3, sound: 'glass', category: 'colour' }));
+  addBlock(`TERRACOTTA_${c.key}`, tiledDef(`TERRACOTTA_${c.key}`, `${c.name} Terracotta`,
+    { hardness: 1.25, tool: 'pickaxe', tier: 1, category: 'colour' }));
+}
+
+// 4. Building blocks.
+const bricksOf = (baseKey, opts = {}) => ({ hardness: 1.5, tool: 'pickaxe', tier: 1, sound: BLOCKS[B[baseKey]].sound, category: 'stone', ...opts });
+addBlock('MOSSY_COBBLE', tiledDef('MOSSY_COBBLE', 'Mossy Cobblestone', rockLike('COBBLE')));
+addBlock('MUD_BRICKS', tiledDef('MUD_BRICKS', 'Mud Bricks', bricksOf('MUD', { sound: 'stone' })));
+addBlock('SALT_BRICKS', tiledDef('SALT_BRICKS', 'Salt Bricks', bricksOf('SALT_BLOCK', { hardness: 1.2 })));
+addBlock('SNOW_BRICKS', tiledDef('SNOW_BRICKS', 'Snow Bricks', bricksOf('SNOW_BLOCK', { hardness: 0.8, tier: 0 })));
+addBlock('ICE_BRICKS', tiledDef('ICE_BRICKS', 'Ice Bricks', bricksOf('PACKED_ICE', { hardness: 0.8, tier: 0 })));
+// Lanterns: a cube drawn with a cutout (see-through) frame, top and sides from their own tiles.
+const lantern = (key, name, emit) => {
+  const side = newTile(key), top = newTile(`${key}_TOP`);
+  return addBlock(key, def(name, top, side, top, { opaque: false, cutout: true, lightOp: 0, emit, hardness: 0.5, sound: 'glass', category: 'utility' }));
+};
+lantern('LANTERN_COPPER', 'Copper Lantern', 14);
+lantern('LANTERN_SILVER', 'Silver Lantern', 15);
+addBlock('GLOW_LAMP', tiledDef('GLOW_LAMP', 'Glowcap Lamp', { emit: 13, hardness: 0.3, sound: 'glass', category: 'utility' }));
+
+// 5. Plants.
+const newPlant = (key, name, opts) => addBlock(key, plant(name, newTile(key), { category: 'plants', ...opts }));
+newPlant('FLOWER_PINK', 'Rosette');
+newPlant('FLOWER_CYAN', 'Tidebloom');
+newPlant('TALL_FERN', 'Tall Fern', { tint: 'grass' });
+newPlant('CATTAIL', 'Cattail');
+newPlant('CACTUS_FLOWER', 'Cactus Bloom');
+{
+  const side = newTile('BARREL_CACTUS'), top = newTile('BARREL_CACTUS_TOP');
+  addBlock('BARREL_CACTUS', def('Barrel Cactus', top, side, top, { ...BLOCKS[B.CACTUS], name: 'Barrel Cactus', top, side, bottom: top, category: 'plants' }));
+}
+newPlant('VINE_TUFT', 'Hanging Vines');
+newPlant('MUSHROOM_RED', 'Russet Mushroom');
+addBlock('CORAL_VIOLET', tiledDef('CORAL_VIOLET', 'Violet Coral', { hardness: 0.6, category: 'plants' }));
+/** The saplings of WOODS, in order. */
+export const SAPLING_BLOCKS = SAPLINGS;
+
 refreshBlockTables();
 
 // Template for new cube blocks (used by mods).
@@ -344,7 +427,14 @@ export function blockDrops(id, rnd = Math.random) {
   const d = BLOCKS[id].drop;
   if (d === null) return [];
   if (d === undefined) return [[id, 1]];
-  if (d === 'leaves') return rnd() < 0.06 ? [[259, 1]] : rnd() < 0.08 ? [[256, 1]] : [];
+  if (d === 'leaves') {
+    // Leaves: their species' sapling at 5%; oak leaves an apple at 6%, other leaves a stick at 8%.
+    const b = BLOCKS[id], out = [];
+    if (b.sapling && rnd() < 0.05) out.push([b.sapling, 1]);
+    if (b.apple && rnd() < 0.06) out.push([259, 1]);
+    else if (rnd() < 0.08) out.push([256, 1]);
+    return out;
+  }
   if (d === 'deadbush') return rnd() < 0.5 ? [[256, 1]] : [];
   if (Array.isArray(d)) return d; // [[itemId, count], ...] (mods)
   return [[d, 1]];

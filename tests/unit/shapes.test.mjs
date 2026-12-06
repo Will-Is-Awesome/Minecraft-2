@@ -71,7 +71,7 @@ test('slab and stair blocks: names, ids, fields, drops and the palette', () => {
   ids.forEach((id, i) => assert.equal(id, ids[0] + i, 'registered in order'));
   assert.equal(BLOCKS[B.STONE_SLAB].name, 'Stone Slab');
   assert.equal(BLOCKS[B.STONE_SLAB_TOP].name, 'Stone Slab');
-  assert.equal(BLOCKS[B.PLANKS_STAIRS_W].name, 'Planks Stairs');
+  assert.equal(BLOCKS[B.PLANKS_STAIRS_W].name, 'Oak Plank Stairs');
   for (const [base, keys] of [[B.STONE, ['STONE_SLAB', 'STONE_SLAB_TOP', 'STONE_STAIRS_N', 'STONE_STAIRS_E', 'STONE_STAIRS_S', 'STONE_STAIRS_W']],
     [B.PLANKS, ['PLANKS_SLAB', 'PLANKS_SLAB_TOP', 'PLANKS_STAIRS_N', 'PLANKS_STAIRS_E', 'PLANKS_STAIRS_S', 'PLANKS_STAIRS_W']]]) {
     for (const k of keys) {
