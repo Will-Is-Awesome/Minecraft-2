@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TIERS, GOLD_TOOLS, TOOL_TYPES, modTier, STONES, WOODS, COLOURS, planksKey } from '../../src/content.js';
+import { TIERS, GOLD_TOOLS, TOOL_TYPES, modTier, STONES, WOODS, COLOURS, planksKey, ORES, STORAGE, SMELTING, toolKey } from '../../src/content.js';
 import { B, T, BLOCKS, BLOCK_KEYS, VANILLA_TILES, VANILLA_HIGH, NATURAL_BLOCKS, STONE_FAMILY, blockDrops } from '../../src/blocks.js';
 import { I, ITEMS, ITEM_TILE_BASE, creativeItems, CREATIVE_ITEMS, canHarvest, RECIPES, isKnownItem, itemDef } from '../../src/items.js';
 import { buildAtlasImage, tileDrawn } from '../../tools/atlas-node.mjs';
@@ -120,6 +120,8 @@ test('blocks and items carry a category; the creative palette lists them in regi
     ...BLOCK_KEYS.map((k, id) => (k && id > B.PLANKS_STAIRS_W && BLOCKS[id].creative !== false ? id : -1)).filter((id) => id >= 0),
     ...Object.values(I_AT_F37),
     I.CLAY_BALL, I.BRICK_ITEM, I.CHARCOAL, I.HIDE, I.LEATHER,
+    // Section 3 task 4's items, in id order.
+    ...Object.values(ITEMS).filter((it) => it.id > I.LEATHER && !it.mod).map((it) => it.id),
   ];
   assert.deepEqual(ids, before);
   for (const e of list) assert.ok([...blockCats, 'tools', 'materials', 'food'].includes(e.category), String(e.id));
@@ -342,4 +344,138 @@ test('the creative palette has at least 210 blocks, and the registry at least 23
   assert.ok(blocks.length >= 210, `${blocks.length} blocks in the palette`);
   const registered = BLOCK_KEYS.filter((k, id) => k && id !== B.AIR).length;
   assert.ok(registered >= 230, `${registered} blocks registered`);
+});
+
+// ---------- ores, metals, gems and the tool ladder (section 3, task 4) ----------
+
+test('the ore table is as planned', () => {
+  assert.deepEqual(ORES.map((o) => [o.key, o.y[0], o.y[1], o.tier, o.drop, o.veins, o.size]), [
+    ['COAL', 8, 330, 1, 'COAL', 14, 10], ['COPPER', 120, 200, 2, 'RAW_COPPER', 9, 8], ['TIN', 110, 190, 2, 'RAW_TIN', 7, 7],
+    ['IRON', 40, 150, 3, 'RAW_IRON', 8, 7], ['SILVER', 30, 110, 4, 'RAW_SILVER', 3, 5], ['GOLD', 10, 70, 4, 'RAW_GOLD', 3, 6],
+    ['RUBY', 8, 60, 5, 'RUBY', 2, 4], ['SAPPHIRE', 8, 60, 5, 'SAPPHIRE', 2, 4], ['TOPAZ', 8, 60, 5, 'TOPAZ', 2, 4],
+    ['SKYGLASS', 5, 40, 5, 'SHARD', 2, 5], ['EMBERSTONE', 4, 24, 6, 'RAW_EMBERSTONE', 3, 5],
+  ]);
+  assert.equal(ORES.find((o) => o.key === 'COAL').block, 'COAL_ORE');
+  assert.equal(ORES.find((o) => o.key === 'SKYGLASS').block, 'ORE');
+  for (const o of ORES) {
+    for (const k of [o.block, o.deep]) {
+      if (!k) continue;
+      const d = BLOCKS[B[k]];
+      assert.ok(d && d.tool === 'pickaxe' && d.tier === o.tier && d.category === 'ores', k);
+      assert.deepEqual(blockDrops(B[k]), [[I[o.drop], 1]], `${k} drops ${o.drop}`);
+      if (B[k] >= VANILLA_HIGH.first) assert.equal(d.hardness, k.startsWith('DEEP_') ? 4.5 : 3, `${k}.hardness`);
+    }
+  }
+  assert.equal(BLOCKS[B.COPPER_ORE].name, 'Copper Ore');
+  assert.equal(BLOCKS[B.DEEP_COPPER_ORE].name, 'Deep Copper Ore');
+  assert.equal(BLOCKS[B.EMBERSTONE_ORE].name, 'Emberstone Ore');
+  assert.equal(B.EMBERSTONE_ORE > B.DEEP_SKYGLASS_ORE, true);
+  // Appended after task 3's blocks, in the order of the plan.
+  assert.equal(B.DEEP_COAL_ORE, B.CORAL_VIOLET + 1);
+  assert.equal(B.COPPER_ORE, B.DEEP_COAL_ORE + 1);
+  assert.equal(B.COAL_BLOCK, B.EMBERSTONE_ORE + 1);
+  assert.equal(B.EMBERSTEEL_BLOCK, B.COAL_BLOCK + 11);
+  for (const s of STORAGE) {
+    const d = BLOCKS[B[s.key]];
+    assert.ok(d && d.name === s.name && d.category === 'ores' && d.tool === 'pickaxe' && d.drop === undefined, s.key);
+  }
+  assert.equal(BLOCKS[B.BRONZE_BLOCK].name, 'Block of Bronze');
+});
+
+test('raw metals, ingots and gems', () => {
+  const names = {
+    RAW_COPPER: 'Raw Copper', RAW_TIN: 'Raw Tin', RAW_IRON: 'Raw Iron', RAW_SILVER: 'Raw Silver', RAW_GOLD: 'Raw Gold',
+    RAW_EMBERSTONE: 'Raw Emberstone', COPPER_INGOT: 'Copper Ingot', TIN_INGOT: 'Tin Ingot', BRONZE_INGOT: 'Bronze Ingot',
+    IRON_INGOT: 'Iron Ingot', SILVER_INGOT: 'Silver Ingot', GOLD_INGOT: 'Gold Ingot', EMBERSTEEL_INGOT: 'Embersteel Ingot',
+    RUBY: 'Ruby', SAPPHIRE: 'Sapphire', TOPAZ: 'Topaz',
+  };
+  let prev = I.LEATHER;
+  for (const [k, n] of Object.entries(names)) {
+    assert.equal(ITEMS[I[k]]?.name, n, k);
+    assert.equal(ITEMS[I[k]].category, 'materials', k);
+    assert.equal(I[k], prev + 1, `${k} follows in order`);
+    prev = I[k];
+  }
+});
+
+test('every tier has all five tools with the table\'s stats', () => {
+  const ladder = [...TIERS, { ...GOLD_TOOLS }];
+  const label = { pickaxe: 'Pickaxe', axe: 'Axe', shovel: 'Shovel', sword: 'Sword', hoe: 'Hoe' };
+  for (const t of ladder) {
+    for (const type of TOOL_TYPES) {
+      const k = toolKey(type, t), it = ITEMS[I[k]];
+      assert.ok(it, `I.${k}`);
+      assert.equal(it.name, `${t.name} ${label[type]}`, k);
+      assert.equal(it.category, 'tools', k);
+      assert.equal(it.stack, 1, k);
+      const dmg = type === 'hoe' ? 1 : (type === 'sword' ? 4 : 2) + t.dmg;
+      assert.deepEqual({ ...it.tool }, { type, tier: t.tier, speed: type === 'sword' ? 1 : t.speed, dur: t.dur, dmg }, k);
+    }
+  }
+  assert.equal(I.PICK_WOOD, 263);
+  assert.equal(I.SWORD_SKY, 274);
+  assert.equal(ITEMS[I.PICK_COPPER].name, 'Copper Pickaxe');
+  assert.equal(ITEMS[I.HOE_EMBER].name, 'Emberforged Hoe');
+  assert.equal(ITEMS[I.SWORD_GOLD].name, 'Gilded Sword');
+  // Every tool can be crafted with its tier's material and sticks.
+  for (const t of ladder) for (const type of TOOL_TYPES) {
+    const r = RECIPES.find((x) => x.out[0] === I[toolKey(type, t)]);
+    assert.ok(r, `recipe for ${toolKey(type, t)}`);
+    const n = { pickaxe: [3, 2], axe: [3, 2], shovel: [1, 2], sword: [2, 1], hoe: [2, 2] }[type];
+    assert.deepEqual(r.in.map(([, c]) => c), n, toolKey(type, t));
+    assert.ok(r.in.some(([ing]) => ing === I.STICK), toolKey(type, t));
+  }
+  const stonePick = RECIPES.find((x) => x.out[0] === I.PICK_STONE);
+  assert.ok(stonePick.in[0][0].any.includes(B.COBBLED_DEEPSTONE) && stonePick.in[0][0].any.includes(B.COBBLE), 'any cobble');
+});
+
+test('the tool ladder has no gap: each ore can be mined with a pickaxe made from lower ores', () => {
+  const ids = (ing) => (typeof ing === 'number' ? [ing] : ing.any);
+  // Everything the generator places, ores included; a block drops only to a good enough pickaxe.
+  const natural = [B.GRASS, B.DIRT, B.STONE, B.SAND, B.LOG, B.LEAVES, B.GRAVEL, B.BIRCH_LOG, B.BIRCH_LEAVES, B.PINE_LOG,
+    B.PINE_LEAVES, B.RED_SAND, B.CLAY_ORANGE, B.CLAY_CREAM, B.CLAY_BROWN, B.ICE, B.SNOW, B.SNOW_BLOCK, B.TALL_GRASS,
+    B.FLOWER_RED, B.FLOWER_YELLOW, B.DEAD_BUSH, B.CACTUS, ...NATURAL_BLOCKS];
+  for (const o of ORES) for (const k of [o.block, o.deep]) if (k) natural.push(B[k]);
+  const have = new Set();
+  const pickTier = () => Math.max(0, ...[...have].map((id) => (ITEMS[id]?.tool?.type === 'pickaxe' ? ITEMS[id].tool.tier : 0)));
+  const steps = [];
+  for (let grew = true; grew;) {
+    grew = false;
+    const tier = pickTier();
+    for (const id of natural) {
+      const d = BLOCKS[id];
+      if (d.tool === 'pickaxe' && d.tier > tier) continue;
+      for (const rnd of [() => 0, () => 0.999]) for (const [x] of blockDrops(id, rnd)) if (!have.has(x)) { have.add(x); grew = true; }
+    }
+    for (const r of RECIPES) {
+      if (have.has(r.out[0]) || !r.in.every(([ing]) => ids(ing).some((id) => have.has(id)))) continue;
+      have.add(r.out[0]); grew = true;
+    }
+    if (pickTier() > tier) steps.push(pickTier());
+  }
+  // Wood, stone, copper or bronze, iron, skyglass, emberforged: each step opens the next ores.
+  assert.equal(steps.at(-1), 7, `pickaxe tiers reached: ${steps}`);
+  for (const t of [1, 2, 5, 6]) assert.ok(steps.includes(t), `pickaxe tiers reached: ${steps}`);
+  for (const o of ORES) assert.ok(have.has(I[o.drop]), `${o.key} is mined`);
+  for (const it of Object.values(ITEMS)) if (it.tool && !it.mod) assert.ok(have.has(it.id), `${it.name} can be made`);
+  for (const s of STORAGE) assert.ok(have.has(B[s.key]), `${s.key} can be made`);
+  for (const k of ['LANTERN_COPPER', 'LANTERN_SILVER']) assert.ok(have.has(B[k]), `${k} can be made`);
+});
+
+test('smelting, bronze, lanterns and storage blocks', () => {
+  const find = (id) => RECIPES.filter((r) => r.out[0] === id);
+  for (const [raw, ingot] of SMELTING) {
+    const [r] = find(I[ingot]);
+    assert.ok(r && r.out[1] === 1 && r.in.length === 2 && r.in[0][0] === I[raw], ingot);
+    const coal = r.in[1][0];
+    assert.ok(coal === I.COAL || (coal.any.includes(I.COAL) && coal.any.includes(I.CHARCOAL)), `${ingot}: coal or charcoal`);
+  }
+  assert.deepEqual(find(I.BRONZE_INGOT).filter((r) => r.in[0][0] !== B.BRONZE_BLOCK), [{ out: [I.BRONZE_INGOT, 4], in: [[I.COPPER_INGOT, 3], [I.TIN_INGOT, 1]] }]);
+  assert.deepEqual(find(B.LANTERN_COPPER), [{ out: [B.LANTERN_COPPER, 1], in: [[B.TORCH, 1], [I.COPPER_INGOT, 4]] }]);
+  assert.deepEqual(find(B.LANTERN_SILVER), [{ out: [B.LANTERN_SILVER, 1], in: [[B.TORCH, 1], [I.SILVER_INGOT, 4]] }]);
+  for (const s of STORAGE) {
+    const item = I[s.item], block = B[s.key];
+    assert.deepEqual(find(block), [{ out: [block, 1], in: [[item, 9]] }], s.key);
+    assert.ok(find(item).some((r) => r.out[1] === 9 && r.in.length === 1 && r.in[0][0] === block && r.in[0][1] === 1), `${s.key} back to 9`);
+  }
 });

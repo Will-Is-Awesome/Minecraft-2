@@ -213,6 +213,56 @@ try {
   console.log(`  screenshot: ${shot3}`);
   await g.page.keyboard.press('Escape');
 
+  // The tool ladder in survival: a wooden pickaxe gets nothing from Copper Ore (and says so once),
+  // a stone pickaxe gets Raw Copper, and Raw Copper with Coal crafts a Copper Ingot.
+  const ore = await g.page.evaluate(async () => {
+    const { B } = await import('/src/blocks.js');
+    const { I, RECIPES } = await import('/src/items.js');
+    const game = window.game, { world, player, inv, entities, ui } = game;
+    const MSG = 'This needs a better pickaxe.';
+    const toasts = [], drops = [];
+    const toast = ui.toast, spawn = entities.spawnItem;
+    ui.toast = function (t) { toasts.push(t); return toast.call(this, t); };
+    entities.spawnItem = function (id, n, ...rest) { drops.push([id, n]); return spawn.call(this, id, n, ...rest); };
+    const out = {};
+    try {
+      player.mode = 'survival';
+      inv.slots.fill(null);
+      const sel = game.ui.game.getSelected();
+      const x = Math.floor(player.pos[0]) + 2, z = Math.floor(player.pos[2]), y = Math.floor(player.pos[1]) + 1;
+      const mine = (pick, dur) => {
+        inv.slots[sel] = { id: pick, count: 1, dur };
+        drops.length = 0;
+        world.setBlock(x, y, z, B.COPPER_ORE);
+        game.breakBlock({ hit: [x, y, z], id: B.COPPER_ORE });
+        return { gone: world.getBlock(x, y, z) === B.AIR, drops: drops.map(([id]) => id) };
+      };
+      out.wood = mine(I.PICK_WOOD, 60);
+      out.toasts1 = toasts.filter((t) => t === MSG).length;
+      out.wood2 = mine(I.PICK_WOOD, 60);
+      out.toasts2 = toasts.filter((t) => t === MSG).length;
+      out.stone = mine(I.PICK_STONE, 132);
+      out.toasts3 = toasts.filter((t) => t === MSG).length;
+      out.raw = I.RAW_COPPER;
+      inv.slots.fill(null);
+      inv.add(I.RAW_COPPER, 1);
+      inv.add(I.COAL, 1);
+      const r = RECIPES.find((q) => q.out[0] === I.COPPER_INGOT && q.in[0][0] === I.RAW_COPPER);
+      out.crafted = !!r && inv.canCraft(r) && !!inv.craft(r);
+      out.ingots = inv.countOf(I.COPPER_INGOT);
+      out.left = inv.countOf(I.RAW_COPPER) + inv.countOf(I.COAL);
+    } finally {
+      ui.toast = toast; entities.spawnItem = spawn;
+      player.mode = 'creative';
+      inv.slots.fill(null);
+    }
+    return out;
+  });
+  check('a wooden pickaxe breaks Copper Ore and gets nothing', ore.wood.gone && ore.wood.drops.length === 0, JSON.stringify(ore.wood));
+  check('a stone pickaxe gets Raw Copper', ore.stone.gone && ore.stone.drops.length === 1 && ore.stone.drops[0] === ore.raw, JSON.stringify(ore.stone));
+  check('the better-pickaxe hint shows once', ore.toasts1 === 1 && ore.toasts2 === 1 && ore.toasts3 === 1, `${ore.toasts1} ${ore.toasts2} ${ore.toasts3}`);
+  check('Raw Copper and Coal craft a Copper Ingot', ore.crafted && ore.ingots === 1 && ore.left === 0, JSON.stringify(ore));
+
   check('bedrock at y=0', r.bedrock0);
   check('bedrock below the world', r.bedrockBelow);
   check('air above the world', r.airTop);

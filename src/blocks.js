@@ -1,6 +1,6 @@
 // Block and texture-tile registry.
 import { shapeBoxes, coverMask, FACINGS } from './shapes.js';
-import { STONES as STONE_ROWS, WOODS, COLOURS, planksKey } from './content.js';
+import { STONES as STONE_ROWS, WOODS, COLOURS, ORES, STORAGE, planksKey } from './content.js';
 
 export const B = {
   AIR: 0, GRASS: 1, DIRT: 2, STONE: 3, SAND: 4, WATER: 5, LOG: 6, LEAVES: 7,
@@ -414,6 +414,18 @@ newPlant('CACTUS_FLOWER', 'Cactus Bloom');
 newPlant('VINE_TUFT', 'Hanging Vines');
 newPlant('MUSHROOM_RED', 'Russet Mushroom');
 addBlock('CORAL_VIOLET', tiledDef('CORAL_VIOLET', 'Violet Coral', { hardness: 0.6, category: 'plants' }));
+
+// 6. Ores: each new ore in stone, then its Deepstone form (coal and skyglass ore exist and get
+// only the deep form; Emberstone has one form, in basalt). Then the storage blocks.
+// Drops are items, set in items.js once the items exist.
+const oreDef = (key, name, tier, hardness) => tiledDef(key, name, { hardness, tool: 'pickaxe', tier, category: 'ores' });
+for (const o of ORES) {
+  if (!(o.block in B)) addBlock(o.block, oreDef(o.block, `${o.name} Ore`, o.tier, 3));
+  if (o.deep) addBlock(o.deep, oreDef(o.deep, `Deep ${o.name} Ore`, o.tier, 4.5));
+}
+for (const s of STORAGE) {
+  addBlock(s.key, tiledDef(s.key, s.name, { hardness: s.key === 'COAL_BLOCK' ? 3 : 4, tool: 'pickaxe', tier: s.tier, category: 'ores' }));
+}
 /** The saplings of WOODS, in order. */
 export const SAPLING_BLOCKS = SAPLINGS;
 

@@ -10,10 +10,16 @@ import { idx, NS, WH } from '../../src/consts.js';
 import { ColumnStore } from '../../src/sections.js';
 import { blockDefsForMesher } from '../../src/mesher.js';
 import { Worker } from 'node:worker_threads';
+import { ORES, GEM_TEMP } from '../../src/content.js';
+import { normalizeGen } from '../../src/gensettings.js';
+import { SURFACE_BIOME_KEYS } from '../../src/biomes.js';
 
 const SEED = 12345;
 const STD = { type: 'standard' };
 const custom = (o) => ({ type: 'custom', ...o });
+// Each ore's block ids, mapped back to their ORES row.
+const ORE_OF = new Map();
+for (const o of ORES) for (const k of [o.block, o.deep]) if (k) ORE_OF.set(B[k], o);
 
 // Every cell of a column as one array, indexed like idx().
 function cells(blocks) {
@@ -219,7 +225,7 @@ test('ores follow oreRichness', () => {
     none.push(gen(c.cx, c.cz, custom({ oreRichness: 0 })));
     rich.push(gen(c.cx, c.cz, custom({ oreRichness: 3 })));
   }
-  assert.equal(count(none, B.COAL_ORE) + count(none, B.ORE), 0);
+  for (const id of ORE_OF.keys()) assert.equal(count(none, id), 0, `ore ${id} with oreRichness 0`);
   const ratio = count(rich, B.COAL_ORE) / coal;
   assert.ok(ratio >= 2.4 && ratio <= 3.6, `coal ratio ${ratio.toFixed(2)}`);
 });
@@ -238,6 +244,74 @@ test('mod ores stay inside their scaled band', () => {
       }
     }
     assert.ok(found > 0, `sea ${sea}: ore appears`);
+  }
+});
+
+// ---------- ores (section 3, task 4) ----------
+// 64 chunks spread 52 chunks apart: temperature changes over thousands of blocks.
+const SPREAD = [];
+for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) SPREAD.push([(i - 4) * 52 + 3, (j - 4) * 52 - 5]);
+
+// Generates the spread with and without ores and checks every ore block against its row.
+function oreSurvey(settings) {
+  const s = normalizeGen(settings, SURFACE_BIOME_KEYS), sea = s.sea;
+  const T = new Terrain(SEED, s);
+  const counts = new Map(ORES.map((o) => [o.key, 0])), deep = new Map(ORES.map((o) => [o.key, 0]));
+  const bad = [];
+  for (const [cx, cz] of SPREAD) {
+    const c = gen(cx, cz, settings), base = cells(generateColumn(SEED, cx, cz, [], { ...s, type: 'custom', oreRichness: 0 }).blocks);
+    const badlands = c.biome[8 * 16 + 8] === BIOME.BADLANDS;
+    for (let y = 0; y < WH; y++) for (let i = 0; i < 256; i++) {
+      const k = y * 256 + i, id = c.cells[k], o = ORE_OF.get(id);
+      if (!o) {
+        if (id !== base[k] && bad.length < 5) bad.push(`${cx},${cz} y ${y}: ${base[k]} became ${id} without an ore`);
+        continue;
+      }
+      if (base[k] === id) continue;   // a block of the same kind generated as terrain (none today)
+      counts.set(o.key, counts.get(o.key) + 1);
+      const wx = cx * 16 + (i & 15), wz = cz * 16 + (i >> 4), was = base[k];
+      const top = o.badlands && badlands ? o.badlands.top : o.y[1];
+      const lo = scaleY(o.y[0], sea) - 1, hi = scaleY(top, sea) + 1;
+      const fail = (why) => { if (bad.length < 5) bad.push(`${o.key} at ${wx},${y},${wz}: ${why}`); };
+      if (y < lo || y > hi) fail(`y outside ${lo}..${hi}`);
+      if (o.where === 'ember') {
+        if (T.under(wx, y, wz) !== UNDER.EMBER_DEPTHS) fail('outside Ember Depths');
+        if (!STONE_FAMILY[was] && was !== B.MAGMA) fail(`replaced ${was}`);
+      } else {
+        if (!STONE_FAMILY[was]) fail(`replaced ${was}`);
+        if ((id === B[o.deep]) !== (was === B.DEEPSTONE)) fail(`${id === B[o.deep] ? 'deep form' : 'stone form'} in ${was}`);
+        if (id === B[o.deep]) deep.set(o.key, deep.get(o.key) + 1);
+      }
+      const temp = T.climate(wx, wz)[0];
+      if (o.where === 'warm' && !(temp > GEM_TEMP)) fail(`temp ${temp.toFixed(2)}`);
+      if (o.where === 'cold' && !(temp < -GEM_TEMP)) fail(`temp ${temp.toFixed(2)}`);
+      if (o.where === 'temperate' && !(temp >= -GEM_TEMP && temp <= GEM_TEMP)) fail(`temp ${temp.toFixed(2)}`);
+    }
+  }
+  return { counts, deep, bad };
+}
+
+for (const [label, settings] of [['Standard', STD], ['sea 64', custom({ sea: 64 })], ['sea 320', custom({ sea: 320 })]]) {
+  test(`every ore occurs in its scaled band, only in rock, deep forms exactly in Deepstone (${label})`, () => {
+    const { counts, deep, bad } = oreSurvey(settings);
+    assert.deepEqual(bad, []);
+    for (const o of ORES) assert.ok(counts.get(o.key) > 0, `${label}: no ${o.key} in 64 chunks (${[...counts].join(' ')})`);
+    // Deep forms of the ores whose band reaches the Deepstone layer.
+    for (const k of ['COAL', 'IRON', 'GOLD', 'RUBY', 'SKYGLASS']) assert.ok(deep.get(k) > 0, `${label}: no deep ${k}`);
+  });
+}
+
+test('mod ores do not move the vanilla ores', () => {
+  const ores = [{ block: 200, count: 30, minY: -140, maxY: 200, size: 8 }];
+  for (const [cx, cz] of [[AX, AZ], [AX + 3, AZ - 2], [-40, 17]]) {
+    const plain = gen(cx, cz), modded = gen(cx, cz, STD, ores);
+    let mod = 0;
+    for (let k = 0; k < plain.cells.length; k++) {
+      const a = plain.cells[k], b = modded.cells[k];
+      if (b === 200) { mod++; assert.ok(STONE_FAMILY[a], `mod ore replaced ${a}`); continue; }
+      if (a !== b) assert.fail(`${cx},${cz} cell ${k}: ${a} became ${b}`);
+    }
+    assert.ok(mod > 0, 'the mod ore appears');
   }
 });
 

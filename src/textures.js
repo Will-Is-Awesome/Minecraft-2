@@ -4,9 +4,9 @@
 // flat color fields. UVs come from tileU/tileV below, in tile/16 units.
 import { mulberry32 } from './noise.js';
 import { T, BLOCKS, BOXES, isBlockId } from './blocks.js';
-import { I, ITEMS } from './items.js';
+import { I, ITEMS, TOOL_TIERS } from './items.js';
 import { BIOMES, BIOME } from './biomes.js';
-import { STONES, WOODS, COLOURS, planksKey } from './content.js';
+import { STONES, WOODS, COLOURS, ORES, STORAGE, TOOL_TYPES, planksKey, toolKey } from './content.js';
 
 export const TILE = 32;
 // The atlas is ATLAS_TILES x ATLAS_TILES tiles: 4096 in all, room for plenty of mods.
@@ -664,34 +664,41 @@ export function buildAtlas() {
   const handleAt = (u, v, len) => (u >= 0 && u <= len && Math.abs(v) < 1.6
     ? ramp(P.handle, 0.55 - v * 0.2 + (Math.sin(u * 2.3) * 0.05)) : null);
   const MAT = { wood: P.wood, stone: P.steel, sky: P.sky };
-  const tools = (k, mat) => {
-    const pal = MAT[mat];
-    sprite(I.PICK_WOOD + k, (px, py, u, v) => {
+  // Tool heads by type, in a palette: per-pixel functions for sprite().
+  const TOOL_SHAPES = {
+    pickaxe: (pal) => (px, py, u, v) => {
       const uc = u - 25 + 0.045 * v * v, half = Math.max(0.8, 2.1 - Math.abs(v) * 0.1);
       if (Math.abs(v) < 12 && Math.abs(uc) < half) return ramp(pal, 0.5 + (uc / half) * 0.2 - Math.abs(v) * 0.012 + rnd() * 0.06);
       return handleAt(u, v, 24);
-    });
-    sprite(I.AXE_WOOD + k, (px, py, u, v) => {
+    },
+    axe: (pal) => (px, py, u, v) => {
       const t = (-v - 1.5) / 8.5;
       if (t >= 0 && t <= 1 && u > 21 - t * 2.5 && u < 26.5 + t * 1.5) return ramp(pal, 0.35 + t * 0.4 + (t > 0.85 ? 0.15 : 0) + rnd() * 0.06);
       if (v > 1.4 && v < 3.6 && u > 22 && u < 25.5) return ramp(pal, 0.3);
       return handleAt(u, v, 26);
-    });
-    sprite(I.SHOVEL_WOOD + k, (px, py, u, v) => {
+    },
+    shovel: (pal) => (px, py, u, v) => {
       if (((u - 25.5) / 6.2) ** 2 + (v / 4.6) ** 2 < 1) {
         return ramp(pal, 0.5 - v * 0.05 + (u - 25) * 0.02 + (Math.abs(v) < 0.6 ? 0.1 : 0) + rnd() * 0.06);
       }
       if (u > 18.5 && u < 20.5 && Math.abs(v) < 1.3) return ramp(pal, 0.25);
       return handleAt(u, v, 20);
-    });
-    sprite(I.SWORD_WOOD + k, (px, py, u, v) => {
+    },
+    sword: (pal) => (px, py, u, v) => {
       const half = 2.0 * Math.min(1, (33 - u) / 5);
       if (u > 11 && u < 33 && Math.abs(v) < half) return ramp(pal, (Math.abs(v) < 0.5 ? 0.7 : v < 0 ? 0.6 : 0.38) + rnd() * 0.05);
       if (u >= 9 && u <= 11 && Math.abs(v) < 5.5) return ramp(P.steel, 0.25 + (v < 0 ? 0.15 : 0));
       if (u >= 2.5 && u < 9 && Math.abs(v) < 1.3) return ramp(P.handle, Math.floor(u) % 2 ? 0.3 : 0.55);
       if (Math.hypot(u - 1.5, v) < 1.8) return ramp(P.steel, 0.35);
       return null;
-    });
+    },
+  };
+  const tools = (k, mat) => {
+    const pal = MAT[mat];
+    sprite(I.PICK_WOOD + k, TOOL_SHAPES.pickaxe(pal));
+    sprite(I.AXE_WOOD + k, TOOL_SHAPES.axe(pal));
+    sprite(I.SHOVEL_WOOD + k, TOOL_SHAPES.shovel(pal));
+    sprite(I.SWORD_WOOD + k, TOOL_SHAPES.sword(pal));
   };
   tools(0, 'wood'); tools(1, 'stone'); tools(2, 'sky');
   sprite(I.STICK, (px, py, u, v) => handleAt(u, v, 29));
@@ -1647,6 +1654,225 @@ export function buildAtlas() {
     if (stitch) return [214, 190, 150];
     return ramp([[96, 56, 30], [128, 78, 42], [156, 100, 58], [180, 124, 78]], 0.45 - dy * 0.02 - dx * 0.01 + rnd() * 0.05);
   });
+
+  // ---------- ores, metals, gems and tools (section 3, task 4) ----------
+  // A five-step ramp around one colour: shadow, dark, the colour, light, highlight.
+  const pal5 = (c) => [mul3(c, 0.42), mul3(c, 0.68), c, mix3(c, [255, 255, 255], 0.35), mix3(c, [255, 255, 255], 0.7)];
+  // Copy another tile's pixels into this one (the host rock of an ore).
+  const copyTile = (src) => {
+    const sx = tileX(src), sy = tileY(src);
+    each((x, y) => { const i = ((sy + y) * S + sx + x) * 4; set(x, y, [d[i], d[i + 1], d[i + 2]], d[i + 3]); });
+  };
+  // An ore: the host rock with flecks of `rgb` drawn in one of several patterns, so ores tell
+  // apart by shape as well as colour: 'cluster' (round lumps), 'nugget' (lumps with a bright
+  // edge and a second colour), 'speck' (many small grains), 'streak' (short slanted seams),
+  // 'crystal' (faceted diamonds) and 'vein' (glowing cracks).
+  // `glow` above 1 lightens the rock around the flecks instead of darkening it (dark ores on dark rock).
+  const oreTile = (host, rgb, pattern, s, second = null, glow = 1) => {
+    copyTile(host);
+    const pal = pal5(rgb);
+    const halo = (cx, cy, r, k) => {
+      const kk = glow > 1 ? glow : k;
+      for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (x * x + y * y <= r * r) scale(cx + x, cy + y, kk);
+    };
+    if (pattern === 'cluster' || pattern === 'nugget') {
+      for (let k = 0; k < (pattern === 'cluster' ? 6 : 5); k++) {
+        const cx = 3 + ri(26), cy = 3 + ri(26);
+        halo(cx, cy, 4, 0.88);
+        for (let j = 0; j < 3; j++) {
+          const nx = cx + ri(5) - 2, ny = cy + ri(5) - 2, r = 1 + rnd() * 1.2;
+          for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) {
+            if (x * x + y * y > r * r + rnd() * 1.2) continue;
+            set(nx + x, ny + y, grain(ramp(pal, 0.3 + (-x - y) * 0.12 + rnd() * 0.2), 5));
+          }
+          if (pattern === 'nugget') set(nx - 1, ny - 1, ramp(pal, 0.95));
+          if (second && rnd() < 0.7) set(nx + 1, ny + ri(2), grain(second, 8));
+        }
+      }
+    } else if (pattern === 'speck') {
+      for (let k = 0; k < 7; k++) halo(3 + ri(26), 3 + ri(26), 3, 0.92);
+      for (let k = 0; k < 22; k++) {
+        const x = ri(N), y = ri(N);
+        set(x, y, grain(ramp(pal, 0.75 + rnd() * 0.2), 6));
+        set(x + 1, y, grain(ramp(pal, 0.5 + rnd() * 0.2), 6));
+        if (rnd() < 0.6) set(x, y + 1, grain(ramp(pal, 0.35 + rnd() * 0.15), 6));
+        scale(x + 1, y + 1, 0.6); scale(x - 1, y, 0.8);
+      }
+    } else if (pattern === 'streak') {
+      for (let k = 0; k < 6; k++) {
+        const x0 = ri(N), y0 = ri(N), len = 4 + ri(4);
+        for (let i = 0; i < len; i++) {
+          const x = x0 + i, y = y0 - Math.floor(i * 0.6);
+          set(x, y, grain(ramp(pal, 0.6 + (i === 1 ? 0.35 : 0) + rnd() * 0.15), 4));
+          set(x, y + 1, grain(ramp(pal, 0.25 + rnd() * 0.1), 4));
+          scale(x, y + 2, 0.8);
+        }
+      }
+    } else if (pattern === 'crystal') {
+      for (let k = 0; k < 5; k++) {
+        const cx = 4 + ri(24), cy = 4 + ri(24), r = 1.6 + rnd() * 1.4;
+        halo(cx, cy, 4, 0.8);
+        for (let y = -3; y <= 3; y++) for (let x = -3; x <= 3; x++) {
+          const m = Math.abs(x) + Math.abs(y) * 0.7;
+          if (m > r) continue;
+          const f = x < 0 ? (y < 0 ? 0.92 : 0.55) : (y < 0 ? 0.7 : 0.3);
+          set(cx + x, cy + y, grain(ramp(pal, f + (m > r - 0.8 ? -0.15 : 0)), 3));
+        }
+        set(cx - 1, cy - 1, [255, 255, 255]);
+      }
+    } else if (pattern === 'vein') {
+      for (let k = 0; k < 4; k++) {
+        walk(ri(N), ri(N), 9 + ri(8), rnd() < 0.5 ? 0.8 : -0.8, 0.5, (x, y) => {
+          set(x, y, grain(ramp(pal, 0.75 + rnd() * 0.25), 4));
+          tint(x + 1, y, rgb, 0.45); tint(x, y + 1, rgb, 0.3); tint(x - 1, y, rgb, 0.2);
+        });
+      }
+      for (let k = 0; k < 6; k++) set(ri(N), ri(N), ramp(pal, 0.95));
+    }
+  };
+  // Ore looks, by ORES key: fleck colour, pattern, and a second colour for some.
+  const ORE_LOOK = {
+    COAL: [[54, 54, 58], 'cluster'],
+    COPPER: [[204, 112, 58], 'nugget', [84, 168, 136]],
+    TIN: [[196, 216, 192], 'speck'],
+    IRON: [[204, 152, 118], 'cluster'],
+    SILVER: [[220, 230, 244], 'streak'],
+    GOLD: [[244, 204, 52], 'nugget', [255, 246, 190]],
+    RUBY: [[206, 28, 52], 'crystal'],
+    SAPPHIRE: [[44, 84, 222], 'crystal'],
+    TOPAZ: [[244, 150, 36], 'crystal'],
+    SKYGLASS: [[92, 196, 204], 'crystal'],
+    EMBERSTONE: [[255, 112, 28], 'vein'],
+  };
+  for (const o of ORES) {
+    const [rgb, pattern, second] = ORE_LOOK[o.key];
+    if (o.block !== 'COAL_ORE' && o.block !== 'ORE') {
+      tile(T[o.block], (s) => oreTile(o.where === 'ember' ? T.BASALT_SIDE : T.STONE, rgb, pattern, s, second));
+    }
+    // On Deepstone coal is drawn darker, in lighter rock, so it still shows.
+    if (o.deep) tile(T[o.deep], (s) => (o.key === 'COAL' ? oreTile(T.DEEPSTONE, [26, 26, 30], pattern, s, null, 1.4)
+      : oreTile(T.DEEPSTONE, mix3(rgb, [255, 255, 255], 0.08), pattern, s, second)));
+  }
+
+  // Metals and gems: a palette for each.
+  const MP = {
+    copper: COPPER,
+    tin: [[92, 98, 96], [134, 140, 136], [172, 178, 172], [204, 208, 200], [232, 234, 226]],
+    bronze: [[78, 50, 20], [120, 82, 34], [164, 120, 54], [196, 154, 80], [226, 192, 120]],
+    iron: [[88, 84, 80], [128, 124, 120], [170, 166, 160], [206, 202, 196], [236, 234, 230]],
+    silver: SILVER.map((c) => mix3(c, [196, 216, 255], 0.18)),
+    gold: [[124, 82, 10], [182, 132, 22], [226, 180, 40], [246, 214, 84], [255, 242, 168]],
+    ember: [[34, 14, 14], [66, 24, 20], [112, 36, 24], [186, 76, 30], [255, 182, 80]],
+    ruby: pal5([196, 26, 48]), sapphire: pal5([40, 78, 210]), topaz: pal5([240, 148, 34]),
+    coal: [[14, 14, 16], [26, 26, 28], [40, 40, 44], [62, 62, 68], [92, 92, 100]],
+  };
+  // Storage blocks: metal plates with a bevel and rivets; gems and skyglass as cut facets; coal in lumps.
+  const metalBlock = (pal, s) => {
+    each((x, y, px, py) => {
+      const e = edgeOf(x, y);
+      let f = 0.5 + (fbm(px * 4, py * 0.5, 4, 2, s) - 0.5) * 0.25 + rnd() * 0.06;   // brushed
+      if (e === 0) f = 0.18; else if (e === 1) f += x === 1 || y === 1 ? 0.28 : -0.2;
+      else if (e === 2) f += x === 2 || y === 2 ? 0.12 : -0.1;
+      set(x, y, grain(ramp(pal, f), 3));
+    });
+    for (const [cx, cy] of [[5, 5], [26, 5], [5, 26], [26, 26]]) {
+      set(cx, cy, ramp(pal, 0.95)); set(cx + 1, cy, ramp(pal, 0.6)); set(cx, cy + 1, ramp(pal, 0.6)); set(cx + 1, cy + 1, ramp(pal, 0.15));
+    }
+  };
+  const gemBlock = (pal, s) => {
+    each((x, y, px, py) => {
+      const cx = (x & 15) - 7.5, cy = (y & 15) - 7.5, e = edgeOf(x & 15, y & 15);
+      // Four facets per cell, lit from the top left.
+      const f = cy < -Math.abs(cx) ? 0.85 : cx < -Math.abs(cy) ? 0.65 : cx > Math.abs(cy) ? 0.4 : 0.25;
+      const ring = Math.max(Math.abs(cx), Math.abs(cy)) < 3 ? 0.12 : 0;
+      set(x, y, grain(ramp(pal, e === 0 ? 0.1 : f + ring + (fbm(px, py, 4, 2, s) - 0.5) * 0.1), 3));
+    });
+    for (let k = 0; k < 4; k++) set(ri(N), ri(N), [255, 255, 255]);
+  };
+  const coalBlock = (s) => {
+    const pts = Array.from({ length: 12 }, () => ({ x: rnd() * N, y: rnd() * N }));
+    each((x, y, px, py) => {
+      const [b, d1, d2] = voronoi(pts, px, py);
+      const f = d2 - d1 < 1 ? 0.05 : 0.3 + ((b * 37) % 10) / 30 + (fbm(px, py, 8, 2, s) - 0.5) * 0.2 - d1 * 0.015;
+      set(x, y, grain(ramp(MP.coal, f), 3));
+    });
+  };
+  const STORAGE_LOOK = {
+    COAL_BLOCK: null, COPPER_BLOCK: 'copper', TIN_BLOCK: 'tin', BRONZE_BLOCK: 'bronze', IRON_BLOCK: 'iron', SILVER_BLOCK: 'silver',
+    GOLD_BLOCK: 'gold', RUBY_BLOCK: 'ruby', SAPPHIRE_BLOCK: 'sapphire', TOPAZ_BLOCK: 'topaz', SKYGLASS_BLOCK: 'sky', EMBERSTEEL_BLOCK: 'ember',
+  };
+  for (const st of STORAGE) {
+    const look = STORAGE_LOOK[st.key];
+    tile(T[st.key], (s) => {
+      if (!look) coalBlock(s);
+      else if (look === 'sky') gemBlock(P.sky, s);
+      else if (['ruby', 'sapphire', 'topaz'].includes(look)) gemBlock(MP[look], s);
+      else metalBlock(MP[look], s);
+      if (look === 'ember') {
+        for (let k = 0; k < 3; k++) walk(4 + ri(24), 4 + ri(24), 7 + ri(6), rnd() < 0.5 ? 0.8 : -0.8, 0.5, (x, y) => {
+          if (edgeOf(wrapi(x, N), wrapi(y, N)) > 2) { set(x, y, ramp(MP.ember, 0.95)); tint(x + 1, y, [255, 140, 40], 0.4); }
+        });
+      }
+    });
+  }
+
+  // Raw metal: a rough lump of ore-coloured rock with bright nuggets.
+  const rawOre = (pal, rock) => (px, py, u, v, s) => {
+    const dx = px - 16, dy = py - 17, a = Math.atan2(dy, dx);
+    const r0 = 9.5 + 1.6 * Math.sin(a * 3 + 2) + 0.9 * Math.sin(a * 7 + 1);
+    if (Math.hypot(dx, dy) > r0) return null;
+    const lit = (1 - (px + py) / 32) * 0.3;
+    if (vnoise(px, py, 5, 5, s) > 0.38) return ramp(pal, 0.3 + vnoise(px, py, 8, 8, s + 5) * 0.3 + lit + rnd() * 0.08);
+    return ramp(rock, 0.2 + vnoise(px, py, 4, 4, s + 3) * 0.3 + lit + rnd() * 0.06);
+  };
+  // Ingot: a bar seen from the front, the top and the right end.
+  const ingot = (pal) => (px, py) => {
+    const x = px - 16, y = py - 18, k = 0.8;
+    if (x >= -12 && x < 8 && y >= -1 && y < 6) return ramp(pal, (y < 1 ? 0.62 : 0.45) - (x + 12) * 0.004 + rnd() * 0.05);
+    const ty = -1 - y;                                    // height above the front's top edge
+    if (ty > 0 && ty <= 6 && x >= -12 + ty * k + 1.5 && x < 8 + ty * k - 1.5) return ramp(pal, ty === 6 ? 0.7 : 0.88 + rnd() * 0.05);
+    const ex = x - 8;
+    if (ex >= 0 && ex < 6 * k - 1 && y >= -1 - ex / k && y < 6 - ex / k) return ramp(pal, 0.22 + rnd() * 0.05);
+    return null;
+  };
+  // Gem: a cut stone, its facets lit from the top left.
+  const gem = (pal) => (px, py) => {
+    const dx = px - 16, dy = py - 16;
+    const ax = Math.abs(dx), ay = Math.abs(dy);
+    if (dy < -4) { if (ay > 10 || ax > 11 - (ay - 4) * 0.9) return null; }
+    else if (ax > 11 - (dy + 4) * 0.75 || dy > 11) return null;
+    if (dy < -4) return ramp(pal, ax < 4 ? 0.95 : dx < 0 ? 0.8 : 0.6);   // crown
+    if (dy < -2) return ramp(pal, 0.55);                                  // girdle
+    return ramp(pal, dx < -2 ? 0.6 : dx > 2 ? 0.2 : 0.4);                 // pavilion
+  };
+  const ROCK = [[52, 50, 50], [74, 72, 70], [98, 95, 92], [122, 118, 114]];
+  const RAW = {
+    RAW_COPPER: [pal5([200, 108, 56]), ROCK], RAW_TIN: [pal5([200, 202, 192]), ROCK], RAW_IRON: [pal5([196, 146, 112]), ROCK],
+    RAW_SILVER: [MP.silver, ROCK], RAW_GOLD: [MP.gold, ROCK], RAW_EMBERSTONE: [MP.ember, NP.basalt.slice(0, 4)],
+  };
+  for (const [k, [pal, rock]] of Object.entries(RAW)) sprite(I[k], rawOre(pal, rock));
+  for (const [k, m] of [['COPPER_INGOT', 'copper'], ['TIN_INGOT', 'tin'], ['BRONZE_INGOT', 'bronze'], ['IRON_INGOT', 'iron'],
+    ['SILVER_INGOT', 'silver'], ['GOLD_INGOT', 'gold'], ['EMBERSTEEL_INGOT', 'ember']]) sprite(I[k], ingot(MP[m]));
+  for (const k of ['RUBY', 'SAPPHIRE', 'TOPAZ']) sprite(I[k], gem(MP[k.toLowerCase()]));
+
+  // Tools of the new tiers, from the shapes of the first ones, and hoes for every tier.
+  const hoeShape = (pal) => (px, py, u, v) => {
+    // A narrow blade across the end of the handle, on one side, its edge bevelled.
+    if (u > 22.5 && u < 27 && v > -9 && v < 1.5) {
+      const tip = v < -6.5 && u < 24 + (-6.5 - v) * 0.8;
+      if (tip) return null;
+      return ramp(pal, 0.4 + (u - 22.5) * 0.08 + (v < -7 ? 0.15 : 0) + rnd() * 0.06);
+    }
+    return handleAt(u, v, 26);
+  };
+  const TOOL_PAL = { wood: P.wood, stone: P.steel, copper: MP.copper, bronze: MP.bronze, iron: MP.iron, sky: P.sky, ember: MP.ember, gold: MP.gold };
+  for (const t of TOOL_TIERS) {
+    for (const type of TOOL_TYPES) {
+      const id = I[toolKey(type, t)];
+      if (id <= I.SWORD_SKY) continue;     // drawn above
+      sprite(id, type === 'hoe' ? hoeShape(TOOL_PAL[t.key]) : TOOL_SHAPES[type](TOOL_PAL[t.key]));
+    }
+  }
 
 
   // Tiles supplied by mods: 32x32 RGBA pixel arrays keyed by tile index.

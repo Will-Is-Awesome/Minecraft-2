@@ -681,6 +681,7 @@ function tryAttack() {
 }
 
 const mining = { key: null, progress: 0, digTimer: 0, creativeCd: 0, hit: null };
+let tierHintShown = false;
 
 function breakBlock(hit) {
   const [x, y, z] = hit.hit;
@@ -691,6 +692,11 @@ function breakBlock(hit) {
   entities.spawnParticles(hit.id, x, y, z);
   if (player.survival) {
     if (canHarvest(def)) for (const [id, n] of blockDrops(hit.id)) entities.spawnItem(id, n, x + 0.5, y + 0.3, z + 0.5);
+    else if (def.tool === 'pickaxe' && def.tier > 1 && !tierHintShown) {
+      // A block that wants a better pickaxe than the one held: say so, once a session.
+      tierHintShown = true;
+      ui.toast('This needs a better pickaxe.');
+    }
     player.exhaustion += 0.005;
     if (def.hardness > 0) useTool();
   }

@@ -75,3 +75,67 @@ export const COLOURS = [
   { key: 'PINK', name: 'Pink', rgb: [226, 120, 160], source: 'CORAL_ROSE' },
   { key: 'BROWN', name: 'Brown', rgb: [116, 76, 44], source: 'MUSHROOM_TAN' },
 ];
+
+// ---------- ores, metals and gems (section 3, task 4) ----------
+
+/**
+ * Ores, generated in this order. Heights are for sea level 192 (gen.js moves them with scaleY);
+ * `tier` is the pickaxe tier that harvests the ore; `veins` per chunk and `size` (blocks walked
+ * per vein) are scaled by the world's oreRichness. `block` is the ore in stone, `deep` the one
+ * placed where the replaced rock is Deepstone (null: one form only). `drop` is an I key.
+ * `where`: 'any'; 'warm', 'cold' or 'temperate' by the column's temperature (above 0.25, below
+ * -0.25, between); 'ember' inside Ember Depths only. Gold is richer in Badlands chunks
+ * (`badlands`: veins times `veins`, band up to `top`); skyglass gets a second set of veins
+ * under Skyglass Spires (`spires`).
+ */
+export const ORES = [
+  { key: 'COAL', name: 'Coal', block: 'COAL_ORE', deep: 'DEEP_COAL_ORE', y: [8, 330], tier: 1, drop: 'COAL', veins: 14, size: 10, where: 'any' },
+  { key: 'COPPER', name: 'Copper', block: 'COPPER_ORE', deep: 'DEEP_COPPER_ORE', y: [120, 200], tier: 2, drop: 'RAW_COPPER', veins: 9, size: 8, where: 'any' },
+  { key: 'TIN', name: 'Tin', block: 'TIN_ORE', deep: 'DEEP_TIN_ORE', y: [110, 190], tier: 2, drop: 'RAW_TIN', veins: 7, size: 7, where: 'any' },
+  { key: 'IRON', name: 'Iron', block: 'IRON_ORE', deep: 'DEEP_IRON_ORE', y: [40, 150], tier: 3, drop: 'RAW_IRON', veins: 8, size: 7, where: 'any' },
+  { key: 'SILVER', name: 'Silver', block: 'SILVER_ORE', deep: 'DEEP_SILVER_ORE', y: [30, 110], tier: 4, drop: 'RAW_SILVER', veins: 3, size: 5, where: 'any' },
+  { key: 'GOLD', name: 'Gold', block: 'GOLD_ORE', deep: 'DEEP_GOLD_ORE', y: [10, 70], tier: 4, drop: 'RAW_GOLD', veins: 3, size: 6, where: 'any',
+    badlands: { veins: 3, top: 200 } },
+  { key: 'RUBY', name: 'Ruby', block: 'RUBY_ORE', deep: 'DEEP_RUBY_ORE', y: [8, 60], tier: 5, drop: 'RUBY', veins: 2, size: 4, where: 'warm' },
+  { key: 'SAPPHIRE', name: 'Sapphire', block: 'SAPPHIRE_ORE', deep: 'DEEP_SAPPHIRE_ORE', y: [8, 60], tier: 5, drop: 'SAPPHIRE', veins: 2, size: 4, where: 'cold' },
+  { key: 'TOPAZ', name: 'Topaz', block: 'TOPAZ_ORE', deep: 'DEEP_TOPAZ_ORE', y: [8, 60], tier: 5, drop: 'TOPAZ', veins: 2, size: 4, where: 'temperate' },
+  { key: 'SKYGLASS', name: 'Skyglass', block: 'ORE', deep: 'DEEP_SKYGLASS_ORE', y: [5, 40], tier: 5, drop: 'SHARD', veins: 2, size: 5, where: 'any', spires: true },
+  { key: 'EMBERSTONE', name: 'Emberstone', block: 'EMBERSTONE_ORE', deep: null, y: [4, 24], tier: 6, drop: 'RAW_EMBERSTONE', veins: 3, size: 5, where: 'ember' },
+];
+/** Temperature limits of the gem ores' `where`. */
+export const GEM_TEMP = 0.25;
+
+/** Smelting: raw metal (I key) + coal or charcoal -> ingot (I key). */
+export const SMELTING = [
+  ['RAW_COPPER', 'COPPER_INGOT'], ['RAW_TIN', 'TIN_INGOT'], ['RAW_IRON', 'IRON_INGOT'], ['RAW_SILVER', 'SILVER_INGOT'],
+  ['RAW_GOLD', 'GOLD_INGOT'], ['RAW_EMBERSTONE', 'EMBERSTEEL_INGOT'],
+];
+
+/** Storage blocks: 9 of `item` (an I key) make one; `tier` is the pickaxe tier that harvests it. */
+export const STORAGE = [
+  { key: 'COAL_BLOCK', name: 'Block of Coal', item: 'COAL', tier: 1 },
+  { key: 'COPPER_BLOCK', name: 'Block of Copper', item: 'COPPER_INGOT', tier: 2 },
+  { key: 'TIN_BLOCK', name: 'Block of Tin', item: 'TIN_INGOT', tier: 2 },
+  { key: 'BRONZE_BLOCK', name: 'Block of Bronze', item: 'BRONZE_INGOT', tier: 2 },
+  { key: 'IRON_BLOCK', name: 'Block of Iron', item: 'IRON_INGOT', tier: 3 },
+  { key: 'SILVER_BLOCK', name: 'Block of Silver', item: 'SILVER_INGOT', tier: 4 },
+  { key: 'GOLD_BLOCK', name: 'Block of Gold', item: 'GOLD_INGOT', tier: 4 },
+  { key: 'RUBY_BLOCK', name: 'Block of Ruby', item: 'RUBY', tier: 5 },
+  { key: 'SAPPHIRE_BLOCK', name: 'Block of Sapphire', item: 'SAPPHIRE', tier: 5 },
+  { key: 'TOPAZ_BLOCK', name: 'Block of Topaz', item: 'TOPAZ', tier: 5 },
+  { key: 'SKYGLASS_BLOCK', name: 'Block of Skyglass', item: 'SHARD', tier: 5 },
+  { key: 'EMBERSTEEL_BLOCK', name: 'Block of Embersteel', item: 'EMBERSTEEL_INGOT', tier: 6 },
+];
+
+/** I-key prefix of each tool type: PICK_COPPER, AXE_BRONZE, HOE_EMBER, SWORD_GOLD. */
+export const TOOL_PREFIX = { pickaxe: 'PICK', axe: 'AXE', shovel: 'SHOVEL', sword: 'SWORD', hoe: 'HOE' };
+export const TOOL_LABEL = { pickaxe: 'Pickaxe', axe: 'Axe', shovel: 'Shovel', sword: 'Sword', hoe: 'Hoe' };
+/** The I key of a tool: toolKey('pickaxe', TIERS[0]) === 'PICK_WOOD'. */
+export const toolKey = (type, t) => `${TOOL_PREFIX[type]}_${t.key.toUpperCase()}`;
+/** A tool's stats from its tier (a TIERS row or GOLD_TOOLS). */
+export function toolStats(type, t) {
+  return {
+    type, tier: t.tier, speed: type === 'sword' ? 1 : t.speed, dur: t.dur,
+    dmg: type === 'hoe' ? 1 : (type === 'sword' ? 4 : 2) + t.dmg,
+  };
+}

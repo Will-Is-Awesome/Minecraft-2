@@ -1,6 +1,6 @@
 // Items (tools, food, materials), crafting recipes and the inventory model.
 import { B, BLOCKS, BLOCK_KEYS, isBlockId } from './blocks.js';
-import { TIERS, STONES, WOODS, COLOURS, planksKey } from './content.js';
+import { TIERS, GOLD_TOOLS, TOOL_TYPES, TOOL_LABEL, STONES, WOODS, COLOURS, ORES, STORAGE, SMELTING, planksKey, toolKey, toolStats } from './content.js';
 
 export const I = {
   STICK: 256, COAL: 257, SHARD: 258, APPLE: 259, MEAT_RAW: 260, MEAT_COOKED: 261, ESSENCE: 262,
@@ -92,6 +92,23 @@ addItem('LEATHER', 'Leather');
 // Clay breaks into clay balls.
 BLOCKS[B.CLAY].drop = [[I.CLAY_BALL, 4]];
 
+// Raw metals, ingots and gems (section 3, task 4).
+[['RAW_COPPER', 'Raw Copper'], ['RAW_TIN', 'Raw Tin'], ['RAW_IRON', 'Raw Iron'], ['RAW_SILVER', 'Raw Silver'],
+  ['RAW_GOLD', 'Raw Gold'], ['RAW_EMBERSTONE', 'Raw Emberstone'], ['COPPER_INGOT', 'Copper Ingot'], ['TIN_INGOT', 'Tin Ingot'],
+  ['BRONZE_INGOT', 'Bronze Ingot'], ['IRON_INGOT', 'Iron Ingot'], ['SILVER_INGOT', 'Silver Ingot'], ['GOLD_INGOT', 'Gold Ingot'],
+  ['EMBERSTEEL_INGOT', 'Embersteel Ingot'], ['RUBY', 'Ruby'], ['SAPPHIRE', 'Sapphire'], ['TOPAZ', 'Topaz'],
+].forEach(([k, n]) => addItem(k, n));
+// Tools: all five types for copper, bronze, iron, emberforged and gilded, then hoes for the first three tiers.
+const tierOf = (key) => TIERS.find((t) => t.key === key);
+/** The tool tiers in ladder order, then the gilded tools. */
+export const TOOL_TIERS = [...TIERS, GOLD_TOOLS];
+for (const t of [...['copper', 'bronze', 'iron', 'ember'].map(tierOf), GOLD_TOOLS]) {
+  for (const type of TOOL_TYPES) addItem(toolKey(type, t), `${t.name} ${TOOL_LABEL[type]}`, { tool: toolStats(type, t) });
+}
+for (const t of FIRST_TIERS) addItem(toolKey('hoe', t), `${t.name} ${TOOL_LABEL.hoe}`, { tool: toolStats('hoe', t) });
+// Ores drop their item, in either rock.
+for (const o of ORES) for (const k of [o.block, o.deep]) if (k) BLOCKS[B[k]].drop = I[o.drop];
+
 // ---------- Crafting ----------
 // Any-of ingredients. A recipe input is [itemId or { any: [ids], label }, count].
 const ANY_LOG = { any: WOODS.map((w) => B[w.log]), label: 'any log' };
@@ -105,15 +122,27 @@ export function matches(ing, id) {
   return typeof ing === 'number' ? ing === id : ing.any.includes(id);
 }
 
+const ANY_COBBLE = { any: STONES.filter((s) => s.cobbled).map((s) => B[s.cobbled]), label: 'any cobblestone' };
+// Tools: the tier's material and sticks. Planks and cobblestone of any kind will do.
+const TOOL_MATERIAL = { PLANKS: ANY_PLANKS, COBBLE: ANY_COBBLE };
+const TOOL_COST = { pickaxe: [3, 2], axe: [3, 2], shovel: [1, 2], sword: [2, 1], hoe: [2, 2] };
 const toolRecipes = [];
-[[ANY_PLANKS, 0], [B.COBBLE, 1], [I.SHARD, 2]].forEach(([mat, k]) => {
-  toolRecipes.push(
-    { out: [I.PICK_WOOD + k, 1], in: [[mat, 3], [I.STICK, 2]] },
-    { out: [I.AXE_WOOD + k, 1], in: [[mat, 3], [I.STICK, 2]] },
-    { out: [I.SHOVEL_WOOD + k, 1], in: [[mat, 1], [I.STICK, 2]] },
-    { out: [I.SWORD_WOOD + k, 1], in: [[mat, 2], [I.STICK, 1]] },
-  );
-});
+for (const t of TOOL_TIERS) {
+  const material = t === GOLD_TOOLS ? 'GOLD_INGOT' : t.material;
+  const mat = TOOL_MATERIAL[material] ?? I[material];
+  for (const type of TOOL_TYPES) {
+    const [m, sticks] = TOOL_COST[type];
+    toolRecipes.push({ out: [I[toolKey(type, t)], 1], in: [[mat, m], [I.STICK, sticks]] });
+  }
+}
+// Metals (interim smelting with coal), bronze, lanterns, and storage blocks both ways.
+const metalRecipes = [
+  ...SMELTING.map(([raw, ingot]) => ({ out: [I[ingot], 1], in: [[I[raw], 1], [raw === 'RAW_EMBERSTONE' ? I.COAL : ANY_COAL, 1]] })),
+  { out: [I.BRONZE_INGOT, 4], in: [[I.COPPER_INGOT, 3], [I.TIN_INGOT, 1]] },
+  { out: [B.LANTERN_COPPER, 1], in: [[B.TORCH, 1], [I.COPPER_INGOT, 4]] },
+  { out: [B.LANTERN_SILVER, 1], in: [[B.TORCH, 1], [I.SILVER_INGOT, 4]] },
+  ...STORAGE.flatMap((s) => [{ out: [B[s.key], 1], in: [[I[s.item], 9]] }, { out: [I[s.item], 9], in: [[B[s.key], 1]] }]),
+];
 
 // Family recipes (list crafting; section 4 turns them into grid recipes).
 const familyRecipes = [];
@@ -165,6 +194,7 @@ export const RECIPES = [
   { out: [B.SNOW_BRICKS, 4], in: [[B.SNOW_BLOCK, 4]] },
   { out: [B.ICE_BRICKS, 4], in: [[B.PACKED_ICE, 4]] },
   { out: [B.GLOW_LAMP, 1], in: [[B.GLASS, 1], [B.GLOWCAP_CAP, 1]] },
+  ...metalRecipes,
 ];
 
 export class Inventory {
