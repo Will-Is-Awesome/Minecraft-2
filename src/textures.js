@@ -3,9 +3,10 @@
 // muted natural color ramps, with grain, cracks and soft occlusion instead of
 // flat color fields. UVs come from tileU/tileV below, in tile/16 units.
 import { mulberry32 } from './noise.js';
-import { T, BLOCKS, isBlockId } from './blocks.js';
-import { I, ITEMS, ITEM_TILE_BASE } from './items.js';
+import { T, BLOCKS, BOXES, isBlockId } from './blocks.js';
+import { I, ITEMS, TOOL_TIERS } from './items.js';
 import { BIOMES, BIOME } from './biomes.js';
+import { STONES, WOODS, COLOURS, ORES, STORAGE, TOOL_TYPES, planksKey, toolKey } from './content.js';
 
 export const TILE = 32;
 // The atlas is ATLAS_TILES x ATLAS_TILES tiles: 4096 in all, room for plenty of mods.
@@ -650,7 +651,8 @@ export function buildAtlas() {
       }
     });
   };
-  const sprite = (id, fn) => tile(ITEM_TILE_BASE + (id - 256), (s) => {
+  // Each item's sprite goes in its own tile (ITEMS[id].tile: 80.. for the first items, 768.. for later ones).
+  const sprite = (id, fn) => tile(ITEMS[id].tile, (s) => {
     clear();
     each((x, y, px, py) => {
       const u = ((px - 4) - (py - 28)) * Math.SQRT1_2, v = ((px - 4) + (py - 28)) * Math.SQRT1_2;
@@ -662,34 +664,41 @@ export function buildAtlas() {
   const handleAt = (u, v, len) => (u >= 0 && u <= len && Math.abs(v) < 1.6
     ? ramp(P.handle, 0.55 - v * 0.2 + (Math.sin(u * 2.3) * 0.05)) : null);
   const MAT = { wood: P.wood, stone: P.steel, sky: P.sky };
-  const tools = (k, mat) => {
-    const pal = MAT[mat];
-    sprite(I.PICK_WOOD + k, (px, py, u, v) => {
+  // Tool heads by type, in a palette: per-pixel functions for sprite().
+  const TOOL_SHAPES = {
+    pickaxe: (pal) => (px, py, u, v) => {
       const uc = u - 25 + 0.045 * v * v, half = Math.max(0.8, 2.1 - Math.abs(v) * 0.1);
       if (Math.abs(v) < 12 && Math.abs(uc) < half) return ramp(pal, 0.5 + (uc / half) * 0.2 - Math.abs(v) * 0.012 + rnd() * 0.06);
       return handleAt(u, v, 24);
-    });
-    sprite(I.AXE_WOOD + k, (px, py, u, v) => {
+    },
+    axe: (pal) => (px, py, u, v) => {
       const t = (-v - 1.5) / 8.5;
       if (t >= 0 && t <= 1 && u > 21 - t * 2.5 && u < 26.5 + t * 1.5) return ramp(pal, 0.35 + t * 0.4 + (t > 0.85 ? 0.15 : 0) + rnd() * 0.06);
       if (v > 1.4 && v < 3.6 && u > 22 && u < 25.5) return ramp(pal, 0.3);
       return handleAt(u, v, 26);
-    });
-    sprite(I.SHOVEL_WOOD + k, (px, py, u, v) => {
+    },
+    shovel: (pal) => (px, py, u, v) => {
       if (((u - 25.5) / 6.2) ** 2 + (v / 4.6) ** 2 < 1) {
         return ramp(pal, 0.5 - v * 0.05 + (u - 25) * 0.02 + (Math.abs(v) < 0.6 ? 0.1 : 0) + rnd() * 0.06);
       }
       if (u > 18.5 && u < 20.5 && Math.abs(v) < 1.3) return ramp(pal, 0.25);
       return handleAt(u, v, 20);
-    });
-    sprite(I.SWORD_WOOD + k, (px, py, u, v) => {
+    },
+    sword: (pal) => (px, py, u, v) => {
       const half = 2.0 * Math.min(1, (33 - u) / 5);
       if (u > 11 && u < 33 && Math.abs(v) < half) return ramp(pal, (Math.abs(v) < 0.5 ? 0.7 : v < 0 ? 0.6 : 0.38) + rnd() * 0.05);
       if (u >= 9 && u <= 11 && Math.abs(v) < 5.5) return ramp(P.steel, 0.25 + (v < 0 ? 0.15 : 0));
       if (u >= 2.5 && u < 9 && Math.abs(v) < 1.3) return ramp(P.handle, Math.floor(u) % 2 ? 0.3 : 0.55);
       if (Math.hypot(u - 1.5, v) < 1.8) return ramp(P.steel, 0.35);
       return null;
-    });
+    },
+  };
+  const tools = (k, mat) => {
+    const pal = MAT[mat];
+    sprite(I.PICK_WOOD + k, TOOL_SHAPES.pickaxe(pal));
+    sprite(I.AXE_WOOD + k, TOOL_SHAPES.axe(pal));
+    sprite(I.SHOVEL_WOOD + k, TOOL_SHAPES.shovel(pal));
+    sprite(I.SWORD_WOOD + k, TOOL_SHAPES.sword(pal));
   };
   tools(0, 'wood'); tools(1, 'stone'); tools(2, 'sky');
   sprite(I.STICK, (px, py, u, v) => handleAt(u, v, 29));
@@ -1185,6 +1194,709 @@ export function buildAtlas() {
     }
   });
 
+  // ---------- families (section 3) ----------
+  // Drawn last so every tile above keeps its random stream. A family's tiles derive from its
+  // base palette: polished, bricks and cobbled forms of each stone, planks and a sapling per
+  // wood, stained glass and terracotta per colour.
+  const shade = (pal, k) => pal.map((c) => mul3(c, k));
+  const edgeOf = (x, y) => Math.min(x, y, N - 1 - x, N - 1 - y);
+  // Smooth cut stone with a faint bevelled border. o: { lines, inset, panels, speck, veins, band, lift, hue }.
+  const polished = (s, pal, o = {}) => {
+    each((x, y, px, py) => {
+      let f = 0.5 + (o.lift || 0) + (fbm(px, py, 2, 2, s) - 0.5) * 0.3 + (fbm(px, py, 8, 1, s + 3) - 0.5) * 0.08 + rnd() * 0.05;
+      if (o.lines && y % o.lines === 0) f -= 0.07;                     // lamination
+      if (o.veins) {
+        const v = Math.abs(Math.sin(px * 0.16 + py * 0.3 + fbm(px, py, 3, 3, s + 5) * 8));
+        if (v < 0.06) f -= 0.22; else if (v < 0.14) f -= 0.08;
+      }
+      const e = edgeOf(x, y);
+      // Bevel: lit from the top left.
+      if (e === 0) f = x === 0 || y === 0 ? f + 0.12 : f - 0.3;
+      else if (e === 1) f = x === 1 || y === 1 ? f + 0.06 : f - 0.12;
+      if (o.inset) {
+        const ie = edgeOf(x, y) - o.inset;
+        if (ie === 0) f -= 0.2; else if (ie === 1) f += 0.07;
+      }
+      if (o.panels && (x === 15 || y === 15) && e > 1) f -= 0.24;
+      if (o.panels && (x === 16 || y === 16) && e > 1) f += 0.07;
+      if (o.band && (y === o.band || y === N - 1 - o.band)) f -= 0.22;
+      if (o.band && (y === o.band + 1 || y === N - o.band)) f += 0.07;
+      set(x, y, grain(o.hue ? add3(ramp(pal, f), o.hue) : ramp(pal, f), 3));
+    });
+    if (o.speck) {
+      for (let k = 0; k < o.speck; k++) {
+        const x = 2 + ri(N - 4), y = 2 + ri(N - 4);
+        tint(x, y, k % 3 ? ramp(pal, 0) : ramp(pal, 1), 0.7);
+      }
+    }
+  };
+  // Running-bond bricks with mortar a darker shade of the stone. o: { h, w, offset, vertical, speck, mortar }.
+  const bricks = (s, pal, o = {}) => {
+    const h = o.h || 8, w = o.w || 16, off2 = o.offset === false ? 0 : w / 2;
+    const mortar = o.mortar || shade(pal.slice(0, 3), 0.62);
+    const tone = new Map();
+    each((x0, y0, px, py) => {
+      const x = o.vertical ? y0 : x0, y = o.vertical ? x0 : y0;
+      const row = Math.floor(y / h), off = (row % 2) * off2;
+      const bx = (x + off) % w, by = y % h;
+      if (by === h - 1 || bx === w - 1) { set(x0, y0, grain(ramp(mortar, fbm(px, py, 8, 2, s) * 0.6 + rnd() * 0.4), 5)); return; }
+      const key = row * 64 + (Math.floor((x + off) / w) % (N / w));
+      if (!tone.has(key)) tone.set(key, 0.32 + rnd() * 0.36);
+      let f = tone.get(key) + (fbm(px, py, 8, 2, s + 1) - 0.5) * 0.25 + rnd() * 0.08;
+      if (by === h - 2 || bx === w - 2) f -= 0.12;
+      else if (by === 0 || bx === 0) f += 0.08;
+      set(x0, y0, grain(ramp(pal, f), 4));
+    });
+    if (o.speck) for (let k = 0; k < o.speck; k++) tint(ri(N), ri(N), k % 2 ? [40, 36, 38] : [226, 218, 212], 0.6);
+  };
+  // Rounded stones set in mortar (as Cobblestone), in the family's colours.
+  const cobbled = (s, pal, n = 11) => {
+    const pts = Array.from({ length: n }, () => ({ x: rnd() * N, y: rnd() * N, t: 0.25 + rnd() * 0.6, h: rnd() - 0.5 }));
+    const mortar = shade(pal.slice(0, 3), 0.55);
+    each((x, y, px, py) => {
+      const qx = px + (fbm(px, py, 4, 2, s) - 0.5) * 5, qy = py + (fbm(px, py, 4, 2, s + 1) - 0.5) * 5;
+      const [b, d1, d2] = voronoi(pts, qx, qy);
+      const e = d2 - d1;
+      if (e < 0.95) { set(x, y, grain(ramp(mortar, rnd()), 4)); return; }
+      const p = pts[b];
+      let dy = py - p.y; if (dy > N / 2) dy -= N; if (dy < -N / 2) dy += N;
+      let c = ramp(pal, p.t + (fbm(px, py, 8, 2, s + 2) - 0.5) * 0.35 + (rnd() - 0.5) * 0.12);
+      c = add3(c, [p.h * 10, p.h * 4, -p.h * 8]);
+      c = mul3(c, (0.72 + 0.28 * Math.sqrt(clamp(e / 4.5))) * (1 - clamp(dy / 9, -1, 1) * 0.06));
+      set(x, y, grain(c, 5));
+    });
+  };
+  // Four boards with joints and nail holes (as Oak Planks), in a species' colours.
+  // o: { vertical, knots, flecks, streaks }
+  const planks = (s, pal, o = {}) => {
+    const tone = [0, 1, 2, 3].map(() => 0.35 + rnd() * 0.3);
+    const joint = [0, 1, 2, 3].map((b) => (b * 13 + 5 + ri(4)) % N);
+    const knot = [0, 1, 2, 3].map(() => [ri(N), 2 + ri(4)]);
+    each((x0, y0) => {
+      const x = o.vertical ? y0 : x0, y = o.vertical ? x0 : y0;
+      const px = x + 0.5, py = y + 0.5;
+      const b = y >> 3, r = y & 7;
+      const g = fbm(px + b * 7, py, 2, 3, s + b, 16);
+      let f = tone[b] + (g - 0.5) * (o.streaks ? 0.8 : 0.55) + rnd() * 0.08;
+      if (o.knots) {
+        const [kx, ky] = knot[b];
+        let dx = Math.abs(x - kx); dx = Math.min(dx, N - dx);
+        const d = Math.hypot(dx / 1.6, r - ky);
+        if (d < 1) f = 0.06; else if (d < 2.2) f -= 0.2 * (2.2 - d);
+      }
+      if (r === 7) f = 0.02 + rnd() * 0.06;
+      else if (r === 0) f += 0.08;
+      else if (r === 6) f -= 0.08;
+      if (x === joint[b] && r !== 7) f = 0.08;
+      else if (x === joint[b] + 1 && r !== 7) f += 0.06;
+      set(x0, y0, grain(ramp(pal, f), 4));
+    });
+    for (let b = 0; b < 4; b++) for (const dx of [-3, 4]) {
+      const x = wrap(joint[b] + dx), y = b * 8 + 3;
+      if (o.vertical) put(y, x, shade([pal[0]], 0.55)[0]); else put(x, y, shade([pal[0]], 0.55)[0]);
+    }
+    if (o.flecks) for (let k = 0; k < o.flecks; k++) { const x = ri(N), y = ri(N); if ((o.vertical ? x : y) % 8 !== 7) tint(x, y, ramp(pal, 0), 0.75); }
+  };
+  // A young tree on a transparent tile. form: 'round', 'cone', 'flat', 'fronds', 'roots'.
+  const sapling = (leafPal, stemPal, form) => {
+    clear();
+    const stemTop = form === 'cone' ? 6 : form === 'fronds' ? 12 : 13;
+    let x = 16;
+    for (let y = N - 1; y >= stemTop; y--) {
+      put(Math.round(x), y, grain(ramp(stemPal, 0.6 + rnd() * 0.1), 4));
+      put(Math.round(x) - 1, y, grain(ramp(stemPal, 0.3 + rnd() * 0.1), 4));
+      if (form === 'fronds') x += 0.08;
+    }
+    const blob = (cx, cy, r, f0) => {
+      for (let y = -r; y <= r; y++) for (let xx = -r; xx <= r; xx++) {
+        const d = Math.hypot(xx, y * 1.1);
+        if (d > r + rnd() * 0.8 - 0.4) continue;
+        put(Math.round(cx + xx), Math.round(cy + y), grain(ramp(leafPal, f0 + (-y / r) * 0.25 - (xx / r) * 0.1 + rnd() * 0.15), 5));
+      }
+    };
+    if (form === 'round') { blob(16, 11, 6, 0.4); blob(10, 15, 4, 0.3); blob(22, 15, 4, 0.35); blob(15, 6, 4, 0.55); }
+    if (form === 'cone') {
+      for (let y = 3; y < 28; y++) {
+        const t = (y - 3) / 25, tier = (y - 3) % 7;
+        const w = 1 + t * 9 * (0.55 + tier / 14);
+        for (let xx = -Math.floor(w); xx <= Math.floor(w); xx++) {
+          if (rnd() < 0.12) continue;
+          put(16 + xx, y, grain(ramp(leafPal, 0.25 + (1 - tier / 7) * 0.4 - Math.abs(xx) / 30 + rnd() * 0.12), 5));
+        }
+      }
+    }
+    if (form === 'flat') {                               // umbrella canopy on a forked stem
+      for (let i = 0; i < 6; i++) { put(16 - i, 16 - i, grain(ramp(stemPal, 0.5), 4)); put(16 + i, 17 - i, grain(ramp(stemPal, 0.5), 4)); }
+      for (const [cx, cy, rx] of [[10, 9, 7], [22, 10, 7], [16, 7, 6]]) {
+        for (let y = -3; y <= 2; y++) for (let xx = -rx; xx <= rx; xx++) {
+          if ((xx / rx) ** 2 + ((y + 0.5) / 3) ** 2 > 1 + rnd() * 0.2) continue;
+          put(cx + xx, cy + y, grain(ramp(leafPal, 0.35 - y * 0.08 + rnd() * 0.15), 5));
+        }
+      }
+    }
+    if (form === 'fronds') {                             // arching palm fronds from the crown
+      for (const a of [-2.9, -2.4, -1.9, -1.25, -0.7, -0.25]) {
+        let fx = 17, fy = 12, ang = a;
+        for (let i = 0; i < 13; i++) {
+          put(Math.round(fx), Math.round(fy), grain(ramp(leafPal, 0.3), 4));
+          if (i > 1) for (const sd of [-1, 1]) {
+            const L = 2.5 * Math.sin((i / 13) * Math.PI) + 0.5;
+            for (let k = 1; k <= L; k++) put(Math.round(fx + Math.cos(ang + sd * 1.9) * k), Math.round(fy + Math.sin(ang + sd * 1.9) * k), grain(ramp(leafPal, 0.45 + k * 0.08), 5));
+          }
+          fx += Math.cos(ang); fy += Math.sin(ang); ang += a < -1.57 ? -0.09 : 0.09;
+        }
+      }
+    }
+    if (form === 'roots') {                              // a stilt-rooted mangrove sprout
+      for (const dx of [-5, -2, 3, 6]) {
+        for (let i = 0; i < 7; i++) put(Math.round(16 + dx * (i / 7)), 24 + i, grain(ramp(stemPal, 0.45 + rnd() * 0.15), 4));
+      }
+      blob(16, 12, 6, 0.35); blob(11, 16, 3, 0.3); blob(21, 16, 3, 0.3);
+    }
+  };
+  // Stained glass: Glass's frame in the colour, and a tinted pane of fine diagonal streaks
+  // (the shader cuts out clear pixels, so the tint is a pattern rather than translucency).
+  const stainedGlass = (rgb) => {
+    clear();
+    const pal = [mul3(rgb, 0.55), mul3(rgb, 0.8), rgb, mix3(rgb, [255, 255, 255], 0.35), mix3(rgb, [255, 255, 255], 0.65)];
+    each((x, y) => {
+      const e = edgeOf(x, y);
+      if (e === 0) { set(x, y, grain(ramp(pal, 0.1), 6)); return; }
+      if (e === 1) { set(x, y, grain(ramp(pal, 0.55), 5)); return; }
+      const d = (x + y) % 4;                           // diagonal bands, two of every four pixels
+      if (d === 0 || d === 1) set(x, y, grain(ramp(pal, d === 0 ? 0.5 : 0.42), 4));
+    });
+    for (const [x0, y0, len] of [[6, 11, 6], [8, 12, 3], [19, 26, 7], [22, 26, 3]]) {
+      for (let i = 0; i < len; i++) put(x0 + i, y0 - i, ramp(pal, 0.95));
+    }
+  };
+  // Terracotta: fired clay, matte and faintly banded, in an earthy version of the colour.
+  const terracotta = (s, rgb) => {
+    const c = mix3(rgb, [150, 112, 92], 0.22);
+    const pal = [mul3(c, 0.74), mul3(c, 0.86), c, mul3(c, 1.08), mul3(c, 1.16)];
+    each((x, y, px, py) => {
+      const band = fbm(px, py, 1, 2, s, 5);
+      const f = 0.45 + (band - 0.5) * 0.3 + (fbm(px, py, 6, 2, s + 2) - 0.5) * 0.18 + (rnd() - 0.5) * 0.1;
+      set(x, y, grain(ramp(pal, f), 4));
+    });
+    for (let k = 0; k < 10; k++) { const x = ri(N), y = ri(N); scale(x, y, 0.86); }
+  };
+
+  const STONE_PAL = { STONE: P.stone, SLATE: NP.slate, DEEPSTONE: NP.deep, GRANITE: NP.granite, LIMESTONE: NP.lime, BASALT: NP.basalt,
+    MARBLE: NP.marble, SANDSTONE: NP.sandstone, RED_SANDSTONE: NP.redSandstone };
+  // What sets each family's cut forms apart, beyond its colours.
+  const POLISH = { STONE: {}, SLATE: { lines: 4 }, DEEPSTONE: { inset: 4, speck: 10, lift: 0.15, hue: [6, 0, 14] }, GRANITE: { speck: 40 }, LIMESTONE: { speck: 6 },
+    BASALT: { panels: true }, MARBLE: { veins: true }, SANDSTONE: { band: 5 }, RED_SANDSTONE: { band: 5 } };
+  const BRICK = { STONE: {}, SLATE: { h: 4, w: 16 }, DEEPSTONE: { h: 8, w: 8, offset: false }, GRANITE: { speck: 30 },
+    LIMESTONE: { h: 16, w: 16 }, BASALT: { h: 8, w: 16, vertical: true }, MARBLE: { h: 16, w: 32 }, SANDSTONE: { h: 8, w: 8 },
+    RED_SANDSTONE: { h: 8, w: 8 } };
+  for (const st of STONES) {
+    const pal = STONE_PAL[st.key];
+    if (st.cobbled && st.cobbled !== 'COBBLE') tile(T[st.cobbled], (s) => cobbled(s, pal));
+    tile(T[`POLISHED_${st.key}`], (s) => polished(s, pal, POLISH[st.key]));
+    tile(T[`${st.key}_BRICKS`], (s) => bricks(s, pal, BRICK[st.key]));
+  }
+
+  const WOOD = {
+    BIRCH: { planks: [[170, 146, 104], [190, 166, 122], [206, 184, 140], [220, 200, 158], [232, 216, 178]], o: { flecks: 14 },
+      leaf: P.birchLeaf, form: 'round' },
+    PINE: { planks: [[150, 112, 66], [172, 132, 80], [192, 152, 96], [208, 170, 112], [220, 186, 130]], o: { knots: true },
+      leaf: P.pineLeaf, form: 'cone' },
+    REDWOOD: { planks: [[96, 38, 26], [118, 50, 34], [138, 64, 44], [156, 80, 56], [172, 96, 70]], o: { streaks: true },
+      leaf: [[28, 52, 36], [38, 68, 46], [50, 84, 56], [64, 100, 66], [82, 118, 80]], form: 'cone' },
+    ACACIA: { planks: [[150, 66, 30], [176, 84, 40], [198, 104, 52], [214, 124, 66], [228, 146, 86]], o: {},
+      leaf: [[52, 74, 30], [68, 92, 38], [86, 110, 48], [104, 128, 60], [124, 144, 74]], form: 'flat' },
+    PALM: { planks: [[138, 124, 92], [156, 142, 106], [174, 160, 122], [190, 176, 138], [204, 192, 156]], o: { vertical: true, streaks: true },
+      leaf: [[44, 74, 32], [58, 94, 40], [74, 114, 50], [92, 132, 62], [114, 150, 78]], form: 'fronds' },
+    MANGROVE: { planks: [[70, 30, 32], [90, 40, 40], [110, 52, 50], [128, 66, 60], [146, 82, 72]], o: { flecks: 8 },
+      leaf: [[34, 60, 30], [46, 78, 38], [60, 96, 46], [78, 114, 58], [98, 132, 72]], form: 'roots' },
+    MAPLE: { planks: [[176, 110, 34], [202, 134, 44], [222, 158, 60], [236, 180, 80], [244, 200, 110]], o: { streaks: true },
+      leaf: NP.amber, form: 'round' },
+  };
+  const STEM = [[52, 38, 26], [72, 52, 34], [94, 70, 46], [116, 90, 60]];
+  for (const w of WOODS) {
+    if (w.key !== 'OAK') tile(T[planksKey(w)], (s) => planks(s, WOOD[w.key].planks, WOOD[w.key].o));
+    const leaf = w.key === 'OAK' ? P.oakLeaf : WOOD[w.key].leaf, form = w.key === 'OAK' ? 'round' : WOOD[w.key].form;
+    tile(T[`${w.key}_SAPLING`], () => sapling(leaf, w.key === 'BIRCH' ? P.birch : STEM, form));
+  }
+  for (const c of COLOURS) {
+    tile(T[`GLASS_${c.key}`], () => stainedGlass(c.rgb));
+    tile(T[`TERRACOTTA_${c.key}`], (s) => terracotta(s, c.rgb));
+  }
+
+  // Building blocks.
+  tile(T.MOSSY_COBBLE, (s) => {
+    cobbled(s, P.stone);
+    each((x, y, px, py) => {
+      const m = fbm(px, py, 3, 3, s + 9) + (get(x, y)[0] < 70 ? 0.12 : 0);   // moss creeps along the joints
+      if (m > 0.56) set(x, y, grain(ramp(NP.moss, (m - 0.56) * 2.2 + rnd() * 0.35), 5));
+    });
+  });
+  tile(T.MUD_BRICKS, (s) => bricks(s, [[100, 76, 56], [118, 92, 68], [134, 106, 80], [148, 120, 92], [162, 134, 104]], { h: 8, w: 16 }));
+  tile(T.SALT_BRICKS, (s) => bricks(s, NP.salt, { h: 8, w: 16, speck: 6 }));
+  tile(T.SNOW_BRICKS, (s) => bricks(s, P.snow, { h: 8, w: 16, mortar: [[150, 166, 196], [170, 184, 210], [186, 198, 222]] }));
+  tile(T.ICE_BRICKS, (s) => {
+    bricks(s, NP.packed, { h: 16, w: 16 });
+    for (let k = 0; k < 6; k++) walk(ri(N), ri(N), 4 + ri(5), 0.8, -0.8, (x, y) => tint(x, y, [226, 238, 250], 0.5));
+  });
+  // Lanterns: a metal cage around a glowing pane; clear gaps show what is behind.
+  const lanternSide = (metal, glow) => {
+    clear();
+    each((x, y, px, py) => {
+      const e = edgeOf(x, y);
+      const band = y < 4 || y > 27, post = x < 3 || x > 28, bar = x === 15 || x === 16;
+      if (band || post) {
+        let f = 0.45 + (fbm(px, py, 8, 2, 7) - 0.5) * 0.3 + rnd() * 0.1;
+        if (e === 0) f -= 0.3; else if (y === 3 || y === 28 || x === 2 || x === 29) f -= 0.18; else if (y === 0 || x === 0) f += 0.1;
+        set(x, y, grain(ramp(metal, f), 5));
+      } else if (bar) set(x, y, grain(ramp(metal, x === 15 ? 0.5 : 0.25), 4));
+      else if (x > 5 && x < 26 && y > 6 && y < 25) {
+        const g = 1 - Math.hypot((px - 16) / 10, (py - 17) / 11);
+        set(x, y, grain(ramp(glow, 0.15 + clamp(g) * 0.8), 3));
+      }
+    });
+  };
+  const lanternTop = (metal) => {
+    clear();
+    each((x, y, px, py) => {
+      const r = Math.hypot(px - 16, py - 16), e = edgeOf(x, y);
+      if (r > 9 && r < 11.5 && Math.floor(Math.atan2(py - 16, px - 16) / (Math.PI / 6)) % 2 === 0) return;   // vents
+      let f = 0.5 - r * 0.012 + (fbm(px, py, 8, 2, 11) - 0.5) * 0.3 + rnd() * 0.08;
+      if (e === 0) f -= 0.3; else if (e === 1) f += 0.1;
+      if (r < 3) f += 0.2;
+      set(x, y, grain(ramp(metal, f), 5));
+    });
+  };
+  const COPPER = [[92, 44, 24], [134, 68, 36], [174, 98, 54], [204, 130, 78], [228, 168, 116]];
+  const SILVER = [[84, 88, 96], [120, 126, 136], [160, 166, 174], [196, 200, 208], [228, 232, 238]];
+  tile(T.LANTERN_COPPER, () => lanternSide(COPPER, P.lampGlow));
+  tile(T.LANTERN_COPPER_TOP, () => lanternTop(COPPER));
+  tile(T.LANTERN_SILVER, () => lanternSide(SILVER, [[150, 160, 170], [196, 210, 220], [228, 238, 244], [246, 250, 252], [255, 255, 255]]));
+  tile(T.LANTERN_SILVER_TOP, () => lanternTop(SILVER));
+  tile(T.GLOW_LAMP, (s) => {
+    each((x, y, px, py) => {
+      const e = edgeOf(x, y);
+      if (e < 2) { set(x, y, grain(ramp(NP.stem, e === 0 ? 0.15 : 0.6), 5)); return; }
+      const g = fbm(px, py, 4, 3, s);
+      set(x, y, grain(ramp(NP.cap, 0.35 + g * 0.45 + rnd() * 0.1), 4));
+    });
+    for (let k = 0; k < 7; k++) {                       // bright spore spots
+      const cx = 4 + ri(24), cy = 4 + ri(24);
+      for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) if (x * x + y * y < 2) set(cx + x, cy + y, ramp(NP.cap, 0.95));
+    }
+  });
+
+  // Plants.
+  tile(T.FLOWER_PINK, () => flower([[150, 56, 96], [196, 92, 136], [226, 136, 172], [244, 184, 208]], [[176, 134, 40], [214, 178, 70], [240, 214, 120]], 12));
+  tile(T.FLOWER_CYAN, () => {                         // nodding bells on an arched stem
+    clear();
+    const bell = [[16, 86, 104], [28, 128, 144], [62, 172, 184], [140, 218, 224]];
+    let x = 14;
+    for (let y = N - 1; y > 8; y--) { put(Math.round(x), y, grain(ramp(P.grass, 0.3 + (N - y) / 70), 5)); x += y < 16 ? 0.35 : 0.04; }
+    for (let i = 0; i < 7; i++) put(Math.round(x) + i, 8 + Math.round(i * i * 0.08), grain(ramp(P.grass, 0.5), 5));
+    for (const [cx, cy, r] of [[11, 18, 3.4], [22, 13, 3.8], [17, 23, 2.8]]) {
+      put(cx, cy - Math.ceil(r) - 1, grain(ramp(P.grass, 0.5), 5));
+      for (let y = -Math.ceil(r); y <= Math.ceil(r) + 1; y++) for (let xx = -4; xx <= 4; xx++) {
+        const t = (y + r) / (2 * r + 1), w = 1 + t * r;               // flaring downwards
+        if (Math.abs(xx) > w || t < 0) continue;
+        const lip = y === Math.ceil(r) + 1 && Math.abs(xx) % 2 === 1;
+        put(cx + xx, cy + y, grain(lip ? [226, 244, 244] : ramp(bell, 0.25 + (1 - t) * 0.4 - xx * 0.06), 5));
+      }
+    }
+    for (let i = 0; i < 6; i++) {                        // leaves at the foot
+      put(14 - i, N - 3 - Math.round(i * 0.6), grain(ramp(P.grass, 0.45), 5));
+      put(15 + i, N - 5 - Math.round(i * 0.5), grain(ramp(P.grass, 0.5), 5));
+    }
+  });
+  tile(T.TALL_FERN, () => {
+    clear();
+    for (const [x0, ang, len] of [[16, -1.57, 31], [13, -2.05, 26], [19, -1.1, 27], [14, -2.5, 18], [18, -0.65, 18], [16, -1.8, 22]]) {
+      let x = x0, y = N - 1, a = ang;
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        put(Math.round(x), Math.round(y), grain(ramp(grassN, 0.15 + t * 0.3), 4));
+        if (i > 3 && i % 2 === 1) {
+          const w = Math.round(3.4 * Math.sin(t * Math.PI) + 0.6);
+          for (const sd of [-1, 1]) for (let k = 1; k <= w; k++) {
+            put(Math.round(x + Math.cos(a + sd * 1.1) * k), Math.round(y + Math.sin(a + sd * 1.1) * k), grain(ramp(grassN, 0.3 + t * 0.45 + k * 0.04), 5));
+          }
+        }
+        x += Math.cos(a); y += Math.sin(a); a += (a < -1.57 ? -1 : 1) * 0.02;
+      }
+    }
+  });
+  tile(T.CATTAIL, () => {
+    clear();
+    for (const [x0, h, lean] of [[9, 30, -0.04], [17, 27, 0.02], [24, 31, 0.05]]) {
+      for (let k = 0; k < h; k++) put(Math.round(x0 + lean * k), N - 1 - k, grain(ramp(NP.reed, 0.25 + (k / h) * 0.5), 4));
+      const top = N - h, hx = Math.round(x0 + lean * (h - 6));
+      for (let y = top + 3; y < top + 12; y++) for (let x = -1; x <= 2; x++) {
+        if ((y === top + 3 || y === top + 11) && (x === -1 || x === 2)) continue;
+        put(hx + x, y, grain(ramp(NP.cattail, 0.15 + (2 - x) * 0.18 + rnd() * 0.1), 5));
+      }
+      put(hx, top + 1, ramp(NP.reed, 0.6)); put(hx, top + 2, ramp(NP.reed, 0.5));
+    }
+    for (const [x0, dir] of [[12, -1], [14, 1], [21, 1], [20, -1]]) {     // long leaves
+      let x = x0;
+      for (let i = 0; i < 22; i++) { put(Math.round(x), N - 1 - i, grain(ramp(NP.reed, 0.45 + i * 0.015), 4)); x += dir * i * 0.025; }
+    }
+  });
+  tile(T.CACTUS_FLOWER, (s) => {
+    clear();
+    for (let y = 14; y < N; y++) for (let x = 7; x < 25; x++) {          // a round pad
+      const dx = (x + 0.5 - 16) / 9, dy = (y + 0.5 - 23) / 9;
+      if (dx * dx + dy * dy > 1) continue;
+      const rib = Math.cos(dx * 7) * 0.12;
+      put(x, y, grain(ramp(P.cactus, 0.35 + rib - dy * 0.2 - dx * 0.1 + (fbm(x, y, 4, 2, s) - 0.5) * 0.15), 4));
+    }
+    for (let k = 0; k < 9; k++) put(9 + ri(14), 17 + ri(12), [214, 206, 170]);
+    for (const [cx, cy, r] of [[12, 13, 3.2], [20, 12, 3.6], [16, 9, 2.8]]) {
+      for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++) {
+        const d = Math.hypot(x, y);
+        if (d > r) continue;
+        const a = Math.atan2(y, x), petal = (Math.cos(a * 5) + 1) / 2;
+        if (d > r * (0.6 + petal * 0.4)) continue;
+        put(cx + x, cy + y, grain(d < 1 ? [244, 214, 96] : ramp([[150, 30, 92], [196, 50, 120], [230, 92, 156], [248, 150, 196]], 0.3 + (1 - d / r) * 0.5), 5));
+      }
+    }
+  });
+  tile(T.BARREL_CACTUS, (s) => {
+    each((x, y, px, py) => {
+      const dx = ((x % 4) - 1.5) / 2, rib = 1 - dx * dx;                // narrow, close-set ribs
+      const f = 0.15 + rib * 0.5 + (fbm(px, py, 4, 2, s, 8) - 0.5) * 0.2 + rnd() * 0.08;
+      set(x, y, grain(ramp(P.cactus, f), 4));
+    });
+    for (let r = 0; r < 8; r++) for (let y = (r * 3) % 8 + 2; y < N; y += 8) {   // hooked spines on the ribs
+      put(r * 4 + 1, y, [222, 190, 120]); put(r * 4 + 2, y + 1, [170, 130, 76]);
+    }
+    for (let x = 0; x < N; x++) { scale(x, 0, 0.8); scale(x, N - 1, 0.75); }
+  });
+  tile(T.BARREL_CACTUS_TOP, (s) => {
+    each((x, y, px, py) => {
+      const dx = px - 16, dy = py - 16, r = Math.hypot(dx, dy), a = Math.atan2(dy, dx);
+      let f = 0.4 + Math.cos(a * 14) * 0.2 * clamp(r / 8) + rnd() * 0.08 + (fbm(px, py, 8, 1, s) - 0.5) * 0.12;
+      if (r > 14.5) f -= 0.25;
+      set(x, y, grain(ramp(P.cactus, f), 4));
+    });
+    for (let k = 0; k < 10; k++) {                       // a crown of small yellow flowers
+      const a = (k / 10) * Math.PI * 2, x = Math.round(16 + Math.cos(a) * 4), y = Math.round(16 + Math.sin(a) * 4);
+      set(x, y, [236, 196, 70]); set(x + 1, y, [212, 160, 52]);
+    }
+    set(16, 16, [196, 140, 44]);
+  });
+  tile(T.VINE_TUFT, () => {
+    clear();
+    const vine = [[44, 76, 30], [58, 98, 38], [74, 118, 48], [94, 138, 60], [118, 156, 78]];
+    for (let k = 0; k < 9; k++) {
+      let x = 2 + k * 3.4 + rnd() * 2;
+      const len = 12 + ri(20);
+      for (let y = 0; y < len; y++) {
+        put(Math.round(x), y, grain(ramp(vine, 0.25 + rnd() * 0.1), 4));
+        if (y % 3 === 1) {                                 // leaves along the strand
+          const sd = (y + k) % 2 ? 1 : -1;
+          put(Math.round(x) + sd, y, grain(ramp(vine, 0.6 + rnd() * 0.2), 4));
+          put(Math.round(x) + sd * 2, y + 1, grain(ramp(vine, 0.45), 4));
+          put(Math.round(x) + sd, y + 1, grain(ramp(vine, 0.5), 4));
+        }
+        x += Math.sin(y * 0.4 + k) * 0.25;
+      }
+    }
+  });
+  tile(T.MUSHROOM_RED, () => {
+    clear();
+    const russet = [[96, 34, 20], [134, 52, 28], [168, 74, 38], [196, 102, 56], [218, 138, 86]];
+    mushroom(12, 31, 9, 7, 6, russet, NP.stem, 0); mushroom(23, 31, 5, 5, 4, russet, NP.stem, 0);
+  });
+  tile(T.CORAL_VIOLET, (s) => {
+    const violet = [[56, 24, 84], [86, 40, 124], [120, 64, 164], [156, 102, 200], [196, 156, 230]];
+    each((x, y, px, py) => set(x, y, grain(ramp(violet, 0.25 + fbm(px, py, 4, 2, s) * 0.3 + rnd() * 0.1), 4)));
+    for (let k = 0; k < 7; k++) {                        // branching tubes
+      walk(ri(N), ri(N), 10 + ri(10), (rnd() - 0.5) * 1.2, -0.9, (x, y, i) => {
+        set(x, y, grain(ramp(violet, 0.75 + rnd() * 0.15), 4)); set(x + 1, y, grain(ramp(violet, 0.55), 4)); scale(x - 1, y, 0.8);
+        if (i % 6 === 5) set(x, y - 1, ramp(violet, 1));
+      });
+    }
+  });
+
+  // Item sprites (2.5).
+  sprite(I.CLAY_BALL, (px, py) => {
+    const l = sphere(px, py, 16, 17, 9);
+    return l === null ? null : ramp([[92, 98, 112], [124, 130, 144], [152, 158, 172], [182, 188, 200], [210, 216, 226]], 0.1 + l * 0.85);
+  });
+  sprite(I.BRICK_ITEM, (px, py) => {
+    // A brick seen from the front, above and the right: front, top and end faces.
+    const x = px - 16, y = py - 16, k = 0.8;
+    if (x >= -13 && x < 9 && y >= -1 && y < 7) return ramp(P.brick, (y < 0 ? 0.65 : 0.42) + rnd() * 0.08);
+    const ty = -1 - y;                                  // height above the front's top edge
+    if (ty > 0 && ty <= 6 && x >= -13 + ty * k && x < 9 + ty * k) return ramp(P.brick, 0.82 + rnd() * 0.08);
+    const ex = x - 9;                                   // across the right end
+    if (ex >= 0 && ex < 6 * k && y >= -1 - ex / k && y < 7 - ex / k) return ramp(P.brick, 0.2 + rnd() * 0.06);
+    return null;
+  });
+  sprite(I.CHARCOAL, (px, py, u, v, s) => {
+    const dx = px - 16, dy = py - 16, a = -0.6;
+    const lx = dx * Math.cos(a) - dy * Math.sin(a), ly = dx * Math.sin(a) + dy * Math.cos(a);
+    if (Math.abs(lx) > 11 - Math.abs(ly) * 0.3 || Math.abs(ly) > 6.5) return null;
+    const ring = Math.sin(lx * 1.4 + Math.sin(ly) * 1.5) > 0.6 ? -0.12 : 0;    // wood grain left in it
+    return ramp([[22, 18, 16], [38, 32, 28], [58, 48, 42], [84, 72, 62]], 0.25 - ly * 0.04 + ring + rnd() * 0.08);
+  });
+  sprite(I.HIDE, (px, py, u, v, s) => {
+    const dx = px - 16, dy = py - 16, a = Math.atan2(dy, dx);
+    const r0 = 11 + Math.sin(a * 4) * 2.2 + Math.sin(a * 7 + 1) * 1;          // a stretched skin's lobes
+    if (Math.hypot(dx, dy * 1.1) > r0) return null;
+    return ramp(P.hide, 0.3 + vnoise(px, py, 8, 8, s) * 0.3 + (-dx - dy) * 0.012 + rnd() * 0.1);
+  });
+  sprite(I.LEATHER, (px, py) => {
+    const dx = px - 16, dy = py - 16;
+    const w = 11 + Math.sin(dy * 0.5) * 0.8, h = 9 + Math.cos(dx * 0.4) * 0.8;
+    if (Math.abs(dx) > w || Math.abs(dy) > h) return null;
+    const stitch = (Math.abs(Math.abs(dx) - (w - 2.5)) < 0.6 || Math.abs(Math.abs(dy) - (h - 2.5)) < 0.6) && (Math.floor(px + py) % 3 === 0);
+    if (stitch) return [214, 190, 150];
+    return ramp([[96, 56, 30], [128, 78, 42], [156, 100, 58], [180, 124, 78]], 0.45 - dy * 0.02 - dx * 0.01 + rnd() * 0.05);
+  });
+
+  // ---------- ores, metals, gems and tools (section 3, task 4) ----------
+  // A five-step ramp around one colour: shadow, dark, the colour, light, highlight.
+  const pal5 = (c) => [mul3(c, 0.42), mul3(c, 0.68), c, mix3(c, [255, 255, 255], 0.35), mix3(c, [255, 255, 255], 0.7)];
+  // Copy another tile's pixels into this one (the host rock of an ore).
+  const copyTile = (src) => {
+    const sx = tileX(src), sy = tileY(src);
+    each((x, y) => { const i = ((sy + y) * S + sx + x) * 4; set(x, y, [d[i], d[i + 1], d[i + 2]], d[i + 3]); });
+  };
+  // An ore: the host rock with flecks of `rgb` drawn in one of several patterns, so ores tell
+  // apart by shape as well as colour: 'cluster' (round lumps), 'nugget' (lumps with a bright
+  // edge and a second colour), 'speck' (many small grains), 'streak' (short slanted seams),
+  // 'crystal' (faceted diamonds) and 'vein' (glowing cracks).
+  // `glow` above 1 lightens the rock around the flecks instead of darkening it (dark ores on dark rock).
+  const oreTile = (host, rgb, pattern, s, second = null, glow = 1) => {
+    copyTile(host);
+    const pal = pal5(rgb);
+    const halo = (cx, cy, r, k) => {
+      const kk = glow > 1 ? glow : k;
+      for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (x * x + y * y <= r * r) scale(cx + x, cy + y, kk);
+    };
+    if (pattern === 'cluster' || pattern === 'nugget') {
+      for (let k = 0; k < (pattern === 'cluster' ? 6 : 5); k++) {
+        const cx = 3 + ri(26), cy = 3 + ri(26);
+        halo(cx, cy, 4, 0.88);
+        for (let j = 0; j < 3; j++) {
+          const nx = cx + ri(5) - 2, ny = cy + ri(5) - 2, r = 1 + rnd() * 1.2;
+          for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) {
+            if (x * x + y * y > r * r + rnd() * 1.2) continue;
+            set(nx + x, ny + y, grain(ramp(pal, 0.3 + (-x - y) * 0.12 + rnd() * 0.2), 5));
+          }
+          if (pattern === 'nugget') set(nx - 1, ny - 1, ramp(pal, 0.95));
+          if (second && rnd() < 0.7) set(nx + 1, ny + ri(2), grain(second, 8));
+        }
+      }
+    } else if (pattern === 'speck') {
+      for (let k = 0; k < 7; k++) halo(3 + ri(26), 3 + ri(26), 3, 0.92);
+      for (let k = 0; k < 22; k++) {
+        const x = ri(N), y = ri(N);
+        set(x, y, grain(ramp(pal, 0.75 + rnd() * 0.2), 6));
+        set(x + 1, y, grain(ramp(pal, 0.5 + rnd() * 0.2), 6));
+        if (rnd() < 0.6) set(x, y + 1, grain(ramp(pal, 0.35 + rnd() * 0.15), 6));
+        scale(x + 1, y + 1, 0.6); scale(x - 1, y, 0.8);
+      }
+    } else if (pattern === 'streak') {
+      for (let k = 0; k < 6; k++) {
+        const x0 = ri(N), y0 = ri(N), len = 4 + ri(4);
+        for (let i = 0; i < len; i++) {
+          const x = x0 + i, y = y0 - Math.floor(i * 0.6);
+          set(x, y, grain(ramp(pal, 0.6 + (i === 1 ? 0.35 : 0) + rnd() * 0.15), 4));
+          set(x, y + 1, grain(ramp(pal, 0.25 + rnd() * 0.1), 4));
+          scale(x, y + 2, 0.8);
+        }
+      }
+    } else if (pattern === 'crystal') {
+      for (let k = 0; k < 5; k++) {
+        const cx = 4 + ri(24), cy = 4 + ri(24), r = 1.6 + rnd() * 1.4;
+        halo(cx, cy, 4, 0.8);
+        for (let y = -3; y <= 3; y++) for (let x = -3; x <= 3; x++) {
+          const m = Math.abs(x) + Math.abs(y) * 0.7;
+          if (m > r) continue;
+          const f = x < 0 ? (y < 0 ? 0.92 : 0.55) : (y < 0 ? 0.7 : 0.3);
+          set(cx + x, cy + y, grain(ramp(pal, f + (m > r - 0.8 ? -0.15 : 0)), 3));
+        }
+        set(cx - 1, cy - 1, [255, 255, 255]);
+      }
+    } else if (pattern === 'vein') {
+      for (let k = 0; k < 4; k++) {
+        walk(ri(N), ri(N), 9 + ri(8), rnd() < 0.5 ? 0.8 : -0.8, 0.5, (x, y) => {
+          set(x, y, grain(ramp(pal, 0.75 + rnd() * 0.25), 4));
+          tint(x + 1, y, rgb, 0.45); tint(x, y + 1, rgb, 0.3); tint(x - 1, y, rgb, 0.2);
+        });
+      }
+      for (let k = 0; k < 6; k++) set(ri(N), ri(N), ramp(pal, 0.95));
+    }
+  };
+  // Ore looks, by ORES key: fleck colour, pattern, and a second colour for some.
+  const ORE_LOOK = {
+    COAL: [[54, 54, 58], 'cluster'],
+    COPPER: [[204, 112, 58], 'nugget', [84, 168, 136]],
+    TIN: [[196, 216, 192], 'speck'],
+    IRON: [[204, 152, 118], 'cluster'],
+    SILVER: [[220, 230, 244], 'streak'],
+    GOLD: [[244, 204, 52], 'nugget', [255, 246, 190]],
+    RUBY: [[206, 28, 52], 'crystal'],
+    SAPPHIRE: [[44, 84, 222], 'crystal'],
+    TOPAZ: [[244, 150, 36], 'crystal'],
+    SKYGLASS: [[92, 196, 204], 'crystal'],
+    EMBERSTONE: [[255, 112, 28], 'vein'],
+  };
+  for (const o of ORES) {
+    const [rgb, pattern, second] = ORE_LOOK[o.key];
+    if (o.block !== 'COAL_ORE' && o.block !== 'ORE') {
+      tile(T[o.block], (s) => oreTile(o.where === 'ember' ? T.BASALT_SIDE : T.STONE, rgb, pattern, s, second));
+    }
+    // On Deepstone coal is drawn darker, in lighter rock, so it still shows.
+    if (o.deep) tile(T[o.deep], (s) => (o.key === 'COAL' ? oreTile(T.DEEPSTONE, [26, 26, 30], pattern, s, null, 1.4)
+      : oreTile(T.DEEPSTONE, mix3(rgb, [255, 255, 255], 0.08), pattern, s, second)));
+  }
+
+  // Metals and gems: a palette for each.
+  const MP = {
+    copper: COPPER,
+    tin: [[92, 98, 96], [134, 140, 136], [172, 178, 172], [204, 208, 200], [232, 234, 226]],
+    bronze: [[78, 50, 20], [120, 82, 34], [164, 120, 54], [196, 154, 80], [226, 192, 120]],
+    iron: [[88, 84, 80], [128, 124, 120], [170, 166, 160], [206, 202, 196], [236, 234, 230]],
+    silver: SILVER.map((c) => mix3(c, [196, 216, 255], 0.18)),
+    gold: [[124, 82, 10], [182, 132, 22], [226, 180, 40], [246, 214, 84], [255, 242, 168]],
+    ember: [[34, 14, 14], [66, 24, 20], [112, 36, 24], [186, 76, 30], [255, 182, 80]],
+    ruby: pal5([196, 26, 48]), sapphire: pal5([40, 78, 210]), topaz: pal5([240, 148, 34]),
+    coal: [[14, 14, 16], [26, 26, 28], [40, 40, 44], [62, 62, 68], [92, 92, 100]],
+  };
+  // Storage blocks: metal plates with a bevel and rivets; gems and skyglass as cut facets; coal in lumps.
+  const metalBlock = (pal, s) => {
+    each((x, y, px, py) => {
+      const e = edgeOf(x, y);
+      let f = 0.5 + (fbm(px * 4, py * 0.5, 4, 2, s) - 0.5) * 0.25 + rnd() * 0.06;   // brushed
+      if (e === 0) f = 0.18; else if (e === 1) f += x === 1 || y === 1 ? 0.28 : -0.2;
+      else if (e === 2) f += x === 2 || y === 2 ? 0.12 : -0.1;
+      set(x, y, grain(ramp(pal, f), 3));
+    });
+    for (const [cx, cy] of [[5, 5], [26, 5], [5, 26], [26, 26]]) {
+      set(cx, cy, ramp(pal, 0.95)); set(cx + 1, cy, ramp(pal, 0.6)); set(cx, cy + 1, ramp(pal, 0.6)); set(cx + 1, cy + 1, ramp(pal, 0.15));
+    }
+  };
+  const gemBlock = (pal, s) => {
+    each((x, y, px, py) => {
+      const cx = (x & 15) - 7.5, cy = (y & 15) - 7.5, e = edgeOf(x & 15, y & 15);
+      // Four facets per cell, lit from the top left.
+      const f = cy < -Math.abs(cx) ? 0.85 : cx < -Math.abs(cy) ? 0.65 : cx > Math.abs(cy) ? 0.4 : 0.25;
+      const ring = Math.max(Math.abs(cx), Math.abs(cy)) < 3 ? 0.12 : 0;
+      set(x, y, grain(ramp(pal, e === 0 ? 0.1 : f + ring + (fbm(px, py, 4, 2, s) - 0.5) * 0.1), 3));
+    });
+    for (let k = 0; k < 4; k++) set(ri(N), ri(N), [255, 255, 255]);
+  };
+  const coalBlock = (s) => {
+    const pts = Array.from({ length: 12 }, () => ({ x: rnd() * N, y: rnd() * N }));
+    each((x, y, px, py) => {
+      const [b, d1, d2] = voronoi(pts, px, py);
+      const f = d2 - d1 < 1 ? 0.05 : 0.3 + ((b * 37) % 10) / 30 + (fbm(px, py, 8, 2, s) - 0.5) * 0.2 - d1 * 0.015;
+      set(x, y, grain(ramp(MP.coal, f), 3));
+    });
+  };
+  const STORAGE_LOOK = {
+    COAL_BLOCK: null, COPPER_BLOCK: 'copper', TIN_BLOCK: 'tin', BRONZE_BLOCK: 'bronze', IRON_BLOCK: 'iron', SILVER_BLOCK: 'silver',
+    GOLD_BLOCK: 'gold', RUBY_BLOCK: 'ruby', SAPPHIRE_BLOCK: 'sapphire', TOPAZ_BLOCK: 'topaz', SKYGLASS_BLOCK: 'sky', EMBERSTEEL_BLOCK: 'ember',
+  };
+  for (const st of STORAGE) {
+    const look = STORAGE_LOOK[st.key];
+    tile(T[st.key], (s) => {
+      if (!look) coalBlock(s);
+      else if (look === 'sky') gemBlock(P.sky, s);
+      else if (['ruby', 'sapphire', 'topaz'].includes(look)) gemBlock(MP[look], s);
+      else metalBlock(MP[look], s);
+      if (look === 'ember') {
+        for (let k = 0; k < 3; k++) walk(4 + ri(24), 4 + ri(24), 7 + ri(6), rnd() < 0.5 ? 0.8 : -0.8, 0.5, (x, y) => {
+          if (edgeOf(wrapi(x, N), wrapi(y, N)) > 2) { set(x, y, ramp(MP.ember, 0.95)); tint(x + 1, y, [255, 140, 40], 0.4); }
+        });
+      }
+    });
+  }
+
+  // Raw metal: a rough lump of ore-coloured rock with bright nuggets.
+  const rawOre = (pal, rock) => (px, py, u, v, s) => {
+    const dx = px - 16, dy = py - 17, a = Math.atan2(dy, dx);
+    const r0 = 9.5 + 1.6 * Math.sin(a * 3 + 2) + 0.9 * Math.sin(a * 7 + 1);
+    if (Math.hypot(dx, dy) > r0) return null;
+    const lit = (1 - (px + py) / 32) * 0.3;
+    if (vnoise(px, py, 5, 5, s) > 0.38) return ramp(pal, 0.3 + vnoise(px, py, 8, 8, s + 5) * 0.3 + lit + rnd() * 0.08);
+    return ramp(rock, 0.2 + vnoise(px, py, 4, 4, s + 3) * 0.3 + lit + rnd() * 0.06);
+  };
+  // Ingot: a bar seen from the front, the top and the right end.
+  const ingot = (pal) => (px, py) => {
+    const x = px - 16, y = py - 18, k = 0.8;
+    if (x >= -12 && x < 8 && y >= -1 && y < 6) return ramp(pal, (y < 1 ? 0.62 : 0.45) - (x + 12) * 0.004 + rnd() * 0.05);
+    const ty = -1 - y;                                    // height above the front's top edge
+    if (ty > 0 && ty <= 6 && x >= -12 + ty * k + 1.5 && x < 8 + ty * k - 1.5) return ramp(pal, ty === 6 ? 0.7 : 0.88 + rnd() * 0.05);
+    const ex = x - 8;
+    if (ex >= 0 && ex < 6 * k - 1 && y >= -1 - ex / k && y < 6 - ex / k) return ramp(pal, 0.22 + rnd() * 0.05);
+    return null;
+  };
+  // Gem: a cut stone, its facets lit from the top left.
+  const gem = (pal) => (px, py) => {
+    const dx = px - 16, dy = py - 16;
+    const ax = Math.abs(dx), ay = Math.abs(dy);
+    if (dy < -4) { if (ay > 10 || ax > 11 - (ay - 4) * 0.9) return null; }
+    else if (ax > 11 - (dy + 4) * 0.75 || dy > 11) return null;
+    if (dy < -4) return ramp(pal, ax < 4 ? 0.95 : dx < 0 ? 0.8 : 0.6);   // crown
+    if (dy < -2) return ramp(pal, 0.55);                                  // girdle
+    return ramp(pal, dx < -2 ? 0.6 : dx > 2 ? 0.2 : 0.4);                 // pavilion
+  };
+  const ROCK = [[52, 50, 50], [74, 72, 70], [98, 95, 92], [122, 118, 114]];
+  const RAW = {
+    RAW_COPPER: [pal5([200, 108, 56]), ROCK], RAW_TIN: [pal5([200, 202, 192]), ROCK], RAW_IRON: [pal5([196, 146, 112]), ROCK],
+    RAW_SILVER: [MP.silver, ROCK], RAW_GOLD: [MP.gold, ROCK], RAW_EMBERSTONE: [MP.ember, NP.basalt.slice(0, 4)],
+  };
+  for (const [k, [pal, rock]] of Object.entries(RAW)) sprite(I[k], rawOre(pal, rock));
+  for (const [k, m] of [['COPPER_INGOT', 'copper'], ['TIN_INGOT', 'tin'], ['BRONZE_INGOT', 'bronze'], ['IRON_INGOT', 'iron'],
+    ['SILVER_INGOT', 'silver'], ['GOLD_INGOT', 'gold'], ['EMBERSTEEL_INGOT', 'ember']]) sprite(I[k], ingot(MP[m]));
+  for (const k of ['RUBY', 'SAPPHIRE', 'TOPAZ']) sprite(I[k], gem(MP[k.toLowerCase()]));
+
+  // Tools of the new tiers, from the shapes of the first ones, and hoes for every tier.
+  const hoeShape = (pal) => (px, py, u, v) => {
+    // A narrow blade across the end of the handle, on one side, its edge bevelled.
+    if (u > 22.5 && u < 27 && v > -9 && v < 1.5) {
+      const tip = v < -6.5 && u < 24 + (-6.5 - v) * 0.8;
+      if (tip) return null;
+      return ramp(pal, 0.4 + (u - 22.5) * 0.08 + (v < -7 ? 0.15 : 0) + rnd() * 0.06);
+    }
+    return handleAt(u, v, 26);
+  };
+  const TOOL_PAL = { wood: P.wood, stone: P.steel, copper: MP.copper, bronze: MP.bronze, iron: MP.iron, sky: P.sky, ember: MP.ember, gold: MP.gold };
+  for (const t of TOOL_TIERS) {
+    for (const type of TOOL_TYPES) {
+      const id = I[toolKey(type, t)];
+      if (id <= I.SWORD_SKY) continue;     // drawn above
+      sprite(id, type === 'hoe' ? hoeShape(TOOL_PAL[t.key]) : TOOL_SHAPES[type](TOOL_PAL[t.key]));
+    }
+  }
+
+  // Lava: molten orange churning around darker crusted patches, with bright seams.
+  tile(T.LAVA, (s) => {
+    const LAVA_PAL = [[120, 26, 6], [186, 56, 10], [232, 104, 18], [252, 160, 40], [255, 222, 120]];
+    each((x, y, px, py) => {
+      const qx = px + (fbm(px, py, 4, 2, s) - 0.5) * 6, qy = py + (fbm(px, py, 4, 2, s + 1) - 0.5) * 6;
+      const f = fbm(qx, qy, 4, 3, s + 2);
+      const seam = 1 - Math.min(1, Math.abs(f - 0.5) * 9);
+      const crust = f < 0.34 ? (0.34 - f) * 2.2 : 0;
+      set(x, y, grain(ramp(LAVA_PAL, clamp(0.45 + (f - 0.5) * 0.9 + seam * 0.45 - crust + rnd() * 0.06)), 4));
+    });
+  });
+  // Emberglass: near-black volcanic glass with smooth violet sheen and a few ember glints.
+  tile(T.EMBERGLASS, (s) => {
+    const GLASS_PAL = [[14, 10, 20], [26, 18, 36], [42, 28, 58], [66, 44, 86], [104, 74, 124]];
+    each((x, y, px, py) => {
+      const f = fbm(px, py, 3, 2, s) * 0.6 + fbm(px, py, 8, 2, s + 1) * 0.25;
+      const sheen = Math.max(0, 1 - Math.abs(px - py + (f - 0.5) * 14 - 4) / 3) * 0.35;
+      set(x, y, grain(ramp(GLASS_PAL, clamp(f * 0.7 + sheen + rnd() * 0.04)), 3));
+    });
+    for (let k = 0; k < 6; k++) { const x = ri(N), y = ri(N); set(x, y, [255, 128, 40]); tint(x + 1, y, [200, 70, 20], 0.5); }
+  });
+
+
   // Tiles supplied by mods: 32x32 RGBA pixel arrays keyed by tile index.
   for (const [i, px] of EXTRA_TILES) {
     const tx = tileX(i), ty = tileY(i);
@@ -1257,6 +1969,19 @@ export function itemIcon(atlas, id, size = 64) {
     face(def.side, 0.74, k, k / 2, 0, k, 0, s / 4, def.tint === 'leaf' ? 'leaf' : undefined);
     face(def.side, 0.56, k, -k / 2, 0, k, s / 2, s / 2, def.tint === 'leaf' ? 'leaf' : undefined);
     face(def.top, 1.0, k, -k / 2, k, k / 2, 0, s / 4, def.tint);
+  } else if (isBlockId(id) && (BLOCKS[id].shape === 'slab' || BLOCKS[id].shape === 'stairs')) {
+    // Slabs and stairs: their boxes, back to front, each with the part of the tile it covers.
+    const def = BLOCKS[id], s = size, k = s / 2 / N, tint = def.tint === 'leaf' ? 'leaf' : undefined;
+    const tiles = { top: tileCanvas(atlas, def.top, 1.0, def.tint), left: tileCanvas(atlas, def.side, 0.74, tint), right: tileCanvas(atlas, def.side, 0.56, tint) };
+    // A part of a face: the tile rectangle (u, v, w, h) drawn through the face's transform.
+    const part = (img, t, u, v, w, h) => { g.setTransform(...t); if (w > 0 && h > 0) g.drawImage(img, u, v, w, h, u, v, w, h); };
+    const boxes = [...BOXES[id]].sort((a, b) => a[0][1] - b[0][1] || b[0][0] - a[0][0] || a[0][2] - b[0][2]);
+    for (const [[x0, y0, z0], [x1, y1, z1]] of boxes) {
+      // Seen from -x, +z, above: the left face is at x0, the right face at z1, the top at y1.
+      part(tiles.left, [k, k / 2, 0, k, s / 2 * x0, s / 4 - s / 4 * x0], z0 * N, (1 - y1) * N, (z1 - z0) * N, (y1 - y0) * N);
+      part(tiles.right, [k, -k / 2, 0, k, s / 2 * z1, s / 4 + s / 4 * z1], x0 * N, (1 - y1) * N, (x1 - x0) * N, (y1 - y0) * N);
+      part(tiles.top, [k, -k / 2, k, k / 2, 0, s / 4 + s / 2 * (1 - y1)], x0 * N, z0 * N, (x1 - x0) * N, (z1 - z0) * N);
+    }
   } else {
     const tile = isBlockId(id) ? BLOCKS[id].side : ITEMS[id].tile;
     g.drawImage(tileCanvas(atlas, tile, 1, isBlockId(id) ? BLOCKS[id].tint : undefined), 0, 0, size, size);

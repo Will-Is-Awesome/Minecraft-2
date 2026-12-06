@@ -45,6 +45,8 @@ Snapshots of 2.5 (`2.5.0-snapshot.N`) have a 512-block-tall world with sea level
 
 Snapshot 2 (`2.5.0-snapshot.2`) brings the new world generator: 31 biomes, mountains up to about y 420, rivers, three kinds of cave with layered stone and three underground biomes, sky islands, eight tree species and small structures, biome-tinted grass and leaves, and world types (Standard, Large Biomes, Towering, Archipelago, Flat, Single Biome, Custom) on the Create World screen. A world made in snapshot 1 opens as a Standard world with all of its terrain made by the new generator: only the player's block edits are saved, so they stay where they were and may now float or be buried. `node tools/biome-map.mjs --out map.png` draws a world's biomes and heights.
 
+Snapshot 3 (`2.5.0-snapshot.3`) brings blocks, items and ores: 246 blocks in the creative palette (371 registered) and 68 items. Slabs and stairs come in every stone, brick and plank; nine stone families (Stone, Slate, Deepstone, Granite, Limestone, Basalt, Marble, Sandstone, Red Sandstone) each have polished and brick forms; all eight woods have planks, slabs, stairs and a sapling; twelve colours of stained glass and terracotta, lanterns and more plants. Stained glass is opaque with a tinted pattern for now. Eleven ores (coal, copper, tin, iron, silver, gold, ruby, sapphire, topaz, skyglass and Emberstone, the last only in the basalt of Ember Depths) feed a seven-tier tool ladder: wood, stone, copper, bronze, iron, skyglass and emberforged, with raw metal smelted with coal in the crafting list for now. Lava lies at rest deep in Ember Depths, spreads 3 blocks when disturbed, burns away plants, and hardens to Basalt or Emberglass where it meets water. Saplings grow into their tree after about five minutes in light on soil (a redwood sapling grows a single trunk). Crafting is still the recipe list until snapshot 4. Worlds from snapshot 1 or 2 open, but terrain is regenerated from the seed and only your edits are saved, so ores move, new plants appear and lava appears in ground you already explored. Rendering got a large speed-up since snapshot 2, and it is in this snapshot: one draw call per chunk, chunks outside the view skipped, and caves far from you not drawn. From inside a cave longer than 128 blocks the far end of the cave is not drawn. `node tools/ore-census.mjs` counts a world's ores (with `--tunnels N`, what a tunnel at each ore's height meets).
+
 ## Mods
 
 Since 2.2.0 the desktop game loads mods (mod API **1.0**). Mods can add blocks (with PNG or colour textures, light, tools and drops), items (food and tools), crafting recipes and ore veins. They can do this with a JSON file, with JavaScript, or both. Scripted mods also get events (`ready`, `tick`, `blockBroken`, `blockPlaced`). Mod blocks and items keep stable ids per installation, so saves survive mod changes.
@@ -78,7 +80,7 @@ You pick a world type when you create a world. It is saved with the world and ca
 - **Large Biomes:** each biome covers four times the area.
 - **Towering:** much taller, steeper land that uses the whole height.
 - **Archipelago:** mostly ocean, with many islands.
-- **Flat:** flat grass at sea level, for building.
+- **Flat:** flat grass at sea level, for building. Flat worlds have no ores.
 - **Single Biome:** the whole world is one biome you choose.
 - **Custom:** sea level (64 to 320), height, roughness, biome size, temperature and humidity, caves, ore and tree amounts, structures, sky islands, and which biomes may appear.
 
@@ -101,7 +103,7 @@ New worlds start you on dry ground, never on a sky island. If there is no land n
 **World**
 - Infinite 3D terrain, 512 blocks tall, with cliffs, overhangs, winding caves and underground pockets (see World generation below)
 - 31 biomes, from oceans and reefs to rainforests, salt flats and floating sky islands
-- Eight kinds of tree, cacti, ferns, mushrooms, flowers and shrubs; coal and skyglass ore veins
+- Eight kinds of tree that also grow from saplings, cacti, ferns, mushrooms, flowers, vines and shrubs; eleven ores, from coal and copper to gems and Emberstone; lava deep underground
 
 **A living world**
 - Real flood-fill lighting: sunlight and warm torch/lamp light spread and fade, so caves and nights are genuinely dark
@@ -111,9 +113,9 @@ New worlds start you on dry ground, never on a sky island. If there is no land n
 - Swaying leaves and grass, rippling water, smooth lighting and ambient occlusion
 
 **Survival mode**
-- Health, hunger, fall damage, drowning and cactus damage
+- Health, hunger, fall damage, drowning, lava and cactus damage
 - Mining takes time and depends on the right tool; blocks drop items you pick up
-- 36-slot inventory with stacking and a recipe-book crafting screen (no grid to memorize): tools in three tiers, torches, glass, bricks, cooked food and more
+- 36-slot inventory with stacking and a recipe-book crafting screen (no grid to memorize): tools in seven tiers, smelted metals, torches, glass, bricks, cooked food and more
 - Tools wear out; eat by holding right-click
 - Keep-inventory on death
 

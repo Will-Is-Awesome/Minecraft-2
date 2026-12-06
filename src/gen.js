@@ -1,8 +1,8 @@
 // Terrain generation as a pure function of (seed, settings, column): the terrain
 // sampler's heights with 3D detail, biome surfaces, layered stone with pockets, three
-// kinds of cave, underground biomes, sky islands, spires, bedrock and ore veins. No
-// player edits and no decoration. Imports nothing that touches the DOM or the World,
-// so it runs in a Web Worker and under Node.
+// kinds of cave, underground biomes (with lava deep in Ember Depths), sky islands, spires,
+// bedrock and ore veins. No player edits and no decoration. Imports nothing that touches
+// the DOM or the World, so it runs in a Web Worker and under Node.
 //
 // Only exactly specified arithmetic is used (no exp, log, pow or trig), so a column is
 // the same block for block on every machine.
@@ -13,6 +13,7 @@ import { CS, WH, SH, SECTION_LEN, idx } from './consts.js';
 import { BIOME, BIOME_NAMES, BIOMES, UNDER, SURFACE_BIOME_KEYS } from './biomes.js';
 import { Terrain, snowLine } from './terrain.js';
 import { normalizeGen } from './gensettings.js';
+import { ORES, GEM_TEMP } from './content.js';
 
 // The biome ids and names live in biomes.js; re-exported for existing imports.
 export { BIOME, BIOME_NAMES };
@@ -40,6 +41,11 @@ function surfaceBiome(T, x, z, own) {
   if (b === BIOME.SKYREACH || own === BIOME.SKYREACH) return own;
   return WATERY.has(b) === WATERY.has(own) ? b : own;
 }
+
+// The ore table with block ids, and a salt per ore from its key: each ore draws from its own
+// random stream, so adding or retuning one never moves another.
+const keySalt = (k) => { let h = 2166136261; for (let i = 0; i < k.length; i++) h = Math.imul(h ^ k.charCodeAt(i), 16777619); return h >>> 0; };
+const ORE_GEN = ORES.map((o) => ({ ...o, id: B[o.block], deepId: o.deep ? B[o.deep] : 0, salt: keySalt(o.key) }));
 
 const bil = (a, b, c, d, fx, fz) => { const l0 = a + (b - a) * fx, l1 = c + (d - c) * fx; return l0 + (l1 - l0) * fz; };
 const ICY = new Set([BIOME.FROZEN_OCEAN, BIOME.GLACIER, BIOME.TUNDRA]);
@@ -100,7 +106,7 @@ function flatColumn(sea, T, x0, z0) {
   const biome = new Uint8Array(CS * CS);
   for (let i = 0; i < 256; i++) biome[i] = T.sample(x0 + (i & 15), z0 + (i >> 4)).biome;
   return {
-    blocks: finish(d, H), surf: new Int16Array(CS * CS).fill(sea), ground: new Uint16Array(CS * CS).fill(B.GRASS),
+    blocks: finish(d, H), surf: new Int16Array(CS * CS).fill(sea), land: new Int16Array(CS * CS).fill(sea), ground: new Uint16Array(CS * CS).fill(B.GRASS),
     biome, ...tints(T, x0, z0),
   };
 }
@@ -315,7 +321,7 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
     }
 
     // ---- Pass 3: underground biomes and chamber floors dress the caves ----
-    const yUnder = scaleY(150, sea);
+    const yUnder = scaleY(150, sea), yLava = scaleY(14, sea);
     const rock = (i) => STONE_FAMILY[d[i]] === 1;
     for (let lz = 0; lz < CS; lz++) for (let lx = 0; lx < CS; lx++) {
       const wx = x0 + lx, wz = z0 + lz;
@@ -331,8 +337,8 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
         } else if (u === UNDER.MOSSY_HOLLOWS) {
           if (floor) {
             d[below] = B.MOSS;
-            if (r < 0.07) d[i] = B.GLOWSHROOM; else if (r < 0.27) d[i] = B.CAVE_MOSS_TUFT;
-          }
+            if (r < 0.07) d[i] = B.GLOWSHROOM; else if (r < 0.27) d[i] = B.CAVE_MOSS_TUFT; else if (r < 0.3) d[i] = B.MUSHROOM_RED;
+          } else if (ceil && hash3(wx, y, wz, seed + 47) < 0.08) d[i] = B.VINE_TUFT; // Hanging Vines under the rock
         } else if (u === UNDER.EMBER_DEPTHS) {
           const nb = [below, above];
           if (lx > 0) nb.push(i - 1); if (lx < CS - 1) nb.push(i + 1);
@@ -342,6 +348,8 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
             if (!rock(j)) continue;
             d[j] = hash3(wx, y, wz, seed + 43 + q) < 0.1 ? B.MAGMA : B.BASALT;
           }
+          // Deep in Ember Depths the cave air is lava (sources, at rest), the basalt and magma around it.
+          if (y <= yLava) d[i] = B.LAVA;
         } else if (y < yCav0 && floor && r < 0.3) d[below] = B.MAGMA;
       }
     }
@@ -399,34 +407,81 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
   }
 
   // ---- Pass 5: ore veins, which replace any rock ----
-  const rng = mulberry32((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ seed) >>> 0);
-  const many = (c, salt) => { const f = Math.floor(c); return f + (hash3(cx, salt, cz, seed + 61) < c - f ? 1 : 0); };
-  // `clamp` keeps every block of the vein inside ymin..ymax (mod ores); vanilla veins may wander.
-  const vein = (id, count, ymin, ymax, len, clamp = false) => {
+  // Each ore of the table walks its veins inside its band (scaled to the sea level), in its own
+  // random stream. In Deepstone an ore takes its deep form.
+  const rich = s.oreRichness;
+  const hasBiome = (b) => { for (let ci = 0; ci < 256; ci++) if (biomeOut[ci] === b) return true; return false; };
+  const temps = new Float64Array(CS * CS).fill(NaN);
+  const tempAt = (ci) => (temps[ci] === temps[ci] ? temps[ci] : (temps[ci] = T.climate(x0 + (ci & 15), z0 + (ci >> 4))[0]));
+  const placeable = (o, ci) => {
+    if (o.where === 'warm') return tempAt(ci) > GEM_TEMP;
+    if (o.where === 'cold') return tempAt(ci) < -GEM_TEMP;
+    if (o.where === 'temperate') { const t = tempAt(ci); return t >= -GEM_TEMP && t <= GEM_TEMP; }
+    return true;
+  };
+  // `veins` veins (a fraction draws one more by chance) of ore o between ymin and ymax (sea-192
+  // heights), placing only in columns of biome `only` when given.
+  const veinsOf = (o, r, veins, y0, y1, only = -1) => {
+    const count = Math.floor(veins) + (r() < veins - Math.floor(veins) ? 1 : 0);
+    const ymin = scaleY(y0, sea), ymax = Math.min(scaleY(y1, sea), H - 1), ember = o.where === 'ember';
     for (let v = 0; v < count; v++) {
-      let x = Math.floor(rng() * 16), y = ymin + Math.floor(rng() * (ymax - ymin)), z = Math.floor(rng() * 16);
-      for (let q = 0; q < len; q++) {
-        if (x >= 0 && x < 16 && z >= 0 && z < 16 && y > 0 && y < H && (!clamp || (y >= ymin && y <= ymax))) {
-          const i = idx(x, y, z);
-          if (STONE_FAMILY[d[i]]) d[i] = id;
+      let x = Math.floor(r() * 16), y = ymin + Math.floor(r() * (ymax - ymin + 1)), z = Math.floor(r() * 16);
+      for (let q = 0; q < o.size; q++) {
+        if (x >= 0 && x < 16 && z >= 0 && z < 16 && y >= ymin && y <= ymax) {
+          const i = idx(x, y, z), b = d[i], ci = z * CS + x;
+          if (only >= 0 && biomeOut[ci] !== only) { /* outside the biome */ } else if (ember) {
+            // Emberstone forms in the basalt and magma of Ember Depths.
+            if ((b === B.BASALT || b === B.MAGMA) && T.under(x0 + x, y, z0 + z) === UNDER.EMBER_DEPTHS) d[i] = o.id;
+          } else if (STONE_FAMILY[b] && placeable(o, ci)) d[i] = b === B.DEEPSTONE && o.deepId ? o.deepId : o.id;
         }
-        const r = Math.floor(rng() * 6);
-        if (r === 0) x++; else if (r === 1) x--; else if (r === 2) z++; else if (r === 3) z--; else if (r === 4) y++; else y--;
+        // The walk stays inside the chunk (it cannot write into a neighbour): a step out over a
+        // side is not taken, so ore is as common along chunk lines as in the middle of a chunk.
+        const k = Math.floor(r() * 6);
+        if (k === 0) x = Math.min(15, x + 1); else if (k === 1) x = Math.max(0, x - 1);
+        else if (k === 2) z = Math.min(15, z + 1); else if (k === 3) z = Math.max(0, z - 1);
+        else if (k === 4) y++; else y--;
       }
     }
   };
-  const rich = s.oreRichness;
-  vein(B.COAL_ORE, many(16 * rich, 1), oreY(6, sea), oreY(110, sea), 7);
-  vein(B.ORE, many(4 * rich, 2), oreY(4, sea), oreY(34, sea), 4);
-  if (biomeOut[8 * CS + 8] === BIOME.SKYGLASS_SPIRES) vein(B.ORE, many(2 * rich, 3), oreY(4, sea), oreY(34, sea), 4);
-  for (const o of extraOres) vein(o.block, o.count, oreY(o.minY, sea), oreY(o.maxY, sea), o.size, true);
+  for (const o of ORE_GEN) {
+    const r = mulberry32((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ Math.imul(seed ^ o.salt, 0x2c1b3c6d) ^ o.salt) >>> 0);
+    veinsOf(o, r, o.veins * rich, o.y[0], o.y[1]);
+    // Extra veins under particular biomes, decided per column (never by chunk lines): gold
+    // richer and higher under Badlands, a second set of skyglass under Skyglass Spires.
+    if (o.badlands && hasBiome(BIOME.BADLANDS)) veinsOf(o, r, o.veins * rich * (o.badlands.veins - 1), o.y[0], o.badlands.top, BIOME.BADLANDS);
+    if (o.spires && hasBiome(BIOME.SKYGLASS_SPIRES)) veinsOf(o, r, o.veins * rich, o.y[0], o.y[1], BIOME.SKYGLASS_SPIRES);
+  }
+  // Mod ores (heights for the old world, see oreY) keep inside their band, in their own stream.
+  // oreRichness 0 (Custom worlds) removes them along with the game's own.
+  const rng = mulberry32((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ seed) >>> 0);
+  for (const o of rich > 0 ? extraOres : []) {
+    const ymin = oreY(o.minY, sea), ymax = oreY(o.maxY, sea);
+    for (let v = 0; v < o.count; v++) {
+      let x = Math.floor(rng() * 16), y = ymin + Math.floor(rng() * (ymax - ymin)), z = Math.floor(rng() * 16);
+      for (let q = 0; q < o.size; q++) {
+        if (x >= 0 && x < 16 && z >= 0 && z < 16 && y > 0 && y < H && y >= ymin && y <= ymax) {
+          const i = idx(x, y, z);
+          if (STONE_FAMILY[d[i]]) d[i] = o.block;
+        }
+        const k = Math.floor(rng() * 6);
+        if (k === 0) x++; else if (k === 1) x--; else if (k === 2) z++; else if (k === 3) z--; else if (k === 4) y++; else y--;
+      }
+    }
+  }
 
   // ---- Bedrock, and the final surface ----
+  // land: the top of the ground under a sky island (the surface where there is none).
   d.fill(B.BEDROCK, 0, 256);
+  const landOut = new Int16Array(CS * CS);
   for (let ci = 0; ci < 256; ci++) {
-    const lx = ci & 15, lz = ci >> 4, top = topOf(lx, lz);
+    const lx = ci & 15, lz = ci >> 4, top = topOf(lx, lz), isl = islands[ci];
     surfOut[ci] = top;
     groundOut[ci] = d[idx(lx, top, lz)];
+    let low = top;
+    if (isl) {
+      for (low = Math.min(isl.base, top) - 1; low > 0; low--) { const b = d[idx(lx, low, lz)]; if (b !== B.AIR && !isWater(b)) break; }
+    }
+    landOut[ci] = low;
   }
-  return { blocks: finish(d, H), surf: surfOut, ground: groundOut, biome: biomeOut, ...tints(T, x0, z0) };
+  return { blocks: finish(d, H), surf: surfOut, land: landOut, ground: groundOut, biome: biomeOut, ...tints(T, x0, z0) };
 }

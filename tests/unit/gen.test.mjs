@@ -4,16 +4,22 @@ import { generateColumn, oreY, scaleY } from '../../src/gen.js';
 import { runJob, WorkerPool } from '../../src/workers.js';
 import { Terrain, snowLine } from '../../src/terrain.js';
 import { BIOME, UNDER } from '../../src/biomes.js';
-import { B, EMIT, isWater, STONE_FAMILY } from '../../src/blocks.js';
+import { B, EMIT, isWater, isLava, STONE_FAMILY } from '../../src/blocks.js';
 import { World, LIT } from '../../src/world.js';
 import { idx, NS, WH } from '../../src/consts.js';
 import { ColumnStore } from '../../src/sections.js';
 import { blockDefsForMesher } from '../../src/mesher.js';
 import { Worker } from 'node:worker_threads';
+import { ORES, GEM_TEMP } from '../../src/content.js';
+import { normalizeGen } from '../../src/gensettings.js';
+import { SURFACE_BIOME_KEYS } from '../../src/biomes.js';
 
 const SEED = 12345;
 const STD = { type: 'standard' };
 const custom = (o) => ({ type: 'custom', ...o });
+// Each ore's block ids, mapped back to their ORES row.
+const ORE_OF = new Map();
+for (const o of ORES) for (const k of [o.block, o.deep]) if (k) ORE_OF.set(B[k], o);
 
 // Every cell of a column as one array, indexed like idx().
 function cells(blocks) {
@@ -64,7 +70,7 @@ function sameColumn(a, b, label) {
     assert.deepEqual(sa, sb, `${label}: section ${s}`);
   }
   assert.equal(a.blocks.top, b.blocks.top);
-  for (const k of ['surf', 'ground', 'biome', 'grassTint', 'leafTint']) assert.deepEqual(a[k], b[k], `${label}: ${k}`);
+  for (const k of ['surf', 'land', 'ground', 'biome', 'grassTint', 'leafTint']) assert.deepEqual(a[k], b[k], `${label}: ${k}`);
 }
 
 test('scaleY and oreY', () => {
@@ -219,9 +225,36 @@ test('ores follow oreRichness', () => {
     none.push(gen(c.cx, c.cz, custom({ oreRichness: 0 })));
     rich.push(gen(c.cx, c.cz, custom({ oreRichness: 3 })));
   }
-  assert.equal(count(none, B.COAL_ORE) + count(none, B.ORE), 0);
+  for (const id of ORE_OF.keys()) assert.equal(count(none, id), 0, `ore ${id} with oreRichness 0`);
   const ratio = count(rich, B.COAL_ORE) / coal;
   assert.ok(ratio >= 2.4 && ratio <= 3.6, `coal ratio ${ratio.toFixed(2)}`);
+});
+
+test('ore is as common along chunk lines as inside chunks (veins turn back at the sides)', () => {
+  // Cells per column ring: the outer ring (x or z is 0 or 15) against the ring just inside it.
+  let edge = 0, edgeCols = 0, inner = 0, innerCols = 0;
+  for (const c of area()) {
+    for (let i = 0; i < 256; i++) {
+      const lx = i & 15, lz = i >> 4, ring = Math.min(lx, lz, 15 - lx, 15 - lz);
+      if (ring > 1) continue;
+      let n = 0;
+      for (let y = 1; y < 330; y++) if (ORE_OF.has(c.cells[y * 256 + i])) n++;
+      if (ring === 0) { edge += n; edgeCols++; } else { inner += n; innerCols++; }
+    }
+  }
+  const ratio = (edge / edgeCols) / (inner / innerCols);
+  assert.ok(ratio > 0.85 && ratio < 1.25, `outer ring has ${ratio.toFixed(2)} times the ore of the next ring`);
+});
+
+test('oreRichness 0 also removes mod ores', () => {
+  const ore = [{ block: 200, count: 8, minY: 10, maxY: 40, size: 5 }];
+  let on = 0, off = 0;
+  for (let cx = 0; cx < 4; cx++) {
+    on += count([gen(AX + cx, AZ, custom({}), ore)], 200);
+    off += count([gen(AX + cx, AZ, custom({ oreRichness: 0 }), ore)], 200);
+  }
+  assert.ok(on > 0, `${on} mod ore blocks at richness 1`);
+  assert.equal(off, 0);
 });
 
 test('mod ores stay inside their scaled band', () => {
@@ -238,6 +271,98 @@ test('mod ores stay inside their scaled band', () => {
       }
     }
     assert.ok(found > 0, `sea ${sea}: ore appears`);
+  }
+});
+
+// ---------- ores (section 3, task 4) ----------
+// 64 chunks spread 52 chunks apart: temperature changes over thousands of blocks.
+const SPREAD = [];
+for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) SPREAD.push([(i - 4) * 52 + 3, (j - 4) * 52 - 5]);
+
+// Generates the spread with and without ores and checks every ore block against its row.
+function oreSurvey(settings) {
+  const s = normalizeGen(settings, SURFACE_BIOME_KEYS), sea = s.sea;
+  const T = new Terrain(SEED, s);
+  const counts = new Map(ORES.map((o) => [o.key, 0])), deep = new Map(ORES.map((o) => [o.key, 0]));
+  const bad = [];
+  for (const [cx, cz] of SPREAD) {
+    const c = gen(cx, cz, settings), base = cells(generateColumn(SEED, cx, cz, [], { ...s, type: 'custom', oreRichness: 0 }).blocks);
+    for (let y = 0; y < WH; y++) for (let i = 0; i < 256; i++) {
+      const k = y * 256 + i, id = c.cells[k], o = ORE_OF.get(id);
+      if (!o) {
+        if (id !== base[k] && bad.length < 5) bad.push(`${cx},${cz} y ${y}: ${base[k]} became ${id} without an ore`);
+        continue;
+      }
+      if (base[k] === id) continue;   // a block of the same kind generated as terrain (none today)
+      counts.set(o.key, counts.get(o.key) + 1);
+      const wx = cx * 16 + (i & 15), wz = cz * 16 + (i >> 4), was = base[k];
+      // Gold rises higher only under Badlands columns.
+      const top = o.badlands && c.biome[i] === BIOME.BADLANDS ? o.badlands.top : o.y[1];
+      const lo = scaleY(o.y[0], sea) - 1, hi = scaleY(top, sea) + 1;
+      const fail = (why) => { if (bad.length < 5) bad.push(`${o.key} at ${wx},${y},${wz}: ${why}`); };
+      if (y < lo || y > hi) fail(`y outside ${lo}..${hi}`);
+      if (o.where === 'ember') {
+        if (T.under(wx, y, wz) !== UNDER.EMBER_DEPTHS) fail('outside Ember Depths');
+        if (was !== B.BASALT && was !== B.MAGMA) fail(`replaced ${was}`);
+      } else {
+        if (!STONE_FAMILY[was]) fail(`replaced ${was}`);
+        if ((id === B[o.deep]) !== (was === B.DEEPSTONE)) fail(`${id === B[o.deep] ? 'deep form' : 'stone form'} in ${was}`);
+        if (id === B[o.deep]) deep.set(o.key, deep.get(o.key) + 1);
+      }
+      const temp = T.climate(wx, wz)[0];
+      if (o.where === 'warm' && !(temp > GEM_TEMP)) fail(`temp ${temp.toFixed(2)}`);
+      if (o.where === 'cold' && !(temp < -GEM_TEMP)) fail(`temp ${temp.toFixed(2)}`);
+      if (o.where === 'temperate' && !(temp >= -GEM_TEMP && temp <= GEM_TEMP)) fail(`temp ${temp.toFixed(2)}`);
+    }
+  }
+  return { counts, deep, bad };
+}
+
+for (const [label, settings] of [['Standard', STD], ['sea 64', custom({ sea: 64 })], ['sea 320', custom({ sea: 320 })]]) {
+  test(`every ore occurs in its scaled band, only in rock, deep forms exactly in Deepstone (${label})`, () => {
+    const { counts, deep, bad } = oreSurvey(settings);
+    assert.deepEqual(bad, []);
+    for (const o of ORES) assert.ok(counts.get(o.key) > 0, `${label}: no ${o.key} in 64 chunks (${[...counts].join(' ')})`);
+    // Deep forms of the ores whose band reaches the Deepstone layer.
+    for (const k of ['COAL', 'IRON', 'GOLD', 'RUBY', 'SKYGLASS']) assert.ok(deep.get(k) > 0, `${label}: no deep ${k}`);
+  });
+}
+
+// A Badlands border: chunks around (52, -52) of SEED's world are part Badlands, part not.
+const BADLANDS_AT = [52, -52];
+test('gold above its normal band lies only under Badlands columns, also across chunk lines', () => {
+  const gold = ORES.find((o) => o.key === 'GOLD'), normalTop = scaleY(gold.y[1], 192);
+  const ids = new Set([B.GOLD_ORE, B.DEEP_GOLD_ORE]);
+  let high = 0, badCols = 0, otherCols = 0, mixed = 0;
+  for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) {
+    const c = gen(BADLANDS_AT[0] + dx, BADLANDS_AT[1] + dz);
+    let nb = 0;
+    for (let i = 0; i < 256; i++) {
+      const bad = c.biome[i] === BIOME.BADLANDS;
+      if (bad) { badCols++; nb++; } else otherCols++;
+      for (let y = normalTop + 2; y < WH; y++) {
+        if (!ids.has(c.cells[y * 256 + i])) continue;
+        high++;
+        assert.ok(bad, `gold at y ${y} under ${c.biome[i]} in ${c.cx},${c.cz} #${i}`);
+      }
+    }
+    if (nb > 0 && nb < 256) mixed++;
+  }
+  assert.ok(badCols > 1000 && otherCols > 1000 && mixed >= 3, `${badCols} Badlands columns, ${otherCols} others, ${mixed} mixed chunks`);
+  assert.ok(high > 0, 'high gold under Badlands');
+});
+
+test('mod ores do not move the vanilla ores', () => {
+  const ores = [{ block: 200, count: 30, minY: -140, maxY: 200, size: 8 }];
+  for (const [cx, cz] of [[AX, AZ], [AX + 3, AZ - 2], [-40, 17]]) {
+    const plain = gen(cx, cz), modded = gen(cx, cz, STD, ores);
+    let mod = 0;
+    for (let k = 0; k < plain.cells.length; k++) {
+      const a = plain.cells[k], b = modded.cells[k];
+      if (b === 200) { mod++; assert.ok(STONE_FAMILY[a], `mod ore replaced ${a}`); continue; }
+      if (a !== b) assert.fail(`${cx},${cz} cell ${k}: ${a} became ${b}`);
+    }
+    assert.ok(mod > 0, 'the mod ore appears');
   }
 });
 
@@ -306,6 +431,94 @@ test('Ember Depths turn the rock around their caves to basalt and magma', () => 
   assert.ok(fout < 0.5, `basalt or magma beside other caves at that depth ${fout.toFixed(3)}`);
 });
 
+test('lava fills Ember Depths cave air at or below the scaled level, and nowhere else', () => {
+  for (const [settings, sea] of [[STD, 192], [custom({ sea: 64 }), 64], [custom({ sea: 320 }), 320]]) {
+    const T = new Terrain(SEED, normalizeGen(settings, SURFACE_BIOME_KEYS));
+    const yLava = scaleY(14, sea);
+    let lava = 0, emberAir = 0;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const [cx, cz] = [MAGMA_AT[0] + dx, MAGMA_AT[1] + dz];
+      const c = gen(cx, cz, settings), d = c.cells;
+      for (let y = 1; y < WH; y++) for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
+        const b = d[idx(lx, y, lz)];
+        if (b === B.LAVA) {
+          lava++;
+          assert.ok(y <= yLava, `sea ${sea}: lava at y ${y} above ${yLava}`);
+          assert.equal(T.under(cx * 16 + lx, y, cz * 16 + lz), UNDER.EMBER_DEPTHS, `sea ${sea}: lava outside Ember Depths`);
+        } else assert.ok(!isLava(b), `sea ${sea}: flowing lava generated`);
+        if (b === B.AIR && y <= yLava && y < c.surf[lz * 16 + lx] - 8 && T.under(cx * 16 + lx, y, cz * 16 + lz) === UNDER.EMBER_DEPTHS) emberAir++;
+      }
+    }
+    assert.ok(lava > 100, `sea ${sea}: ${lava} lava cells`);
+    assert.equal(emberAir, 0, `sea ${sea}: air left in Ember Depths caves below the lava level`);
+  }
+});
+
+test('near spawn, lava lies only under Ember Depths and Emberstone ore still forms there', () => {
+  // The 8 x 8 area around spawn: lava only under Ember Depths; Emberstone ore sits in basalt and
+  // magma there, never where lava is (ore veins only replace rock).
+  let lava = 0, ember = 0;
+  const T = new Terrain(SEED, STD), yLava = scaleY(14, 192);
+  for (const c of area()) {
+    for (let y = 1; y < 64; y++) for (let i = 0; i < 256; i++) {
+      const b = c.cells[y * 256 + i];
+      if (b === B.LAVA) {
+        lava++;
+        assert.equal(T.under(c.cx * 16 + (i & 15), y, c.cz * 16 + (i >> 4)), UNDER.EMBER_DEPTHS);
+      }
+      if (b === B.EMBERSTONE_ORE) ember++;
+    }
+  }
+  assert.ok(lava > 0, `${lava} lava cells near spawn`);
+  assert.ok(ember > 0, `${ember} Emberstone ore cells near spawn`);
+  // Enough to find: 4-8 blocks per chunk, in most chunks (all 64 have Ember Depths below).
+  const per = area().map((c) => c.cells.subarray(0, 64 * 256).reduce((n, b) => n + (b === B.EMBERSTONE_ORE), 0));
+  const mean = per.reduce((a, b) => a + b, 0) / per.length, found = per.filter((n) => n > 0).length / per.length;
+  assert.ok(mean >= 4 && mean <= 9, `${mean.toFixed(2)} Emberstone ore per chunk`);
+  assert.ok(found >= 0.7, `Emberstone in ${Math.round(found * 100)}% of chunks`);
+});
+
+test('generated lava is at rest: a lit chunk queues no fluid updates and ticking changes nothing', () => {
+  const w = new World(SEED, {}, STD);
+  const c = w.ensure(MAGMA_AT[0], MAGMA_AT[1], LIT);
+  let lava = 0;
+  for (let y = 1; y < 40; y++) for (let i = 0; i < 256; i++) if (c.blocks.get(y * 256 + i) === B.LAVA) lava++;
+  assert.ok(lava > 0, 'the chunk has lava');
+  assert.equal(w.lavaQueue.size, 0);
+  assert.equal(w.waterQueue.size, 0);
+  const before = Uint16Array.from({ length: 40 * 256 }, (_, i) => c.blocks.get(i));
+  for (let i = 0; i < 40; i++) w.tick(0.25);
+  const after = Uint16Array.from({ length: 40 * 256 }, (_, i) => c.blocks.get(i));
+  assert.ok(Buffer.from(before.buffer).equals(Buffer.from(after.buffer)));
+  // Lava lights the cave air above it when the chunk is first lit.
+  let lit = 0;
+  for (let y = 2; y < 40; y++) for (let i = 0; i < 256; i++) {
+    if (c.blocks.get(y * 256 + i) !== B.LAVA || c.blocks.get((y + 1) * 256 + i) !== B.AIR) continue;
+    assert.equal(c.lights.get((y + 1) * 256 + i) & 15, 14);
+    lit++;
+  }
+  assert.ok(lit > 0);
+});
+
+// About 2% of generated lava sources touch ordinary cave air at the edge of Ember Depths. That is
+// intended: they rest until something changes beside them, then spill. Seed 12345 has one at
+// (7, 14, 17), with open air to its west.
+test('generated lava beside open cave air stays put until a neighbouring block changes, then flows', () => {
+  const w = new World(SEED, {}, STD);
+  w.ensure(0, 1, LIT);
+  const [x, y, z] = [7, 14, 17];
+  assert.equal(w.getBlock(x, y, z), B.LAVA);
+  assert.equal(w.getBlock(x - 1, y, z), B.AIR, 'open air beside the lava');
+  assert.equal(w.lavaQueue.size, 0);
+  for (let i = 0; i < 20; i++) w.tick(0.25);
+  assert.equal(w.getBlock(x - 1, y, z), B.AIR, 'at rest without a block update');
+  // A block beside the lava changes: the player mines the basalt above it.
+  assert.equal(w.getBlock(x, y + 1, z), B.BASALT);
+  w.setBlock(x, y + 1, z, B.AIR);
+  for (let i = 0; i < 8; i++) w.tick(0.25);
+  assert.ok(isLava(w.getBlock(x - 1, y, z)), 'the lava spills into the open air');
+});
+
 // A sky island: Standard seed 12345 has one over column (-5526, 5088), whose sample's island
 // top is not at any lattice point of its chunk. ISLE_AREA is the middle of a large island.
 const ISLE = [-5526, 5088], ISLE_AREA = [-2048, 3024];
@@ -334,6 +547,30 @@ test('sky islands are whole, also where the column is sampled directly', () => {
     }
   }
   assert.ok(cols > 100, `${cols} island columns`);
+});
+
+test('land is the ground under sky islands and the surface everywhere else', () => {
+  const T = new Terrain(SEED, STD);
+  const [ax, az] = [ISLE_AREA[0] >> 4, ISLE_AREA[1] >> 4];
+  let under = 0;
+  for (const [cx, cz] of [[ax, az], [ax + 1, az], [ISLE[0] >> 4, ISLE[1] >> 4], [AX, AZ]]) {
+    const k = gen(cx, cz);
+    assert.ok(k.land instanceof Int16Array && k.land.length === 256);
+    for (let i = 0; i < 256; i++) {
+      const isl = T.sample(cx * 16 + (i & 15), cz * 16 + (i >> 4)).island;
+      if (!isl || k.surf[i] < isl.base) { assert.equal(k.land[i], k.surf[i], `${cx},${cz} #${i}: land of a column without an island`); continue; }
+      under++;
+      // Down from the island's top through its body, then the land is the first ground below.
+      const solid = (y) => { const c = k.cells[y * 256 + i]; return c !== B.AIR && !isWater(c); };
+      let bottom = k.surf[i];
+      while (bottom > 1 && solid(bottom - 1)) bottom--;
+      const y = k.land[i];
+      assert.ok(y < bottom && y <= isl.base, `${cx},${cz} #${i}: land ${y} under the island (bottom ${bottom}, base ${isl.base})`);
+      assert.ok(solid(y), `${cx},${cz} #${i}: land ${y} is ground`);
+      for (let a = y + 1; a < bottom; a++) assert.ok(!solid(a), `${cx},${cz} #${i}: ground at ${a} above land ${y}`);
+    }
+  }
+  assert.ok(under > 100, `${under} columns under an island`);
 });
 
 test('a column generated in the worker equals the same column generated inline', async () => {

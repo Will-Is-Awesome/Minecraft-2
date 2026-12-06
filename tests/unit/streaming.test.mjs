@@ -74,7 +74,7 @@ test('a column whose worker job failed twice is generated on the main thread, wi
     assert.equal(pool.tries.get(ckey(2, 1)), 2, 'the pool was asked twice, then not again');
     assert.equal(warned.length, 2, 'one warning per failure stage');
     const inline = new World(SEED, {}, GEN).generate(2, 1);
-    for (const k of ['surf', 'ground', 'biome', 'grassTint', 'leafTint']) assert.deepEqual(world.getChunk(2, 1)[k], inline[k], k);
+    for (const k of ['surf', 'land', 'ground', 'biome', 'grassTint', 'leafTint']) assert.deepEqual(world.getChunk(2, 1)[k], inline[k], k);
     assert.notDeepEqual(new World(SEED).generate(2, 1).surf, inline.surf, 'the settings changed the terrain');
   } finally { console.warn = realWarn; }
 });

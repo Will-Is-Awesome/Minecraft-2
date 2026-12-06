@@ -3,6 +3,7 @@
 // cannot start or stop answering, the pool runs the same jobs on the main thread.
 import { generateColumn } from './gen.js';
 import { buildSectionMesh } from './mesher.js';
+import { packSectionMesh } from './meshpack.js';
 import { ColumnStore } from './sections.js';
 
 const TIMEOUT_MS = 20000;
@@ -17,14 +18,14 @@ export function runJob(init, msg) {
   if (msg.type === 'gen') {
     const col = generateColumn(init.seed, msg.cx, msg.cz, init.extraOres, init.settings);
     const blocks = col.blocks.toTransfer();
-    const { surf, ground, biome, grassTint, leafTint } = col;
+    const { surf, land, ground, biome, grassTint, leafTint } = col;
     return {
-      reply: { blocks, surf, ground, biome, grassTint, leafTint },
-      transfer: [...ColumnStore.buffers(blocks), surf.buffer, ground.buffer, biome.buffer, grassTint.buffer, leafTint.buffer],
+      reply: { blocks, surf, land, ground, biome, grassTint, leafTint },
+      transfer: [...ColumnStore.buffers(blocks), surf.buffer, land.buffer, ground.buffer, biome.buffer, grassTint.buffer, leafTint.buffer],
     };
   }
   if (msg.type === 'mesh') {
-    const m = buildSectionMesh(msg.P, msg.L, msg.ox, msg.oy, msg.oz, init.defs, msg.G, msg.F);
+    const m = packSectionMesh(buildSectionMesh(msg.P, msg.L, msg.ox, msg.oy, msg.oz, init.defs, msg.G, msg.F));
     return { reply: m, transfer: [m.solid.buffer, m.water.buffer] };
   }
   throw new Error(`Unknown job type ${msg.type}`);

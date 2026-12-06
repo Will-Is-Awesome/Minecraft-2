@@ -1,17 +1,47 @@
 // First-person player: movement, swimming, flying and survival stats.
-import { BLOCKS, B, isWater } from './blocks.js';
+import { BLOCKS, B, SOLID, isWater, isLava, isFluid } from './blocks.js';
 import { Body } from './physics.js';
 
+// Lava: damage every LAVA_EVERY seconds while the body touches it.
+export const LAVA_DAMAGE = 4, LAVA_EVERY = 0.5;
+
 export const EYE = 1.62;
+
+/**
+ * Where a body loaded at pos ([x, y, z], feet) can safely be: pos itself unless the body
+ * (half width `half`, height `height`) touches lava; then, centred in its column, the first
+ * floor at or above its feet with two free cells (not solid, no water or lava) on it; null
+ * when there is none below `top` (the caller then uses the spawn). getBlock(x, y, z) gives ids.
+ */
+export function safeFromLava(getBlock, pos, half, height, top) {
+  const [px, py, pz] = pos;
+  let hot = false;
+  for (let y = Math.floor(py); y <= Math.floor(py + height - 1e-7) && !hot; y++) {
+    for (let z = Math.floor(pz - half); z <= Math.floor(pz + half - 1e-7) && !hot; z++) {
+      for (let x = Math.floor(px - half); x <= Math.floor(px + half - 1e-7); x++) if (isLava(getBlock(x, y, z))) { hot = true; break; }
+    }
+  }
+  if (!hot) return pos;
+  const x = Math.floor(px), z = Math.floor(pz);
+  const free = (y) => { const b = getBlock(x, y, z); return !SOLID[b] && !isFluid(b); };
+  for (let y = Math.max(1, Math.floor(py)); y + 1 < top; y++) {
+    if (SOLID[getBlock(x, y - 1, z)] && free(y) && free(y + 1)) return [x + 0.5, y + 0.01, z + 0.5];
+  }
+  return null;
+}
 
 export class Player extends Body {
   constructor(world) {
     super(world, 0.3, 1.8);
     this.pos = [0.5, 80, 0.5];
+    this.stepHeight = 0.5; // walks up slabs and stairs without jumping
     this.yaw = 0;
     this.pitch = 0;
     this.fly = false;
     this.headInWater = false;
+    this.headInLava = false;
+    this.lavaTimer = 0;   // seconds to the next lava damage while touching lava
+    this.deathCause = null; // 'lava' when lava dealt the last damage
     this.mode = 'survival';
     this.health = 20;
     this.hunger = 20;
@@ -42,8 +72,10 @@ export class Player extends Body {
     return [-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp];
   }
 
-  damage(amount, knock) {
-    if (!this.survival || this.dead || this.invuln > 0 || amount <= 0) return;
+  // force: lands even while invulnerable from another hurt (lava keeps its own clock).
+  damage(amount, knock, cause = null, force = false) {
+    if (!this.survival || this.dead || (this.invuln > 1e-6 && !force) || amount <= 0) return;
+    this.deathCause = cause;
     this.health = Math.max(0, this.health - amount);
     this.invuln = 0.5;
     this.hurtTime = 0.4;
@@ -75,7 +107,9 @@ export class Player extends Body {
     const w = this.world;
     const [px, py, pz] = this.pos;
     this.updateWater();
-    this.headInWater = isWater(w.getBlock(Math.floor(px), Math.floor(py + EYE), Math.floor(pz)));
+    const head = w.getBlock(Math.floor(px), Math.floor(py + EYE), Math.floor(pz));
+    this.headInWater = isWater(head);
+    this.headInLava = isLava(head);
     if (!this.survival) this.health = 20;
 
     const fwd = (input.forward ? 1 : 0) - (input.back ? 1 : 0);
@@ -97,16 +131,18 @@ export class Player extends Body {
     } else {
       let speed = canSprint ? 5.6 : 4.3;
       if (input.down && !this.inWater) speed = 1.6; // sneak
-      if (this.inWater) speed *= 0.55;
+      // Water slows you; lava (inWater too) to half of that.
+      const swim = this.inLava ? 0.5 : 1;
+      if (this.inWater) speed *= 0.55 * swim;
       const slippery = this.onGround && BLOCKS[this.groundBlock()].slippery;
-      const accel = this.onGround ? (slippery ? 1.6 : 14) : this.inWater ? 6 : 3.5;
+      const accel = this.onGround ? (slippery ? 1.6 : 14) : this.inWater ? 6 * swim : 3.5;
       const k = Math.min(1, dt * accel);
       v[0] += (wx * speed - v[0]) * k;
       v[2] += (wz * speed - v[2]) * k;
       if (this.inWater) {
         v[1] -= 9 * dt;
         v[1] *= Math.max(0, 1 - 2.5 * dt);
-        if (input.jump) v[1] = this.hitWall ? 6 : Math.min(v[1] + 26 * dt, 3.4);
+        if (input.jump) v[1] = this.hitWall ? 6 * swim : Math.min(v[1] + 26 * dt * swim, 3.4 * swim);
       } else {
         v[1] -= 28 * dt;
         if (input.jump && this.onGround) {
@@ -142,6 +178,11 @@ export class Player extends Body {
     if (this.landedFall > 3.4) this.damage(Math.floor(this.landedFall - 3));
     // Cactus
     if (this.touching(B.CACTUS)) this.damage(1);
+    // Lava: at once on contact, then every LAVA_EVERY seconds, whatever else has just hurt.
+    if (this.touchingLava()) {
+      this.lavaTimer -= dt;
+      if (this.lavaTimer <= 1e-6) { this.lavaTimer = LAVA_EVERY; this.damage(LAVA_DAMAGE, null, 'lava', true); }
+    } else this.lavaTimer = 0;
     // Drowning
     if (this.headInWater) {
       this.air -= dt;

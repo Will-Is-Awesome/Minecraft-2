@@ -19,10 +19,25 @@ const SOLID_GROUND = (g) => BLOCKS[g].solid && !BLOCKS[g].cutout;
 const cell = (dx, dy, dz) => 4096 + ((dy + 64) * 64 + dx + 32) * 64 + dz + 32;
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
+// Hanging Vines under the leaves of trees in these biomes (a vine hangs from the leaf above it).
+const VINE_BIOMES = new Set([BIOME.RAINFOREST, BIOME.MANGROVE_COAST]);
+// Vines under leaf cells (dx, dz) of the layer at dy: one or two blocks long, by hash.
+function vines(place, h, dy, cells) {
+  for (const [dx, dz] of cells) {
+    if (h(cell(dx, dy - 1, dz) + 11) >= 0.3) continue;
+    const n = h(cell(dx, dy - 2, dz) + 13) < 0.4 ? 2 : 1;
+    for (let k = 1; k <= n && dy - k >= 0; k++) place(dx, dy - k, dz, B.VINE_TUFT, false);
+  }
+}
+const OAK_RING = [];
+for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if ((abs(dx) === 2) !== (abs(dz) === 2)) OAK_RING.push([dx, dz]);
+const MANGROVE_RING = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+
 // ---------- trees ----------
 // Shapes of the 2.4 oak, birch and pine (unchanged; dy 0 is the block above the ground).
-function oak(place, h) {
+function oak(place, h, ctx) {
   const th = 4 + floor(h(2) * 3);
+  if (ctx && VINE_BIOMES.has(ctx.biome)) vines(place, h, th - 3, OAK_RING);
   for (let y = 0; y < th; y++) place(0, y, 0, B.LOG, true);
   for (let dy = th - 3; dy <= th; dy++) {
     const rad = dy >= th - 1 ? 1 : 2;
@@ -108,6 +123,26 @@ function redwood(place, h) {
   }
 }
 
+// Redwood grown from one sapling: a single trunk 12-20 tall under the same tiered crown, centred on it.
+function redwoodSingle(place, h) {
+  const H = 12 + floor(h(2) * 9);
+  for (let y = 0; y < H; y++) place(0, y, 0, B.REDWOOD_LOG, true);
+  const start = H - floor(H * 2 / 5), span = H + 1 - start;
+  for (let dy = start; dy <= H + 1; dy++) {
+    const t = H + 1 - dy;
+    const rmax = 1.4 + 1.2 * t / span;
+    const r = t <= 1 ? 1 : t % 3 === 2 ? rmax * 0.78 : rmax;
+    const lim = r * r;
+    for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) {
+      const d2 = dx * dx + dz * dz;
+      if (d2 > lim) continue;
+      if (dy < H && dx === 0 && dz === 0) continue;
+      if (d2 > lim - 2 && h(cell(dx, dy, dz)) < 0.15) continue;
+      place(dx, dy, dz, B.REDWOOD_LEAVES, false);
+    }
+  }
+}
+
 // Acacia: a trunk that bends out by two, a flat wide crown, and a side branch with a small one.
 function acacia(place, h) {
   const th = 5 + floor(h(2) * 3);
@@ -147,8 +182,9 @@ function palm(place, h) {
 }
 
 // Mangrove: a trunk on 3-4 stilt roots that arch out and reach 4 blocks down into water or mud.
-function mangrove(place, h) {
+function mangrove(place, h, ctx) {
   const th = 5 + floor(h(2) * 3);
+  if (ctx && VINE_BIOMES.has(ctx.biome)) vines(place, h, th - 1, MANGROVE_RING);
   for (let y = 0; y < th; y++) place(0, y, 0, B.MANGROVE_LOG, true);
   const skip = h(3) < 0.5 ? floor(h(4) * 4) : -1;
   for (let d = 0; d < 4; d++) {
@@ -193,25 +229,27 @@ function petrified(place, h) {
 // ---------- plants and coral ----------
 const plant = (id) => (place) => place(0, 0, 0, id, false);
 
+// Cactus: 1-3 tall, sometimes a Cactus Bloom on top.
 function cactus(place, h) {
   const n = 1 + floor(h(2) * 3);
   for (let y = 0; y < n; y++) place(0, y, 0, B.CACTUS, true);
+  if (h(3) < 0.3) place(0, n, 0, B.CACTUS_FLOWER, false);
 }
 
-const CORALS = [B.CORAL_ROSE, B.CORAL_AZURE, B.CORAL_GOLD];
+const CORALS = [B.CORAL_ROSE, B.CORAL_AZURE, B.CORAL_GOLD, B.CORAL_VIOLET];
 // Coral: a mound of radius 1-2 on the sea floor, mixed colours, sometimes with a stem of
 // 1-3 on top; always leaves water above.
 function coral(place, h, ctx) {
   const roof = ctx.sea - ctx.top - 2; // highest dy that still has water above it
-  const R = 1 + floor(h(2) * 2), lim = R * R + 0.6, base = floor(h(3) * 3);
+  const R = 1 + floor(h(2) * 2), lim = R * R + 0.6, base = floor(h(3) * 4);
   for (let dx = -R; dx <= R; dx++) for (let dz = -R; dz <= R; dz++) for (let dy = 0; dy <= R && dy <= roof; dy++) {
     const d2 = dx * dx + dy * dy + dz * dz;
     if (d2 > lim || (d2 > R * R - 1 && h(cell(dx, dy, dz)) < 0.35)) continue;
-    place(dx, dy, dz, CORALS[(base + floor(h(cell(dx, dy, dz) + 7) * 1.6)) % 3], true);
+    place(dx, dy, dz, CORALS[(base + floor(h(cell(dx, dy, dz) + 7) * 1.6)) % 4], true);
   }
   place(0, 0, 0, CORALS[base], true);
   const stem = h(4) < 0.5 ? 1 + floor(h(5) * 3) : 0;
-  for (let y = R + 1; y <= R + stem && y <= roof; y++) place(0, y, 0, CORALS[(base + 2) % 3], true);
+  for (let y = R + 1; y <= R + stem && y <= roof; y++) place(0, y, 0, CORALS[(base + 2) % 4], true);
 }
 
 // ---------- structures ----------
@@ -300,6 +338,7 @@ export const FEATURES = Object.freeze({
   birch: F(2, SOIL, birch),
   pine: F(2, SOIL, pine),
   redwood: F(3, SOIL, redwood, { foot: () => REDWOOD_FOOT, tol: [0, 2], footGround: true }),
+  redwood_single: F(2, SOIL, redwoodSingle),
   acacia: F(5, of(B.GRASS, B.DIRT, B.COARSE_DIRT), acacia),
   palm: F(5, of(B.SAND, B.GRASS, B.DIRT, B.MUD), palm),
   mangrove: F(3, of(B.MUD, B.GRASS, B.DIRT, B.SAND, B.CLAY), mangrove, { water: 'shallow' }),
@@ -321,6 +360,13 @@ export const FEATURES = Object.freeze({
   flower_o: F(0, GRASSY, plant(B.FLOWER_ORANGE)),
   mushroom_t: F(0, of(B.GRASS, B.MOSS, B.DIRT, B.MUD, B.COARSE_DIRT), plant(B.MUSHROOM_TAN)),
   mushroom_s: F(0, of(B.GRASS, B.MOSS, B.DIRT, B.MUD, B.COARSE_DIRT), plant(B.MUSHROOM_SPOTTED)),
+  flower_p: F(0, GRASSY, plant(B.FLOWER_PINK)),
+  tidebloom: F(0, of(B.SAND, B.GRASS, B.MUD), plant(B.FLOWER_CYAN)),
+  tall_fern: F(0, of(B.GRASS, B.MOSS, B.DIRT, B.MUD, B.COARSE_DIRT), plant(B.TALL_FERN)),
+  cattail: F(0, of(B.MUD, B.GRASS, B.DIRT, B.CLAY, B.SAND), plant(B.CATTAIL)),
+  cactus_bloom: F(0, of(B.SAND, B.RED_SAND, B.COARSE_DIRT, B.GRASS), plant(B.CACTUS_FLOWER)),
+  barrel_cactus: F(0, of(B.SAND, B.RED_SAND, B.COARSE_DIRT, B.GRASS), (place) => place(0, 0, 0, B.BARREL_CACTUS, true)),
+  mushroom_r: F(0, of(B.GRASS, B.MOSS, B.DIRT, B.MUD, B.COARSE_DIRT), plant(B.MUSHROOM_RED)),
   coral: F(2, of(B.SAND), coral, { water: 'reef' }),
   boulder: F(2, SOLID_GROUND, boulder, { foot: boulderFoot, tol: [2, 2] }),
   fallen_log: F(5, SOIL, fallenLog, { foot: logFoot, tol: [0, 0], footGround: true }),
@@ -328,8 +374,13 @@ export const FEATURES = Object.freeze({
   tower: F(3, SOLID_GROUND, tower, { foot: () => TOWER_FOOT, tol: [2, 2] }),
 });
 
+/** The tree a sapling grows into, by WOODS key (one redwood sapling grows the single-trunk variant). */
+export const SAPLING_TREES = Object.freeze({
+  OAK: 'oak', BIRCH: 'birch', PINE: 'pine', REDWOOD: 'redwood_single', ACACIA: 'acacia', PALM: 'palm', MANGROVE: 'mangrove', MAPLE: 'maple',
+});
+
 /** Features whose chance is multiplied by the world's treeDensity. */
-export const TREES = new Set(['oak', 'birch', 'pine', 'redwood', 'acacia', 'palm', 'mangrove', 'maple', 'glowcap', 'petrified']);
+export const TREES = new Set(['oak', 'birch', 'pine', 'redwood', 'redwood_single', 'acacia', 'palm', 'mangrove', 'maple', 'glowcap', 'petrified']);
 export const STRUCTURES = new Set(['boulder', 'fallen_log', 'well', 'tower']);
 
 // ---------- structure anchors ----------
@@ -389,8 +440,8 @@ export function pickFeature(table, r, treeDensity) {
 const LEAF_IDS = new Set([B.LEAVES, B.BIRCH_LEAVES, B.PINE_LEAVES, B.REDWOOD_LEAVES, B.ACACIA_LEAVES, B.PALM_LEAVES,
   B.MANGROVE_LEAVES, B.MAPLE_LEAVES, B.GLOWCAP_CAP]);
 const LOG_IDS = new Set([B.LOG, B.BIRCH_LOG, B.PINE_LOG, B.REDWOOD_LOG, B.ACACIA_LOG, B.PALM_LOG, B.MAPLE_LOG,
-  B.GLOWCAP_STEM, B.PETRIFIED_LOG, B.FOSSIL_STONE, B.CACTUS]);
-const WET_IDS = new Set([B.MANGROVE_LOG, B.CORAL_ROSE, B.CORAL_AZURE, B.CORAL_GOLD]);
+  B.GLOWCAP_STEM, B.PETRIFIED_LOG, B.FOSSIL_STONE, B.CACTUS, B.BARREL_CACTUS]);
+const WET_IDS = new Set([B.MANGROVE_LOG, B.CORAL_ROSE, B.CORAL_AZURE, B.CORAL_GOLD, B.CORAL_VIOLET]);
 const rank = (tier, key, sub = 0) => ((tier * 65536 + key) * 16) + sub;
 /** The rank of a block for decoration overlaps (see above): higher replaces lower. */
 export function decorRank(id) {

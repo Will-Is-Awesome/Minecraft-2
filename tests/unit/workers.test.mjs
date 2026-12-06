@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WorkerPool } from '../../src/workers.js';
+import { packSectionMesh } from '../../src/meshpack.js';
 import { buildSectionMesh, blockDefsForMesher } from '../../src/mesher.js';
 import { B } from '../../src/blocks.js';
 import { generateColumn } from '../../src/gen.js';
@@ -28,7 +29,7 @@ test('a mesh job posted to a worker that fails is re-run inline', async () => {
     const pool = new WorkerPool({ size: 1, url: 'about:blank', init: { seed: 1, extraOres: [], defs, settings: { type: 'standard' } } });
     const P = new Uint16Array(18 ** 3), L = new Uint8Array(18 ** 3).fill(0xf0);
     P[((8 * 18) + 8) * 18 + 8] = B.STONE;
-    const want = buildSectionMesh(P, L, 16, 32, 48, defs);
+    const want = packSectionMesh(buildSectionMesh(P, L, 16, 32, 48, defs));
     const sent = { P: P.slice(), L: L.slice() };
     const job = pool.run('mesh', { ...sent, ox: 16, oy: 32, oz: 48 }, [sent.P.buffer, sent.L.buffer]);
     const w = SilentWorker.all.at(-1);
@@ -38,8 +39,8 @@ test('a mesh job posted to a worker that fails is re-run inline', async () => {
     w.fail();
     assert.equal(pool.inline, true);
     const r = await job;
-    assert.deepEqual(r.solid, want.solid);
-    assert.deepEqual(r.water, want.water);
+    assert.ok(Buffer.from(r.solid).equals(Buffer.from(want.solid)));
+    assert.ok(Buffer.from(r.water).equals(Buffer.from(want.water)));
     assert.ok(r.solid.length > 0);
     assert.equal(pool.pending, 0);
     assert.deepEqual(warned, ['Background threads unavailable; loading chunks on the main thread']);
@@ -66,7 +67,7 @@ test('the pool sends the generation settings to its workers and re-runs a gen jo
     SilentWorker.all.at(-1).fail();
     const r = await job;
     const want = generateColumn(9, 1, -1, [], settings);
-    for (const k of ['surf', 'ground', 'biome', 'grassTint', 'leafTint']) assert.deepEqual(r[k], want[k], k);
+    for (const k of ['surf', 'land', 'ground', 'biome', 'grassTint', 'leafTint']) assert.deepEqual(r[k], want[k], k);
     assert.notDeepEqual(r.surf, generateColumn(9, 1, -1, [], { type: 'standard' }).surf);
     pool.dispose();
   } finally {

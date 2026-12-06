@@ -7,9 +7,25 @@
 // arguments, so a worker can run it with a structured clone of the block defs.
 import { CS, SH, WH, idx } from './consts.js';
 import { tileU, tileV } from './textures.js';
-import { BLOCKS, B, OPAQUE, OCCLUDES, LIGHT_OP, EMIT, BLOCK_ID_LIMIT, waterLevel } from './blocks.js';
+import { BLOCKS, B, OPAQUE, OCCLUDES, LIGHT_OP, EMIT, BLOCK_ID_LIMIT, waterLevel, lavaLevel } from './blocks.js';
+import { shapeBoxes, shapeFaces, coverMask, OPPOSITE } from './shapes.js';
 
 const ZERO_EMIT = new Uint8Array(BLOCK_ID_LIMIT);
+const ZERO_SET = new Uint16Array(BLOCK_ID_LIMIT);
+
+// Does one of a neighbour's boundary faces on its side `side` cover the face f (both
+// [fi, x0, y0, z0, x1, y1, z1, boundary], see shapes.js) completely?
+function coveredBy(f, faces, side) {
+  const a = side >> 1; // the axis both faces are flat along
+  for (const g of faces) {
+    if (g[0] !== side || !g[7]) continue;
+    let inside = true;
+    for (let k = 0; k < 3 && inside; k++) if (k !== a && (g[1 + k] > f[1 + k] + 1e-9 || g[4 + k] < f[4 + k] - 1e-9)) inside = false;
+    if (inside) return true;
+  }
+  return false;
+}
+const clampPx = (t) => (t * 16 < EPS ? EPS : t * 16 > 16 - EPS ? 16 - EPS : t * 16);
 
 const PW = SH + 2; // 18: the section plus a border on each side
 const P = new Uint16Array(PW * PW * PW); // block ids
@@ -91,8 +107,18 @@ function torch(out, t, wx, y, wz, sk, attach) {
 const vert = (out, x, y, z, u, v, s, sk, bl, an, r = 1, g = 1, b = 1) => out.push(x, y, z, u, v, s, sk, bl, an, r, g, b);
 
 // Shapes, as numbers so the defs clone cheaply.
-const SHAPE = { none: 0, cube: 1, cross: 2, torch: 3, wallTorch: 4, fluid: 5 };
-const NONE = 0, CROSS = 2, TORCH = 3, WALL_TORCH = 4, FLUID = 5;
+const SHAPE = { none: 0, cube: 1, cross: 2, torch: 3, wallTorch: 4, fluid: 5, slab: 6, stairs: 6 };
+const NONE = 0, CROSS = 2, TORCH = 3, WALL_TORCH = 4, FLUID = 5, BOXED = 6;
+
+// Each face's texture axes: u and v follow position along axis ua / va, rising (1) or falling (0)
+// with it, as the cube corners in FACES do.
+for (const f of FACES) {
+  const [c0, c1, c2] = f.c;
+  f.ua = [0, 1, 2].find((a) => c0[a] !== c1[a]);
+  f.uRise = c1[f.ua] === 1;
+  f.va = [0, 1, 2].find((a) => c1[a] !== c2[a]);
+  f.vRise = c2[f.va] === 1;
+}
 
 /**
  * A structured-cloneable snapshot of what the mesher reads from BLOCKS, indexed
@@ -104,8 +130,13 @@ export function blockDefsForMesher() {
     shape: new Uint8Array(n), top: new Uint16Array(n), side: new Uint16Array(n), bottom: new Uint16Array(n),
     opaque: new Uint8Array(n), occludes: new Uint8Array(n), lightOp: new Uint8Array(n), cutout: new Uint8Array(n),
     attachX: new Int8Array(n), attachZ: new Int8Array(n), level: new Uint8Array(n), tint: new Uint8Array(n),
-    emit: new Uint8Array(n),
+    emit: new Uint8Array(n), lava: new Uint8Array(n), // lava level (4 source, 3..1 flowing), else 0
+    // Slabs and stairs: shapeSet[id] - 1 indexes shapes, a face list from shapeFaces();
+    // cover[id] has bit fi when the block covers its side fi completely; hides[id] when that
+    // side hides a neighbour's face (the shape's material is opaque).
+    shapeSet: new Uint16Array(n), shapes: [], cover: new Uint8Array(n), hides: new Uint8Array(n),
   };
+  const sets = new Map();
   for (let id = 0; id < n; id++) {
     const b = BLOCKS[id];
     d.shape[id] = id === B.AIR ? NONE : SHAPE[b.shape] ?? SHAPE.cube;
@@ -118,8 +149,17 @@ export function blockDefsForMesher() {
     d.cutout[id] = b.cutout ? 1 : 0;
     if (b.attach) { d.attachX[id] = b.attach[0]; d.attachZ[id] = b.attach[1]; }
     d.level[id] = waterLevel(id);
+    d.lava[id] = lavaLevel(id);
     d.tint[id] = b.tint === 'grass' ? 1 : b.tint === 'leaf' ? 2 : 0;
     d.emit[id] = EMIT[id];
+    const boxes = shapeBoxes(b);
+    if (boxes) {
+      if (!sets.has(boxes)) { d.shapes.push(shapeFaces(boxes)); sets.set(boxes, d.shapes.length); }
+      d.shapeSet[id] = sets.get(boxes);
+      d.cover[id] = coverMask(boxes);
+      const base = BLOCKS[b.base];
+      d.hides[id] = !base || (base.opaque && !base.cutout) ? 1 : 0;
+    }
   }
   return d;
 }
@@ -194,6 +234,21 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
   const { shape: SHP, opaque: OPQ, occludes: OCC, lightOp: LOP, cutout: CUT, level: LVL } = defs;
   // A glowing block's own faces are lit at least by its own light, whatever lies beside them.
   const EMT = defs.emit || ZERO_EMIT;
+  const LAV = defs.lava || ZERO_EMIT;
+  const SET = defs.shapeSet || ZERO_SET, SHAPES = defs.shapes || [], COV = defs.cover || ZERO_EMIT, HID = defs.hides || ZERO_EMIT;
+  // The light a slab or stair cell's faces get: the brightest of its neighbours in the padded grid.
+  const partLight = (q) => {
+    const qx = q % PW, qz = ((q / PW) | 0) % PW, qy = (q / DY) | 0;
+    let ls = 0, lb = 0;
+    for (const f of FACES) {
+      const nx = qx + f.n[0], ny = qy + f.n[1], nz = qz + f.n[2];
+      if (nx < 0 || ny < 0 || nz < 0 || nx >= PW || ny >= PW || nz >= PW) continue;
+      const l = L[q + f.nd];
+      if ((l >> 4) > ls) ls = l >> 4;
+      if ((l & 15) > lb) lb = l & 15;
+    }
+    return (ls << 4) | lb;
+  };
   const solid = [];
   const water = [];
   const sky = [0, 0, 0, 0], blk = [0, 0, 0, 0], shade = [0, 0, 0, 0], aos = [0, 0, 0, 0];
@@ -232,6 +287,35 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
       continue;
     }
 
+    if (shape === FLUID && LAV[id]) {
+      // Lava: opaque and glowing, in the solid pass at full brightness (anim 5). A source's surface
+      // is 2/16 below the top, flowing levels lower, and lava under lava fills its cell.
+      const lavaTop = (q) => (LAV[P[q + DY]] ? 1 : (LAV[P[q]] / 4) * 0.875);
+      const hTop = lavaTop(p);
+      const t = defs.top[id];
+      for (let fi = 0; fi < 6; fi++) {
+        const f = FACES[fi];
+        const nb = P[p + f.nd];
+        // Beside lower lava, a side shows from the neighbour's surface up to this one's.
+        let y0 = 0;
+        if (LAV[nb]) {
+          if (fi === 2 || fi === 3) continue;
+          y0 = lavaTop(p + f.nd);
+          if (y0 >= hTop) continue;
+        } else if (OPQ[nb] && !(fi === 2 && hTop < 1)) continue;
+        const nl = L[p + f.nd];
+        const sk = (nl >> 4) / 15;
+        for (const k of QUAD) {
+          const c = f.c[k];
+          const vy = c[1] ? hTop : y0;
+          // Side faces show the part of the tile their height covers.
+          const v = fi === 2 || fi === 3 ? (c[4] ? 16 - EPS : EPS) : Math.min(16 - EPS, Math.max(EPS, 16 - vy * 16));
+          vert(solid, wx + c[0], wy + vy, wz + c[2], uvx(t, c[3] ? 16 - EPS : EPS), uvy(t, v), f.s, sk, 1, 5);
+        }
+      }
+      continue;
+    }
+
     if (shape === FLUID) {
       const above = P[p + DY];
       const lvl = LVL[id];
@@ -255,6 +339,38 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
       continue;
     }
 
+    if (shape === BOXED) {
+      // Slabs and stairs: each face of the shape (shapes.js), lit flat. A face on the block's side
+      // is hidden by an opaque cube or a partial block covering it, and takes that neighbour's
+      // light; faces inside the cell take the brightest of the six neighbours (the cell itself is dark).
+      let bs = 0, bb = 0;
+      for (let fi = 0; fi < 6; fi++) { const l = L[p + FACES[fi].nd]; if ((l >> 4) > bs) bs = l >> 4; if ((l & 15) > bb) bb = l & 15; }
+      const tk = TNT[id], T = tk === 1 ? G : tk === 2 ? F : null, tv = T ? T[(z + 1) * PW + (x + 1)] : 0xffff;
+      const cr = T ? ((tv >> 11) & 31) / 31 : 1, cg = T ? ((tv >> 5) & 63) / 63 : 1, cb = T ? (tv & 31) / 31 : 1;
+      const glow = EMT[id];
+      for (const face of SHAPES[SET[id] - 1]) {
+        const fi = face[0], f = FACES[fi];
+        let ls = bs, lb = bb;
+        if (face[7]) {
+          const pn = p + f.nd, nb = P[pn];
+          if (OPQ[nb]) continue;
+          if (HID[nb] && (((COV[nb] >> OPPOSITE[fi]) & 1) || coveredBy(face, SHAPES[SET[nb] - 1], OPPOSITE[fi]))) continue;
+          if (LOP[nb] < 15) { const l = L[pn]; ls = l >> 4; lb = l & 15; }
+        }
+        const sk = ls / 15, bl = Math.max(lb, glow) / 15;
+        const tile = fi === 2 ? defs.top[id] : fi === 3 ? defs.bottom[id] : defs.side[id];
+        const tinted = T && (tk === 2 || fi === 2);
+        for (const k of QUAD) {
+          const c = f.c[k];
+          const vx = c[0] ? face[4] : face[1], vy = c[1] ? face[5] : face[2], vz = c[2] ? face[6] : face[3];
+          const pu = f.ua === 0 ? vx : f.ua === 1 ? vy : vz, pv = f.va === 0 ? vx : f.va === 1 ? vy : vz;
+          vert(solid, wx + vx, wy + vy, wz + vz, uvx(tile, clampPx(f.uRise ? pu : 1 - pu)), uvy(tile, clampPx(f.vRise ? pv : 1 - pv)),
+            f.s, sk, bl, 0, tinted ? cr : 1, tinted ? cg : 1, tinted ? cb : 1);
+        }
+      }
+      continue;
+    }
+
     // Cubes
     const cutout = CUT[id];
     const anim = cutout ? 2 : 0;
@@ -264,7 +380,8 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
     for (let fi = 0; fi < 6; fi++) {
       const f = FACES[fi];
       const nb = P[p + f.nd];
-      if (OPQ[nb] || (nb === id && !cutout)) continue;
+      if (OPQ[nb] || (nb === id && !cutout) || (HID[nb] && (COV[nb] >> OPPOSITE[fi]) & 1)) continue;
+      if (fi === 2 && LAV[nb] && OPQ[id]) continue; // under lava, which hides it completely
       const tile = fi === 2 ? defs.top[id] : fi === 3 ? defs.bottom[id] : defs.side[id];
       const pn = p + f.nd;
       const tinted = TA && (tk === 2 || fi === 2); // grass: the top face only
@@ -276,7 +393,11 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
         aos[k] = ao;
         // Smooth light: average the transparent cells touching this corner.
         let ss = 0, sb = 0, n = 0;
-        const add = (q) => { if (LOP[P[q]] < 15) { const l = L[q]; ss += l >> 4; sb += l & 15; n++; } };
+        // A slab or stair cell is dark itself: it counts with the light its own faces get.
+        const add = (q) => {
+          const b = P[q];
+          if (LOP[b] < 15) { const l = L[q]; ss += l >> 4; sb += l & 15; n++; } else if (SET[b]) { const l = partLight(q); ss += l >> 4; sb += l & 15; n++; }
+        };
         add(pn); add(a1); add(a2);
         if (!(s1 && s2)) add(a3);
         if (!n) { const l = L[pn]; ss = l >> 4; sb = l & 15; n = 1; }

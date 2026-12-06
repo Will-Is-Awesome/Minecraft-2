@@ -24,6 +24,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-f
 
 #water-overlay { position: fixed; inset: 0; pointer-events: none; background: rgba(18, 48, 90, .38); opacity: 0; transition: opacity .2s; }
 #water-overlay.on { opacity: 1; }
+#lava-overlay { position: fixed; inset: 0; pointer-events: none; background: rgba(230, 92, 12, .55); opacity: 0; transition: opacity .2s; }
+#lava-overlay.on { opacity: 1; }
 #hurt-overlay { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 50%, rgba(140, 20, 16, .45)); opacity: 0; transition: opacity .4s; }
 #hurt-overlay.on { opacity: 1; transition: none; }
 
@@ -100,6 +102,15 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 2p
 .slots { display: grid; grid-template-columns: repeat(9, 46px); gap: 3px; }
 .slots .slot { background: rgba(255, 255, 255, .045); border-color: rgba(255, 255, 255, .04); }
 #inv-grid { max-height: 52vh; overflow-y: auto; padding-right: 4px; }
+#palette-bar { width: 438px; margin-bottom: 10px; }
+#palette-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+#palette-tabs button { padding: 4px 9px; font-size: 12px; border-radius: 6px; background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .08); color: inherit; cursor: pointer; }
+#palette-tabs button:hover { background: rgba(255, 255, 255, .12); }
+#palette-tabs button[aria-pressed="true"] { background: rgba(255, 255, 255, .22); border-color: rgba(255, 255, 255, .55); }
+.palette-search { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.palette-search input { flex: 1; padding: 5px 8px; font: inherit; color: inherit; background: rgba(0, 0, 0, .3); border: 1px solid rgba(255, 255, 255, .15); border-radius: 6px; }
+.palette-search input:focus { outline: none; border-color: rgba(255, 255, 255, .5); }
+#inv-grid.palette { height: 46vh; max-height: none; align-content: start; }
 .slots.hotrow { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .slots .slot:hover { border-color: rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .09); }
 #recipes { display: flex; flex-direction: column; gap: 3px; max-height: 58vh; overflow-y: auto; padding-right: 4px; }

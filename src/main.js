@@ -2,12 +2,14 @@
 import { World, CS, WH, LIT, BIOME_NAMES, EXTRA_ORES, keepDistance } from './world.js';
 import { WorkerPool } from './workers.js';
 import { packSection, buildSectionMesh, blockDefsForMesher } from './mesher.js';
+import { packSectionMesh } from './meshpack.js';
 import { SH, NS } from './consts.js';
 import { Renderer, perspective, viewMatrix } from './renderer.js';
-import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isTorch, isBlockId } from './blocks.js';
-import { ITEMS, Inventory, itemDef, isFood, I } from './items.js';
+import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, isFluid, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isTorch, isBlockId, blockBoxes, solidFace, faceOf, hangsFrom } from './blocks.js';
+import { facingFromLook } from './shapes.js';
+import { ITEMS, Inventory, itemDef, isFood, I, canHarvest as canHarvestWith } from './items.js';
 import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
-import { Player } from './player.js';
+import { Player, safeFromLava } from './player.js';
 import { raycast } from './physics.js';
 import { EntityManager } from './entities.js';
 import { Weather, precipitationMesh } from './weather.js';
@@ -131,6 +133,11 @@ if (save?.player) {
   player.health = p.health ?? 20; player.hunger = p.hunger ?? 20;
   player.saturation = p.saturation ?? 5; player.air = p.air ?? 10;
   world.ensure(Math.floor(p.x) >> 4, Math.floor(p.z) >> 4, LIT);
+  // Terrain is regenerated from the seed, so newer generation can put lava where the player
+  // was saved: lift them onto the first floor above it, or else to the spawn.
+  const safe = safeFromLava((x, y, z) => world.getBlock(x, y, z), player.pos, player.half, player.height, WH);
+  if (!safe) placeAtSpawn();
+  else if (safe !== player.pos) { player.pos = safe; player.vel = [0, 0, 0]; }
 } else placeAtSpawn();
 
 let saving = true; // off once this world is deleted
@@ -198,8 +205,8 @@ let streaming = true;      // off once quitting
 
 function buildSection(c, sy) {
   const packed = packSection(world, c.cx, sy, c.cz);
-  const mesh = packed && buildSectionMesh(packed.P, packed.L, c.cx * CS, sy * SH, c.cz * CS, meshDefs, packed.G, packed.F);
-  renderer.setSectionMesh(c, sy, mesh);
+  const mesh = packed && packSectionMesh(buildSectionMesh(packed.P, packed.L, c.cx * CS, sy * SH, c.cz * CS, meshDefs, packed.G, packed.F));
+  renderer.setSectionMesh(c, sy, mesh, true);
 }
 
 // Sends a dirty section to the pool. Its result counts only if the section was
@@ -326,6 +333,7 @@ player.onHurt = () => {
 player.onDeath = () => {
   state = 'dead';
   document.exitPointerLock();
+  $('death-title').textContent = player.deathCause === 'lava' ? 'You burned' : 'You fell';
   $('death').hidden = false;
 };
 player.onLand = (fall) => {
@@ -647,9 +655,7 @@ function useTool() {
 }
 
 function canHarvest(def) {
-  if (!def.tool || !def.tier) return true;
-  const t = heldTool();
-  return !!t && t.type === def.tool && t.tier >= def.tier;
+  return canHarvestWith(def, heldTool());
 }
 
 function breakTime(def) {
@@ -681,6 +687,7 @@ function tryAttack() {
 }
 
 const mining = { key: null, progress: 0, digTimer: 0, creativeCd: 0, hit: null };
+const harvestHints = new Set();
 
 function breakBlock(hit) {
   const [x, y, z] = hit.hit;
@@ -691,6 +698,12 @@ function breakBlock(hit) {
   entities.spawnParticles(hit.id, x, y, z);
   if (player.survival) {
     if (canHarvest(def)) for (const [id, n] of blockDrops(hit.id)) entities.spawnItem(id, n, x + 0.5, y + 0.3, z + 0.5);
+    else if (def.tool && def.tier) {
+      // Say why nothing dropped, each message once a session: no tool of the kind, or one too weak.
+      const t = heldTool();
+      const msg = t && t.type === def.tool ? `This needs a better ${def.tool}.` : `This needs a ${def.tool}.`;
+      if (!harvestHints.has(msg)) { harvestHints.add(msg); ui.toast(msg); }
+    }
     player.exhaustion += 0.005;
     if (def.hardness > 0) useTool();
   }
@@ -751,34 +764,68 @@ function updateUse(dt, hit) {
   if (eating || !mouse.right || mouse.useBlocked || mouse.placeCd > 0 || !hit || !hit.block) return;
 
   mouse.placeCd = 0.22;
-  if (!s || !isBlockId(s.id)) return;
-  const id = s.id;
-  const b = hit.block;
-  let p = b.hit.map((v, i) => v + b.normal[i]);
-  if (REPLACEABLE[b.id] && !isWater(b.id)) p = b.hit;
-  const cur = world.getBlock(...p);
-  if (!REPLACEABLE[cur]) return;
+  if (s && isBlockId(s.id) && placeBlock(hit.block, s.id) && player.survival) { inv.takeOne(selected); ui.renderHotbar(); }
+}
+
+// Where and as what a held block goes when placed against the block hit (a raycast result):
+// { p, id, def } or null. Slabs go in the top or bottom half, and one slab on the other half of
+// the same kind of slab makes the full block; stairs face away from the player.
+function placement(b, id) {
   let def = BLOCKS[id];
+  // A slab onto the inner face of the same kind of slab fills that block.
+  const hitDef = BLOCKS[b.id];
+  if (def.shape === 'slab' && hitDef.shape === 'slab' && hitDef.base === def.base && b.normal[1] === (hitDef.half === 'bottom' ? 1 : -1)) {
+    return { p: b.hit, id: def.base, def: BLOCKS[def.base], merge: true };
+  }
+  let p = b.hit.map((v, i) => v + b.normal[i]);
+  if (REPLACEABLE[b.id] && !isFluid(b.id)) p = b.hit;
+  const cur = world.getBlock(...p);
   let placeId = id;
+  if (def.shape === 'slab') {
+    // Top half when clicking a block's underside or the upper half of its side.
+    const up = b.normal[1] < 0 || (b.normal[1] === 0 && b.point && b.point[1] - b.hit[1] > 0.5);
+    placeId = def.slabs[up ? 'top' : 'bottom'];
+    const curDef = BLOCKS[cur];
+    if (curDef.shape === 'slab' && curDef.base === def.base && curDef.half !== BLOCKS[placeId].half) {
+      return { p, id: def.base, def: BLOCKS[def.base], merge: true };
+    }
+    def = BLOCKS[placeId];
+  } else if (def.shape === 'stairs') {
+    const [lx, , lz] = player.look();
+    placeId = def.stairs[facingFromLook(lx, lz)];
+    def = BLOCKS[placeId];
+  }
+  if (!REPLACEABLE[cur]) return null;
   // A torch goes on the side of a block too (not on the underside).
   if (id === B.TORCH && p !== b.hit && b.normal[1] === 0) {
-    if (!SOLID[b.id]) return;
+    if (!solidFace(b.id, faceOf(b.normal))) return null;
     placeId = wallTorchFacing(-b.normal[0], -b.normal[2]);
     def = BLOCKS[placeId];
-  } else if (id === B.TORCH && p !== b.hit && b.normal[1] < 0) return;
+  } else if (id === B.TORCH && p !== b.hit && b.normal[1] < 0) return null;
+  return { p, id: placeId, def };
+}
+
+/** Places block `id` against the block hit (a raycast result); returns whether it did. */
+function placeBlock(b, id) {
+  const pl = placement(b, id);
+  if (!pl) return false;
+  const { p, def } = pl;
   if (def.solid) {
-    if (player.overlapsBlock(...p)) return;
-    if (entities.mobs.some((m) => m.overlapsBlock(...p))) return;
+    const boxes = blockBoxes(pl.id);
+    if (player.overlapsBlock(...p, boxes)) return false;
+    if (entities.mobs.some((m) => m.overlapsBlock(...p, boxes))) return false;
   }
   if (def.support) {
     const below = world.getBlock(p[0], p[1] - 1, p[2]);
-    if (!SOLID[below]) return;
-    if (def.shape === 'cross' && ![B.GRASS, B.DIRT, B.SNOW, B.SAND, B.RED_SAND].includes(below)) return;
+    // It stands on a block whose top is whole (not on a bottom slab or the low side of stairs).
+    if (!solidFace(below, 2)) return false;
+    if (def.shape === 'cross' && ![B.GRASS, B.DIRT, B.SNOW, B.SAND, B.RED_SAND, B.COARSE_DIRT, B.MUD, B.MOSS, B.BLACK_SAND].includes(below)) return false;
   }
-  if (!world.setBlock(...p, placeId)) return;
-  emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: placeId });
+  if (def.hang && !hangsFrom(world.getBlock(p[0], p[1] + 1, p[2]))) return false;
+  if (!world.setBlock(...p, pl.id)) return false;
+  emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id });
   audio.play('place', { mat: def.sound, pos: p });
-  if (player.survival) { inv.takeOne(selected); ui.renderHotbar(); }
+  return true;
 }
 
 function pickBlock() {
@@ -787,6 +834,8 @@ function pickBlock() {
   let id = h.block.id;
   if (id === B.GRASS || id === B.SNOW) id = player.survival ? B.DIRT : id;
   if (isTorch(id)) id = B.TORCH;
+  // A top slab or turned stairs: the item they drop.
+  if (BLOCKS[id].base !== undefined && isBlockId(BLOCKS[id].drop)) id = BLOCKS[id].drop;
   const at = inv.slots.findIndex((s, i) => i < 9 && s && s.id === id);
   if (at >= 0) selectSlot(at);
   else if (!player.survival) { inv.slots[selected] = { id, count: 64 }; selectSlot(selected); }
@@ -863,10 +912,12 @@ function crackMesh(hit, progress) {
   const e = 0.004;
   const out = [];
   const l = world.getLight(x + hit.normal[0], y + hit.normal[1], z + hit.normal[2]);
+  // Around the box aimed at, for blocks smaller than a cube.
+  const [lo, hi] = hit.box || [[0, 0, 0], [1, 1, 1]];
   for (const f of FACES) {
     for (const k of [0, 1, 2, 0, 2, 3]) {
       const c = f.c[k];
-      out.push(x + (c[0] ? 1 + e : -e), y + (c[1] ? 1 + e : -e), z + (c[2] ? 1 + e : -e),
+      out.push(x + (c[0] ? hi[0] + e : lo[0] - e), y + (c[1] ? hi[1] + e : lo[1] - e), z + (c[2] ? hi[2] + e : lo[2] - e),
         tileU(tile, c[3] ? 15.99 : 0.01), tileV(tile, c[4] ? 15.99 : 0.01),
         f.s, Math.max(0.6, l.sky / 15), l.block / 15, 6);
     }
@@ -946,6 +997,7 @@ function frame(now) {
       updateUse(dt, hit);
     } else { mining.key = null; mining.progress = 0; }
     world.tick(dt);
+    world.randomTicks(dt, Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4, Math.random);
     entities.update(dt, { day: sk.day, mode: player.mode, peaceful: difficulty === 'peaceful', mobDamage: DIFFICULTIES[difficulty].mobDamage });
     weather.update(dt, player.eye());
   } else if (state !== 'menu') hit = lookHit();
@@ -961,6 +1013,7 @@ function frame(now) {
   // HUD
   ui.renderStats();
   $('water-overlay').classList.toggle('on', player.headInWater);
+  $('lava-overlay').classList.toggle('on', player.headInLava);
 
   // Render
   renderer.resize();
@@ -970,6 +1023,9 @@ function frame(now) {
   if (player.headInWater) {
     sky = mix(sky, [0.05, 0.18, 0.45], 0.85).map((v) => v * (0.3 + 0.7 * sk.skyMul));
     fog = [1, 26];
+  } else if (player.headInLava) {
+    sky = [0.85, 0.3, 0.05];
+    fog = [0.2, 5];
   }
   heightCacheAge += dt;
   if (heightCacheAge > 1) { heightCache = new Map(); heightCacheAge = 0; }
@@ -1060,5 +1116,5 @@ window.game = {
   get state() { return state; }, get ready() { return ready; },
   get difficulty() { return difficulty; },
   setTime: (t) => { timeOfDay = t; },
-  breakBlock, placeAtSpawn, spawnAt,
+  breakBlock, placeAtSpawn, spawnAt, placeBlock, pickBlock, lookHit,
 };
