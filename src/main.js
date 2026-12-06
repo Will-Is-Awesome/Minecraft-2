@@ -151,6 +151,8 @@ function writeSave() {
       format: worlds.FORMAT, seed, spawn, mode: player.mode, difficulty, inv: inv.serialize(), selected, time: timeOfDay, weather: weather.serialize(),
       // The inventory's crafting grid, and a stack held on the cursor, so nothing is lost if the page closes.
       seen: [...inv.seen], grid: ui.grid.serialize(), ...(ui.cursor ? { cursor: { ...ui.cursor } } : {}),
+      // What sits in an open crafting table's grid (the table keeps nothing): given back on load.
+      ...(ui.tableGrid.isEmpty() ? {} : { spill: ui.tableGrid.serialize().filter(Boolean) }),
       player: {
         x: player.pos[0], y: player.pos[1], z: player.pos[2], yaw: player.yaw, pitch: player.pitch, fly: player.fly,
         health: player.health, hunger: player.hunger, saturation: player.saturation, air: player.air,
@@ -172,8 +174,8 @@ function writeSave() {
   }
 }
 setInterval(writeSave, 15000);
-// Closing the page: what sits in the crafting grid or on the cursor goes back into the inventory
-// where it fits; the rest is saved where it is (save.grid, save.cursor).
+// Closing the page: what sits in a crafting grid or on the cursor goes back into the inventory
+// where it fits; the rest is saved where it is (save.grid, save.cursor, save.spill).
 window.addEventListener('beforeunload', () => { if (saving) ui.stow(); writeSave(); });
 
 // ---------- Chunk streaming ----------
@@ -314,7 +316,7 @@ function updateChunks(budgetMs) {
 
 // ---------- UI ----------
 const ui = new UI(atlas, {
-  inv, player,
+  inv, player, world,
   getSelected: () => selected,
   setSelected: (i) => { selected = i; ui.renderHotbar(); },
   mode: () => player.mode,
@@ -322,11 +324,12 @@ const ui = new UI(atlas, {
   dropAtFeet: (id, count, dur) => dropAtFeet(id, count, dur),
   sound: (n) => audio.play(n),
 });
-// The crafting grid and cursor as saved: unknown items are dropped; a saved cursor stack goes back
-// into the inventory, else into the grid, else at the player's feet.
+// The crafting grid and cursor as saved: unknown items are dropped; a saved cursor stack, and what
+// was in an open crafting table (save.spill), go back into the inventory, else into the grid, else
+// at the player's feet.
 ui.grid.load(save?.grid);
-{
-  const held = loadStack(save?.cursor);
+for (const s of [save?.cursor, ...(Array.isArray(save?.spill) ? save.spill : [])]) {
+  const held = loadStack(s);
   if (held) {
     held.count = inv.add(held.id, held.count, held.dur);
     const free = ui.grid.cells.indexOf(null);
@@ -348,6 +351,8 @@ world.onBlockBroken = (x, y, z, id) => {
 // A furnace or chest went (broken, or replaced by a mod): what it held drops where it stood, in any mode.
 world.onDataRemoved = (x, y, z, stacks) => {
   for (const s of stacks) entities.spawnItem(s.id, s.count, x + 0.5, y + 0.3, z + 0.5, s.dur);
+  // Its screen, if open, closes now: what it showed has just dropped.
+  if (ui.open && ui.open.pos.join() === `${x},${y},${z}`) ui.checkScreen();
 };
 player.onHurt = () => {
   audio.play('hurt');
@@ -357,7 +362,7 @@ player.onHurt = () => {
   setTimeout(() => el.classList.remove('on'), 120);
 };
 player.onDeath = () => {
-  if (!$('inventory').hidden) ui.closeInventory();
+  if (ui.screen) ui.closeScreen();
   state = 'dead';
   document.exitPointerLock();
   $('death-title').textContent = player.deathCause === 'lava' ? 'You burned' : 'You fell';
@@ -437,6 +442,7 @@ function renderControlsHelp() {
     [k('sneak'), 'sneak'],
     ['Left click', 'mine / attack'],
     ['Right click', 'place / eat'],
+    ['Right click', 'open tables, furnaces and chests'],
     [k('inventory'), 'inventory & crafting'],
     [k('drop'), 'drop item'],
     ['1–9', 'select · wheel too'],
@@ -559,7 +565,7 @@ $('play').addEventListener('click', () => { if (ready) lock(); });
 
 // Save and quit to the title screen: save, then start the page afresh (boot.js shows the title).
 $('save-quit').addEventListener('click', () => {
-  if (!$('inventory').hidden) ui.closeInventory();
+  if (ui.screen) ui.closeScreen();
   ui.stow();
   writeSave();
   saving = false;
@@ -573,7 +579,7 @@ document.addEventListener('pointerlockchange', () => {
     state = 'playing';
     menu.hidden = true;
     showPanel('main-panel');
-    if (!$('inventory').hidden) ui.closeInventory();
+    if (ui.screen) ui.closeScreen();
   } else if (state === 'playing') {
     state = 'menu';
     menu.hidden = false;
@@ -608,7 +614,7 @@ function selectSlot(i) {
 
 window.addEventListener('keydown', (e) => {
   if (state === 'inventory') {
-    if (bound(e.code, 'inventory') || e.code === 'Escape') { e.preventDefault(); ui.closeInventory(); lock(); }
+    if (bound(e.code, 'inventory') || e.code === 'Escape') { e.preventDefault(); ui.closeScreen(); lock(); }
     return;
   }
   if (state !== 'playing') return;
@@ -637,14 +643,36 @@ window.addEventListener('keydown', (e) => {
       ui.renderHotbar();
     }
   }
-  if (bound(e.code, 'inventory')) {
-    state = 'inventory';
-    keys.clear();
-    mouse.left = mouse.right = false;
-    ui.openInventory();
-    document.exitPointerLock();
-  }
+  if (bound(e.code, 'inventory')) openScreen('inventory');
 });
+
+// The inventory, or the screen of a crafting table, furnace or chest at pos. The game keeps running
+// behind it (state 'inventory').
+function openScreen(kind, pos) {
+  if (!ready || player.dead || state === 'dead') return false;
+  if (!ui.openScreen(kind, pos)) return false;
+  state = 'inventory';
+  keys.clear();
+  mouse.left = mouse.right = false;
+  menu.hidden = true;
+  document.exitPointerLock();
+  return true;
+}
+// Right-clicking a block with a screen opens it, unless sneaking (then the held block is placed).
+const opensScreen = (b) => Boolean(b && BLOCKS[b.id].use) && !sneaking();
+function openBlock(x, y, z) {
+  const use = BLOCKS[world.getBlock(x, y, z)].use;
+  return Boolean(use) && openScreen(use, [x, y, z]);
+}
+// A block screen that closed by itself (its block went, or the player got too far): back to play,
+// or to the menu if the pointer cannot be locked without a click.
+ui.onAutoClose = () => {
+  if (state !== 'inventory') return;
+  state = 'menu';
+  menu.hidden = false;
+  $('play').textContent = 'Resume';
+  lock();
+};
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
 
@@ -657,7 +685,14 @@ document.addEventListener('mousemove', (e) => {
 canvas.addEventListener('mousedown', (e) => {
   if (state !== 'playing') return;
   if (e.button === 0) { mouse.left = true; tryAttack(); }
-  if (e.button === 2) { mouse.right = true; mouse.placeCd = 0; mouse.useBlocked = fireUseItem(); }
+  if (e.button === 2) {
+    mouse.right = true; mouse.placeCd = 0; mouse.useBlocked = fireUseItem();
+    // After mods have had their say: a crafting table, furnace or chest opens.
+    if (!mouse.useBlocked) {
+      const h = lookHit();
+      if (h && opensScreen(h.block)) openBlock(...h.block.hit);
+    }
+  }
   if (e.button === 1) { e.preventDefault(); pickBlock(); }
 });
 window.addEventListener('mouseup', (e) => {
@@ -797,6 +832,7 @@ function updateUse(dt, hit) {
   $('eat-bar').hidden = !eating;
   if (eating) $('eat-bar').firstElementChild.style.width = Math.min(100, (eatTimer / 1.4) * 100) + '%';
   if (eating || !mouse.right || mouse.useBlocked || mouse.placeCd > 0 || !hit || !hit.block) return;
+  if (opensScreen(hit.block)) return; // a held right-click does not build onto a table, furnace or chest
 
   mouse.placeCd = 0.22;
   if (s && isBlockId(s.id) && placeBlock(hit.block, s.id) && player.survival) { inv.takeOne(selected); ui.renderHotbar(); }
@@ -1039,6 +1075,7 @@ function frame(now) {
     } else { mining.key = null; mining.progress = 0; }
     world.tick(dt);
     world.tickFurnaces(dt);
+    if (ui.open) ui.tickScreen();
     world.randomTicks(dt, Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4, Math.random);
     entities.update(dt, { day: sk.day, mode: player.mode, peaceful: difficulty === 'peaceful', mobDamage: DIFFICULTIES[difficulty].mobDamage });
     weather.update(dt, player.eye());
@@ -1159,4 +1196,5 @@ window.game = {
   get difficulty() { return difficulty; },
   setTime: (t) => { timeOfDay = t; },
   breakBlock, placeAtSpawn, spawnAt, placeBlock, pickBlock, lookHit,
+  openBlock: (x, y, z) => openBlock(x, y, z),
 };

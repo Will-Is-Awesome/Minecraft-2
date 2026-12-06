@@ -164,6 +164,38 @@
       <p class="note">Click to pick up / place · right-click to split · <kbd>Shift</kbd>-click to move · <kbd>E</kbd> to close</p>
     </div>
   </div>
+  <div id="block-screen" class="overlay" hidden>
+    <div class="panel" id="bs-panel">
+      <div class="inv-cols">
+        <div>
+          <h2 id="bs-title"></h2>
+          <div id="bs-table" class="craft-row" hidden>
+            <div id="bs-grid" class="slots craft-grid"></div>
+            <span class="craft-arrow" aria-hidden="true">→</span>
+            <div id="bs-out" class="slots craft-out"></div>
+          </div>
+          <div id="bs-furnace" class="furnace-row" hidden>
+            <div class="furnace-in">
+              <div id="fu-input" class="slots one"></div>
+              <div id="fu-flame" class="flame" aria-hidden="true"><i></i></div>
+              <div id="fu-fuel" class="slots one"></div>
+            </div>
+            <div id="fu-arrow" class="smelt-arrow" aria-hidden="true"><i></i></div>
+            <div id="fu-out" class="slots craft-out"></div>
+          </div>
+          <div id="bs-chest" class="slots" hidden></div>
+          <div id="bs-inv" class="slots bs-inv"></div>
+          <div id="bs-hotbar" class="slots hotrow"></div>
+        </div>
+        <div id="bs-book" hidden>
+          <h3 class="book-title">Recipe book</h3>
+          <div id="bs-recipes"></div>
+          <p class="note">Click a recipe to lay it out · <kbd>Shift</kbd>-click to craft all</p>
+        </div>
+      </div>
+      <p class="note">Click to pick up / place · right-click to split · <kbd>Shift</kbd>-click to move · <kbd>E</kbd> to close</p>
+    </div>
+  </div>
   <div id="cursor-item"></div>
 
   <div id="death" class="overlay" hidden>

@@ -119,6 +119,21 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 2p
 .slots.craft-out { grid-template-columns: 46px; }
 .slots.craft-out .slot { width: 56px; height: 56px; }
 .craft-arrow { font-size: 22px; color: var(--muted); }
+/* Table, furnace and chest screens */
+#bs-panel.narrow { width: min(580px, calc(94vw / var(--ui))); }
+#bs-panel.narrow .inv-cols { grid-template-columns: auto; justify-content: center; }
+#bs-panel.narrow > .note { text-align: center; }
+#bs-recipes .recipes { max-height: 44vh; }
+.slots.bs-inv { margin-top: 18px; }
+.slots.one { grid-template-columns: 46px; }
+.furnace-row { display: flex; align-items: center; gap: 22px; padding-left: 92px; }
+.furnace-in { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.flame { position: relative; width: 26px; height: 30px; background: rgba(255, 255, 255, .08);
+  clip-path: polygon(50% 0, 64% 22%, 82% 34%, 96% 62%, 88% 88%, 68% 100%, 32% 100%, 12% 88%, 4% 62%, 18% 36%, 34% 26%); }
+.flame i { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: linear-gradient(0deg, #ff6a1a, #ffb42e 60%, #ffe27a); }
+.smelt-arrow { position: relative; width: 52px; height: 26px; background: rgba(255, 255, 255, .1);
+  clip-path: polygon(0 32%, 62% 32%, 62% 0, 100% 50%, 62% 100%, 62% 68%, 0 68%); }
+.smelt-arrow i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #e8e4da; }
 .book-title { margin: 0 0 8px; font: 400 16px/1.2 var(--serif); color: var(--muted); }
 .book-search { margin-bottom: 8px; }
 .recipes { display: flex; flex-direction: column; gap: 3px; max-height: 34vh; overflow-y: auto; padding-right: 4px; }

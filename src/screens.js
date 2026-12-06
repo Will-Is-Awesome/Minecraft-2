@@ -1,7 +1,7 @@
 // Slot rules and crafting logic shared by the inventory, crafting table, furnace and chest
 // screens. No DOM here: ui.js draws the screens on top of these.
 import { itemDef, ITEMS, isKnownItem, matches } from './items.js';
-import { matchGrid, recipeMatches, recipeSize, isBulk } from './recipes.js';
+import { matchGrid, recipeMatches, recipeSize, isBulk, smeltResult, fuelTime } from './recipes.js';
 
 const maxStack = (id) => itemDef(id).stack;
 /** A new stack of an item; a tool comes at full durability. */
@@ -42,6 +42,7 @@ export class CraftGrid {
       c.count--;
       if (c.count <= 0) this.cells[i] = null;
     });
+    if (this.isEmpty()) this.chosen = null;
     return makeStack(res.out[0], res.out[1]);
   }
 
@@ -106,6 +107,7 @@ export class CraftGrid {
 
   /** Empty the grid into inv; returns the stacks that did not fit. */
   returnTo(inv) {
+    this.chosen = null;
     const left = [];
     this.cells.forEach((c, i) => {
       if (!c) return;
@@ -123,6 +125,7 @@ export class CraftGrid {
   /** Restore saved cells, dropping items that no longer exist. */
   load(saved) {
     this.cells.fill(null);
+    this.chosen = null;
     if (!Array.isArray(saved)) return;
     for (let i = 0; i < this.cells.length && i < saved.length; i++) this.cells[i] = loadStack(saved[i]);
   }
@@ -249,4 +252,42 @@ export function quickMove(ref, targets) {
   if (ref.takeOnly) return;
   if (left <= 0) ref.set(null);
   else if (left !== s.count) { s.count = left; ref.set(s); }
+}
+
+// ---------- furnace and chest slots ----------
+/** Slot refs for the stacks of an array (the inventory's slots, a chest's), from index `from` to `to`. */
+export function slotRefs(arr, from = 0, to = arr.length) {
+  const out = [];
+  for (let i = from; i < to; i++) out.push({ get: () => arr[i], set: (s) => { arr[i] = s; } });
+  return out;
+}
+
+/** The chest's 27 slots as refs. */
+export const chestSlots = (c) => slotRefs(c.slots);
+
+/**
+ * A furnace's slots as refs: the input takes anything (a different item starts the cooking
+ * over), the fuel only fuels, and the output only gives.
+ */
+export function furnaceSlots(f) {
+  return {
+    input: {
+      get: () => f.input,
+      set: (s) => { if (!s || !f.input || s.id !== f.input.id) f.cook = 0; f.input = s; },
+    },
+    fuel: { get: () => f.fuel, set: (s) => { f.fuel = s; }, accepts: (s) => fuelTime(s.id) > 0 },
+    output: { takeOnly: true, get: () => f.output, set: (s) => { f.output = s; } },
+  };
+}
+
+/**
+ * Where shift-click sends a stack from the inventory into a furnace: something that smelts to the
+ * input while the input can take it, else a fuel to the fuel slot, else nowhere.
+ */
+export function furnaceTargets(s, slots) {
+  if (!s) return [];
+  const inp = slots.input.get();
+  if (smeltResult(s.id) && (!inp || (inp.id === s.id && inp.count < maxStack(s.id)))) return [slots.input];
+  if (fuelTime(s.id) > 0) return [slots.fuel];
+  return [];
 }

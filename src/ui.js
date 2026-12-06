@@ -1,10 +1,13 @@
-// HUD (hotbar, hearts, hunger, air) and the inventory / crafting screen.
+// HUD (hotbar, hearts, hunger, air), the inventory / crafting screen, and the crafting table,
+// furnace and chest screens.
 import { itemIcon, hudIcon } from './textures.js';
 import { itemDef, ITEMS, creativeItems, ingredientIcon, ingredientLabel, matches } from './items.js';
-import { RECIPES, needsTable, isBulk, discovered } from './recipes.js';
-import { CraftGrid, clickSlot, quickMove, canMake, makeStack } from './screens.js';
+import { RECIPES, needsTable, isBulk, discovered, SMELT_SECONDS } from './recipes.js';
+import { CraftGrid, clickSlot, quickMove, canMake, makeStack, furnaceSlots, furnaceTargets, chestSlots } from './screens.js';
+import { BLOCKS } from './blocks.js';
 
 const $ = (id) => document.getElementById(id);
+const SCREEN_TITLES = { table: 'Crafting Table', furnace: 'Furnace', chest: 'Chest' };
 
 // Creative palette tabs: [category, label]. 'all' shows everything.
 const PALETTE_TABS = [['all', 'All'], ['natural', 'Natural'], ['stone', 'Stone'], ['wood', 'Wood'], ['ores', 'Ores'],
@@ -13,7 +16,10 @@ const PALETTE_TABS = [['all', 'All'], ['natural', 'Natural'], ['stone', 'Stone']
 export class UI {
   constructor(atlas, game) {
     this.atlas = atlas;
-    this.game = game; // { inv, player, getSelected, setSelected, mode(), dropItem(id,count,dur), dropAtFeet(id,count,dur), sound(name) }
+    this.game = game; // { inv, player, world, getSelected, setSelected, mode(), dropItem(id,count,dur), dropAtFeet(id,count,dur), sound(name) }
+    this.screen = null; // null | 'inventory' | 'table' | 'furnace' | 'chest'
+    this.open = null;   // the open table, furnace or chest: { kind, pos: [x, y, z], data }
+    this.onAutoClose = null; // called when a screen closes by itself (block gone, player too far)
     this.cursor = null; // stack held by the mouse in the inventory
     this.cursorEl = $('cursor-item');
     this.hotbarEl = $('hotbar');
@@ -27,6 +33,12 @@ export class UI {
     this.grid = new CraftGrid(2);
     this.book = new RecipeBook(this, $('recipes'), {
       grid: this.grid, searchId: 'recipe-search',
+      onChange: () => { this.afterChange(); },
+    });
+    // The crafting table's 3×3 grid (not saved: closing the screen returns its items).
+    this.tableGrid = new CraftGrid(3);
+    this.tableBook = new RecipeBook(this, $('bs-recipes'), {
+      grid: this.tableGrid, table: true, searchId: 'table-recipe-search',
       onChange: () => { this.afterChange(); },
     });
   }
@@ -117,30 +129,37 @@ export class UI {
 
   // ---------- Inventory screen ----------
   openInventory() {
+    if (this.screen && this.screen !== 'inventory') this.closeScreen();
+    this.screen = 'inventory';
     $('inventory').hidden = false;
     this.renderInventory();
   }
 
-  /** Put the cursor and the crafting grid back into the inventory; what does not fit stays where it is. */
+  /**
+   * Put the cursor and both crafting grids (the inventory's and the table's) back into the
+   * inventory; what does not fit stays where it is.
+   */
   stow() {
     const inv = this.game.inv;
     if (this.cursor) {
       const left = inv.add(this.cursor.id, this.cursor.count, this.cursor.dur);
       this.cursor = left > 0 ? { ...this.cursor, count: left } : null;
     }
-    this.grid.cells.forEach((c, i) => {
-      if (!c) return;
-      const left = inv.add(c.id, c.count, c.dur);
-      this.grid.cells[i] = left > 0 ? { ...c, count: left } : null;
-    });
+    for (const grid of [this.grid, this.tableGrid]) {
+      grid.cells.forEach((c, i) => {
+        if (!c) return;
+        const left = inv.add(c.id, c.count, c.dur);
+        grid.cells[i] = left > 0 ? { ...c, count: left } : null;
+      });
+    }
   }
 
-  /** Return the cursor and grid to the inventory, dropping what does not fit at the player's feet. */
+  /** Return the cursor and grids to the inventory, dropping what does not fit at the player's feet. */
   returnAll() {
     this.stow();
-    const left = [this.cursor, ...this.grid.cells].filter(Boolean);
+    const left = [this.cursor, ...this.grid.cells, ...this.tableGrid.cells].filter(Boolean);
     this.cursor = null;
-    this.grid.cells.fill(null);
+    for (const grid of [this.grid, this.tableGrid]) { grid.cells.fill(null); grid.chosen = null; }
     for (const s of left) this.game.dropAtFeet(s.id, s.count, s.dur);
     this.renderCursor();
   }
@@ -150,7 +169,79 @@ export class UI {
     $('palette-search').blur();
     this.book.blur();
     this.returnAll();
+    if (this.screen === 'inventory') this.screen = null;
     this.renderHotbar();
+  }
+
+  // ---------- Any screen ----------
+  /**
+   * Open a screen: 'inventory', or 'table', 'furnace' or 'chest' for the block at pos. Returns
+   * whether it opened (a furnace or chest needs its block there, in a loaded chunk).
+   */
+  openScreen(kind, pos) {
+    if (kind === 'inventory') { this.openInventory(); return true; }
+    if (!SCREEN_TITLES[kind] || !pos) return false;
+    const [x, y, z] = pos;
+    if (BLOCKS[this.game.world.getBlock(x, y, z)].use !== kind) return false;
+    const data = kind === 'table' ? null : this.game.world.dataAt(x, y, z);
+    if (kind !== 'table' && !data) return false;
+    if (this.screen) this.closeScreen();
+    this.screen = kind;
+    this.open = { kind, pos: [x, y, z], data, key: '' };
+    $('block-screen').hidden = false;
+    this.renderBlockScreen();
+    return true;
+  }
+
+  /** Close whichever screen is open, returning the cursor and any crafting grid to the inventory. */
+  closeScreen() {
+    if (this.screen === 'inventory') { this.closeInventory(); return; }
+    if (!this.screen) return;
+    $('block-screen').hidden = true;
+    this.tableBook.blur();
+    this.screen = null;
+    this.open = null;
+    this.returnAll();
+    this.renderHotbar();
+  }
+
+  /**
+   * Is the open table, furnace or chest still there and in reach? Its block must still be one of
+   * its kind (a furnace lighting up or going out is), holding the same contents, and the player
+   * within 6 blocks of it.
+   */
+  screenValid() {
+    const o = this.open;
+    if (!o) return true;
+    const { world, player } = this.game;
+    const [x, y, z] = o.pos;
+    if (BLOCKS[world.getBlock(x, y, z)].use !== o.kind) return false;
+    if (o.data && world.data.get(x, y, z) !== o.data) return false;
+    const p = player.pos;
+    return Math.hypot(p[0] - (x + 0.5), p[1] - (y + 0.5), p[2] - (z + 0.5)) <= 6;
+  }
+
+  /** Close the open block screen if it is no longer valid; returns whether it is still open. */
+  checkScreen() {
+    if (!this.open || this.screenValid()) return true;
+    this.closeScreen();
+    if (this.onAutoClose) this.onAutoClose();
+    return false;
+  }
+
+  /** Every frame a block screen is open: close it when it goes, and keep the furnace's display live. */
+  tickScreen() {
+    if (!this.checkScreen() || this.open.kind !== 'furnace') return;
+    const f = this.open.data;
+    const key = [f.input, f.fuel, f.output].map((s) => (s ? s.id + ':' + s.count : '-')).join('|');
+    if (key !== this.open.key) this.renderBlockScreen();
+    else this.renderFurnaceProgress();
+  }
+
+  /** Redraw whichever screen is open. */
+  render() {
+    if (this.open) this.renderBlockScreen();
+    else this.renderInventory();
   }
 
   renderCursor() {
@@ -191,6 +282,7 @@ export class UI {
     if (s) el.title = itemDef(s.id).name;
     el.addEventListener('mousedown', (e) => {
       e.preventDefault();
+      if (!this.checkScreen()) return; // its block went since the last frame
       const right = e.button === 2;
       if (e.shiftKey && !right && shift) {
         if (typeof shift === 'function') shift();
@@ -208,7 +300,7 @@ export class UI {
     inv.noteHeld();
     if (this.cursor) inv.seen.add(this.cursor.id);
     if (sound) this.game.sound(sound);
-    this.renderInventory();
+    this.render();
     this.renderHotbar();
   }
 
@@ -266,6 +358,58 @@ export class UI {
       this.book.render();
     }
     this.renderCursor();
+  }
+
+  // ---------- Table, furnace and chest ----------
+  renderBlockScreen() {
+    const o = this.open;
+    if (!o) return;
+    const { kind, data } = o;
+    $('bs-title').textContent = SCREEN_TITLES[kind];
+    $('bs-panel').classList.toggle('wide', kind === 'table');
+    $('bs-panel').classList.toggle('narrow', kind !== 'table');
+    $('bs-table').hidden = kind !== 'table';
+    $('bs-book').hidden = kind !== 'table';
+    $('bs-furnace').hidden = kind !== 'furnace';
+    $('bs-chest').hidden = kind !== 'chest';
+    const main = this.invRefs(9, 36), hot = this.invRefs(0, 9), all = [...main, ...hot];
+    // What shift-click on one of the player's slots does.
+    let shiftMain = hot, shiftHot = main;
+    if (kind === 'table') {
+      this.renderGrid($('bs-grid'), $('bs-out'), this.tableGrid);
+      this.tableBook.render();
+    } else if (kind === 'furnace') {
+      const slots = furnaceSlots(data);
+      o.key = [data.input, data.fuel, data.output].map((s) => (s ? s.id + ':' + s.count : '-')).join('|');
+      for (const [name, el] of [['input', 'fu-input'], ['fuel', 'fu-fuel'], ['output', 'fu-out']]) {
+        const slot = this.refSlotEl(slots[name], all);
+        if (name === 'output') slot.classList.add('out');
+        $(el).replaceChildren(slot);
+      }
+      this.renderFurnaceProgress();
+      shiftMain = shiftHot = (ref) => () => quickMove(ref, furnaceTargets(ref.get(), slots));
+    } else {
+      const slots = chestSlots(data);
+      $('bs-chest').replaceChildren(...slots.map((ref) => this.refSlotEl(ref, all)));
+      shiftMain = shiftHot = slots;
+    }
+    const shift = (s, ref) => (typeof s === 'function' ? s(ref) : s);
+    $('bs-inv').replaceChildren(...main.map((ref) => this.refSlotEl(ref, shift(shiftMain, ref))));
+    $('bs-hotbar').replaceChildren(...hot.map((ref, i) => {
+      const el = this.refSlotEl(ref, shift(shiftHot, ref));
+      if (i === this.game.getSelected()) el.classList.add('selected');
+      return el;
+    }));
+    this.renderCursor();
+  }
+
+  /** The furnace's flame (fuel left in what is burning) and arrow (progress of the current item). */
+  renderFurnaceProgress() {
+    const f = this.open.data;
+    const burn = f.burnMax > 0 ? Math.min(1, f.burn / f.burnMax) : 0;
+    const cook = Math.min(1, f.cook / SMELT_SECONDS);
+    $('fu-flame').firstElementChild.style.height = (burn * 100).toFixed(1) + '%';
+    $('fu-arrow').firstElementChild.style.width = (cook * 100).toFixed(1) + '%';
   }
 
   /** Draw a crafting grid and its output slot. Shift-click moves a cell to the inventory, or crafts all. */

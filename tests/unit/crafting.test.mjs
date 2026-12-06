@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { B } from '../../src/blocks.js';
 import { I, ITEMS, Inventory } from '../../src/items.js';
 import { RECIPES } from '../../src/recipes.js';
-import { CraftGrid, clickSlot, quickMove } from '../../src/screens.js';
+import { CraftGrid, clickSlot, quickMove, furnaceSlots, furnaceTargets, chestSlots, slotRefs } from '../../src/screens.js';
 
 const find = (id) => RECIPES.find((r) => r.out[0] === id);
 const P = B.PLANKS, S = I.STICK;
@@ -266,4 +266,118 @@ test('unknown item ids in a saved grid are dropped', () => {
   const g = new CraftGrid(2);
   g.load([{ id: 99999, count: 3 }, { id: P, count: 2 }, { id: 0, count: 1 }, { id: S, count: 1 }, { id: P, count: 1 }]);
   assert.deepEqual(g.cells, [null, { id: P, count: 2 }, null, { id: S, count: 1 }]);
+});
+
+test('a recipe chosen from the book is forgotten once the grid is emptied', () => {
+  // A mod recipe with the same layout as Planks: chosen from the book it wins, but once the grid
+  // is emptied the same items laid by hand make the ordinary first match again.
+  const mine = { out: [B.STONE, 1], in: [[B.LOG, 1]], mod: 'test' };
+  RECIPES.push(mine);
+  try {
+    const inv = new Inventory();
+    inv.add(B.LOG, 5);
+    const g = new CraftGrid(2);
+    // Emptied with returnTo.
+    assert.equal(g.fill(mine, inv), true);
+    assert.equal(g.result()?.recipe, mine);
+    g.returnTo(inv);
+    assert.equal(g.chosen, null, 'returnTo clears the choice');
+    g.cells[0] = inv.take(B.LOG, 1);
+    assert.equal(g.result()?.recipe, find(P));
+    g.returnTo(inv);
+    // Emptied by taking the output until nothing is left.
+    assert.equal(g.fill(mine, inv), true);
+    g.cells.find(Boolean).count = 2;
+    inv.take(B.LOG, 1);
+    assert.deepEqual(g.take(), { id: B.STONE, count: 1 });
+    assert.equal(g.chosen, mine, 'still chosen while cells remain');
+    assert.deepEqual(g.take(), { id: B.STONE, count: 1 });
+    assert.equal(g.chosen, null, 'take clears the choice when the grid is left empty');
+    g.cells[3] = inv.take(B.LOG, 1);
+    assert.equal(g.result()?.recipe, find(P));
+    // load() starts afresh too.
+    g.returnTo(inv);
+    assert.equal(g.fill(mine, inv), true);
+    g.load([null, { id: B.LOG, count: 1 }, null, null]);
+    assert.equal(g.chosen, null, 'load clears the choice');
+    assert.equal(g.result()?.recipe, find(P));
+  } finally {
+    RECIPES.splice(RECIPES.indexOf(mine), 1);
+  }
+});
+
+const newFurnace = () => ({ type: 'furnace', input: null, fuel: null, output: null, burn: 0, burnMax: 0, cook: 0 });
+
+test('furnace slots: the fuel slot takes only fuels, the output only gives', () => {
+  const f = newFurnace();
+  const slots = furnaceSlots(f);
+  assert.deepEqual(clickSlot(slots.fuel, { id: B.STONE, count: 2 }, false), { id: B.STONE, count: 2 });
+  assert.equal(f.fuel, null);
+  assert.equal(clickSlot(slots.fuel, { id: I.COAL, count: 2 }, false), null);
+  assert.deepEqual(f.fuel, { id: I.COAL, count: 2 });
+  assert.equal(clickSlot(slots.input, { id: B.STONE, count: 2 }, false), null, 'the input takes anything');
+  assert.deepEqual(f.input, { id: B.STONE, count: 2 });
+  f.output = { id: I.IRON_INGOT, count: 3 };
+  assert.deepEqual(clickSlot(slots.output, { id: B.DIRT, count: 1 }, false), { id: B.DIRT, count: 1 });
+  assert.deepEqual(clickSlot(slots.output, null, false), { id: I.IRON_INGOT, count: 3 });
+  assert.equal(f.output, null);
+  // A different input starts the cooking over.
+  f.input = { id: I.RAW_IRON, count: 1 }; f.cook = 5;
+  clickSlot(slots.input, { id: I.RAW_GOLD, count: 1 }, false);
+  assert.equal(f.cook, 0);
+});
+
+test('furnace shift-click routing from the inventory', () => {
+  const route = (stack, f = newFurnace()) => {
+    const slots = furnaceSlots(f);
+    const from = slot({ ...stack });
+    quickMove(from, furnaceTargets(from.get(), slots));
+    return { f, left: from.get() };
+  };
+  // Coal with an empty input goes to the fuel slot.
+  let r = route({ id: I.COAL, count: 5 });
+  assert.deepEqual(r.f.fuel, { id: I.COAL, count: 5 });
+  assert.equal(r.f.input, null);
+  assert.equal(r.left, null);
+  // Raw iron goes to the input.
+  r = route({ id: I.RAW_IRON, count: 3 });
+  assert.deepEqual(r.f.input, { id: I.RAW_IRON, count: 3 });
+  assert.equal(r.f.fuel, null);
+  // Stone neither smelts nor burns: it stays.
+  r = route({ id: B.STONE, count: 7 });
+  assert.deepEqual(r.left, { id: B.STONE, count: 7 });
+  assert.equal(r.f.input, null);
+  assert.equal(r.f.fuel, null);
+  // A log smelts (to charcoal) and burns: input first, then fuel once the input holds something else.
+  r = route({ id: B.LOG, count: 4 });
+  assert.deepEqual(r.f.input, { id: B.LOG, count: 4 });
+  const f = newFurnace();
+  f.input = { id: I.RAW_IRON, count: 1 };
+  r = route({ id: B.LOG, count: 4 }, f);
+  assert.deepEqual(r.f.fuel, { id: B.LOG, count: 4 });
+  assert.deepEqual(r.f.input, { id: I.RAW_IRON, count: 1 });
+  // Raw iron onto raw iron merges.
+  r = route({ id: I.RAW_IRON, count: 2 }, f);
+  assert.deepEqual(r.f.input, { id: I.RAW_IRON, count: 3 });
+});
+
+test('chest shift-click moves both ways, merging first', () => {
+  const chest = { type: 'chest', slots: new Array(27).fill(null) };
+  const cs = chestSlots(chest);
+  const inv = new Inventory();
+  const is = slotRefs(inv.slots);
+  chest.slots[4] = { id: D, count: 60 };
+  inv.slots[10] = { id: D, count: 10 };
+  // Inventory → chest: tops up the 60 first, the rest in the first empty slot.
+  quickMove(is[10], cs);
+  assert.equal(inv.slots[10], null);
+  assert.deepEqual(chest.slots[4], { id: D, count: 64 });
+  assert.deepEqual(chest.slots[0], { id: D, count: 6 });
+  // Chest → inventory: merges onto what the inventory has.
+  inv.slots[20] = { id: D, count: 50 };
+  quickMove(cs[4], is);
+  assert.equal(chest.slots[4], null);
+  assert.deepEqual(inv.slots[20], { id: D, count: 64 });
+  assert.equal(inv.countOf(D), 64 + 50);
+  assert.equal(chest.slots.filter(Boolean).length, 1);
 });
