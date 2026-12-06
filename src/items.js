@@ -117,16 +117,56 @@ export function matches(ing, id) {
 }
 
 export class Inventory {
-  constructor(saved) {
+  /** saved: the slots from a save; seen: item ids ever held (save.seen), or none to seed it from the slots. */
+  constructor(saved, seen) {
     this.slots = new Array(36).fill(null);
     // Skip things that no longer exist (e.g. from a mod that was removed).
     if (saved) saved.forEach((s, i) => { if (s && i < 36 && isKnownItem(s.id)) this.slots[i] = { ...s }; });
+    // Every item id ever held, for recipe discovery. Saved separately as save.seen.
+    this.seen = new Set();
+    if (Array.isArray(seen)) for (const id of seen) { if (isKnownItem(id)) this.seen.add(id); }
+    this.noteHeld();
   }
 
   serialize() { return this.slots.map((s) => (s ? { ...s } : null)); }
 
-  // Adds items; returns how many did not fit.
+  /** Add everything the slots hold now to `seen`. */
+  noteHeld() { for (const s of this.slots) if (s) this.seen.add(s.id); }
+
+  /** How many of an item would fit. */
+  room(id) {
+    const stack = itemDef(id).stack;
+    let n = 0;
+    for (const s of this.slots) {
+      if (!s) n += stack;
+      else if (s.id === id && stack > 1) n += Math.max(0, stack - s.count);
+    }
+    return n;
+  }
+
+  /** Take up to n of one item (from the last slots first); returns the stack taken, a tool with its durability, or null. */
+  take(id, n) {
+    let got = 0, dur;
+    for (let i = 35; i >= 0 && got < n; i--) {
+      const s = this.slots[i];
+      if (s && s.id === id) {
+        const k = Math.min(n - got, s.count);
+        if (s.dur !== undefined) dur = s.dur;
+        s.count -= k; got += k;
+        if (s.count <= 0) this.slots[i] = null;
+      }
+    }
+    return got ? { id, count: got, ...(dur !== undefined ? { dur } : {}) } : null;
+  }
+
+  // Adds items; returns how many did not fit. An item that goes in is marked as seen.
   add(id, count, dur) {
+    const left = this.addTo(id, count, dur);
+    if (left < count) this.seen.add(id);
+    return left;
+  }
+
+  addTo(id, count, dur) {
     const stack = itemDef(id).stack;
     if (stack > 1) {
       for (let pass = 0; pass < 2 && count > 0; pass++) {
