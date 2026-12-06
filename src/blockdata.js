@@ -37,19 +37,26 @@ function canSmelt(f) {
   return r;
 }
 
-// One step of at most 1 s.
-function stepOnce(f, dt) {
-  const r = canSmelt(f);
-  if (r && f.burn <= 0 && f.fuel) {
-    const t = fuelTime(f.fuel.id);
-    if (t > 0) {
-      f.burn = f.burnMax = t;
-      if (--f.fuel.count <= 0) f.fuel = null;
-    }
+// Lights the next fuel item if the furnace is not burning and the fuel burns at all.
+function light(f) {
+  if (f.burn > 0 || !f.fuel) return;
+  const t = fuelTime(f.fuel.id);
+  if (t > 0) {
+    f.burn = f.burnMax = t;
+    if (--f.fuel.count <= 0) f.fuel = null;
   }
-  if (f.burn > 0) {
+}
+
+// One step of at most 1 s. When the fuel runs out with smelting still to do, the next fuel item
+// lights in the same step and takes the rest of it, so the furnace stays lit across fuel items.
+function stepOnce(f, dt) {
+  let r = canSmelt(f);
+  if (r) light(f);
+  if (!(f.burn > 0)) { f.cook = 0; return; }
+  for (;;) {
     const t = Math.min(dt, f.burn); // the burning part of this step
     f.burn = Math.max(0, f.burn - dt);
+    dt -= t;
     if (r) {
       f.cook += t;
       if (f.cook >= SMELT_SECONDS - 1e-9) {
@@ -59,7 +66,13 @@ function stepOnce(f, dt) {
         else f.output = { id: r.id, count: r.n };
       }
     } else f.cook = 0;
-  } else f.cook = 0;
+    if (f.burn > 0) return;
+    // Out of fuel: light the next item only if there is something to smelt into room in the output.
+    r = canSmelt(f);
+    if (!r) return;
+    light(f);
+    if (!(f.burn > 0) || !(dt > 0)) return;
+  }
 }
 
 /**
