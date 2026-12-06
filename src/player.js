@@ -1,9 +1,9 @@
 // First-person player: movement, swimming, flying and survival stats.
 import { BLOCKS, B, isWater, isLava } from './blocks.js';
+import { Body } from './physics.js';
 
 // Lava: damage every LAVA_EVERY seconds while the body touches it.
 export const LAVA_DAMAGE = 4, LAVA_EVERY = 0.5;
-import { Body } from './physics.js';
 
 export const EYE = 1.62;
 
@@ -49,8 +49,9 @@ export class Player extends Body {
     return [-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp];
   }
 
-  damage(amount, knock, cause = null) {
-    if (!this.survival || this.dead || this.invuln > 1e-6 || amount <= 0) return;
+  // force: lands even while invulnerable from another hurt (lava keeps its own clock).
+  damage(amount, knock, cause = null, force = false) {
+    if (!this.survival || this.dead || (this.invuln > 1e-6 && !force) || amount <= 0) return;
     this.deathCause = cause;
     this.health = Math.max(0, this.health - amount);
     this.invuln = 0.5;
@@ -154,10 +155,10 @@ export class Player extends Body {
     if (this.landedFall > 3.4) this.damage(Math.floor(this.landedFall - 3));
     // Cactus
     if (this.touching(B.CACTUS)) this.damage(1);
-    // Lava: at once on contact, then every LAVA_EVERY seconds.
+    // Lava: at once on contact, then every LAVA_EVERY seconds, whatever else has just hurt.
     if (this.touchingLava()) {
       this.lavaTimer -= dt;
-      if (this.lavaTimer <= 1e-6) { this.lavaTimer = LAVA_EVERY; this.damage(LAVA_DAMAGE, null, 'lava'); }
+      if (this.lavaTimer <= 1e-6) { this.lavaTimer = LAVA_EVERY; this.damage(LAVA_DAMAGE, null, 'lava', true); }
     } else this.lavaTimer = 0;
     // Drowning
     if (this.headInWater) {

@@ -303,6 +303,26 @@ test('touching lava costs 4 health every 0.5 s in survival; the player and creat
   assert.ok(Math.abs(sl - sw / 2) < 0.05, `lava ${sl.toFixed(3)}, water ${sw.toFixed(3)}`);
 });
 
+test('lava hits every 0.5 s of contact even when another hurt has just made the player invulnerable', async () => {
+  const { Player } = await import('../../src/player.js');
+  const w = flatWorld();
+  for (let z = 6; z <= 10; z++) for (let x = 6; x <= 10; x++) w.setBlock(x, Y, z, B.LAVA);
+  // A cactus beside the lava: its prick lands first whenever invulnerability runs out.
+  w.setBlock(9, Y, 8, B.CACTUS);
+  const p = new Player(w);
+  p.health = 200; // survives the run
+  let t = 0;
+  const lava = [];
+  p.onHurt = (n) => { if (n === 4) lava.push(Math.round(t * 100) / 100); };
+  for (let i = 0; i < 40; i++) {
+    t = i * 0.05;
+    p.pos = [8.75, Y, 8.5];
+    p.update(0.05, {});
+  }
+  assert.ok(p.touching(B.CACTUS));
+  assert.deepEqual(lava, [0, 0.5, 1, 1.5], `lava hits at ${lava.join(', ')} s`);
+});
+
 test('dropped items touching lava are removed; creatures in it take damage', async () => {
   const { EntityManager } = await import('../../src/entities.js');
   const { Player } = await import('../../src/player.js');

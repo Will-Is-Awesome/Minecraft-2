@@ -118,6 +118,8 @@ export const faceOf = (n) => (n[0] > 0 ? 0 : n[0] < 0 ? 1 : n[1] > 0 ? 2 : n[1] 
  * on a side they do not cover completely (a torch would hang in the air).
  */
 export const solidFace = (id, fi) => SOLID[id] === 1 && (!BOXES[id] || ((COVER[id] >> fi) & 1) === 1);
+/** Can a hanging plant (def.hang) hang from block id above it: a whole underside, leaves, or another hanging plant. */
+export const hangsFrom = (id) => solidFace(id, 3) || BLOCKS[id].hang === true;
 
 // Fast lookup tables. They are declared before any block is registered, so addBlock may be
 // called anywhere below.
@@ -411,7 +413,8 @@ newPlant('CACTUS_FLOWER', 'Cactus Bloom');
   const side = newTile('BARREL_CACTUS'), top = newTile('BARREL_CACTUS_TOP');
   addBlock('BARREL_CACTUS', def('Barrel Cactus', top, side, top, { ...BLOCKS[B.CACTUS], name: 'Barrel Cactus', top, side, bottom: top, category: 'plants' }));
 }
-newPlant('VINE_TUFT', 'Hanging Vines');
+// Hanging Vines hang from the block above (solid, leaves or more vines), not stand on one below.
+newPlant('VINE_TUFT', 'Hanging Vines', { support: false, hang: true });
 newPlant('MUSHROOM_RED', 'Russet Mushroom');
 addBlock('CORAL_VIOLET', tiledDef('CORAL_VIOLET', 'Violet Coral', { hardness: 0.6, category: 'plants' }));
 

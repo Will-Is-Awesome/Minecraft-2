@@ -230,6 +230,17 @@ test('ores follow oreRichness', () => {
   assert.ok(ratio >= 2.4 && ratio <= 3.6, `coal ratio ${ratio.toFixed(2)}`);
 });
 
+test('oreRichness 0 also removes mod ores', () => {
+  const ore = [{ block: 200, count: 8, minY: 10, maxY: 40, size: 5 }];
+  let on = 0, off = 0;
+  for (let cx = 0; cx < 4; cx++) {
+    on += count([gen(AX + cx, AZ, custom({}), ore)], 200);
+    off += count([gen(AX + cx, AZ, custom({ oreRichness: 0 }), ore)], 200);
+  }
+  assert.ok(on > 0, `${on} mod ore blocks at richness 1`);
+  assert.equal(off, 0);
+});
+
 test('mod ores stay inside their scaled band', () => {
   const ore = [{ block: 200, count: 8, minY: 10, maxY: 40, size: 5 }];
   for (const sea of [192, 96]) {
@@ -466,6 +477,25 @@ test('generated lava is at rest: a lit chunk queues no fluid updates and ticking
     lit++;
   }
   assert.ok(lit > 0);
+});
+
+// About 2% of generated lava sources touch ordinary cave air at the edge of Ember Depths. That is
+// intended: they rest until something changes beside them, then spill. Seed 12345 has one at
+// (7, 14, 17), with open air to its west.
+test('generated lava beside open cave air stays put until a neighbouring block changes, then flows', () => {
+  const w = new World(SEED, {}, STD);
+  w.ensure(0, 1, LIT);
+  const [x, y, z] = [7, 14, 17];
+  assert.equal(w.getBlock(x, y, z), B.LAVA);
+  assert.equal(w.getBlock(x - 1, y, z), B.AIR, 'open air beside the lava');
+  assert.equal(w.lavaQueue.size, 0);
+  for (let i = 0; i < 20; i++) w.tick(0.25);
+  assert.equal(w.getBlock(x - 1, y, z), B.AIR, 'at rest without a block update');
+  // A block beside the lava changes: the player mines the basalt above it.
+  assert.equal(w.getBlock(x, y + 1, z), B.BASALT);
+  w.setBlock(x, y + 1, z, B.AIR);
+  for (let i = 0; i < 8; i++) w.tick(0.25);
+  assert.ok(isLava(w.getBlock(x - 1, y, z)), 'the lava spills into the open air');
 });
 
 // A sky island: Standard seed 12345 has one over column (-5526, 5088), whose sample's island

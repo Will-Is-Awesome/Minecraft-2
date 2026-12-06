@@ -2,8 +2,9 @@
 // lighting hooks, flowing water, falling blocks and player edits.
 import { Noise, hash3 } from './noise.js';
 import {
-  B, BLOCKS, SOLID, REPLACEABLE, isWater, waterLevel, flowId, isLava, lavaLevel, lavaFlowId, solidFace, faceOf,
+  B, BLOCKS, SOLID, REPLACEABLE, isWater, waterLevel, flowId, isLava, lavaLevel, lavaFlowId, solidFace, faceOf, isFluid, hangsFrom,
 } from './blocks.js';
+import { WOODS } from './content.js';
 import { ColumnStore } from './sections.js';
 import { CS, WH, SEA, NS, ALL_SECTIONS, idx, ckey, GENERATED, POPULATED, LIT } from './consts.js';
 import { LightEngine } from './light.js';
@@ -11,7 +12,7 @@ import { generateColumn } from './gen.js';
 import { BIOME, BIOME_NAMES, BIOMES, SURFACE_BIOME_KEYS } from './biomes.js';
 import { Terrain } from './terrain.js';
 import { normalizeGen } from './gensettings.js';
-import { FEATURES, STRUCTURES, structureAt, pickFeature, decorRank } from './features.js';
+import { FEATURES, STRUCTURES, SAPLING_TREES, structureAt, pickFeature, decorRank } from './features.js';
 
 export { CS, WH, SEA, idx, GENERATED, POPULATED, LIT, BIOME, BIOME_NAMES };
 
@@ -35,6 +36,22 @@ const FOUNDATION = 8, CLAIM_UP = 14;
 // What a structure's foundation stops on: solid ground, not plants, leaves, logs or water.
 const NEIGHBORS6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const isGround = (id) => SOLID[id] === 1 && !REPLACEABLE[id] && !BLOCKS[id].cutout && !isWater(id);
+
+// Random ticks (growth): every RANDOM_TICK seconds, RANDOM_PICKS cells of each section of every
+// lit chunk within RANDOM_REACH chunks of the player get their block's onRandomTick.
+export const RANDOM_TICK = 0.05, RANDOM_PICKS = 3, RANDOM_REACH = 6;
+// Saplings: a random tick in light >= SAPLING_LIGHT on soil advances a hidden stage with chance
+// SAPLING_CHANCE; the SAPLING_STAGES-th advance grows the tree. A cell is picked every
+// 4096 / 3 ticks on average (68 s), so a tree takes 3 * 68 / 0.7 = about 290 s.
+export const SAPLING_LIGHT = 9, SAPLING_CHANCE = 0.7, SAPLING_STAGES = 3;
+const SAPLING_SOIL = new Set([B.GRASS, B.DIRT, B.COARSE_DIRT, B.MUD, B.MOSS]);
+const SAND_KINDS = new Set([B.SAND, B.RED_SAND, B.BLACK_SAND]);
+// What a growing tree may replace: air and plants (saplings among them), never fluids.
+const growsInto = (id) => id === B.AIR || (REPLACEABLE[id] === 1 && !isFluid(id) && BLOCKS[id].shape === 'cross');
+for (const w of WOODS) {
+  const id = B[`${w.key}_SAPLING`];
+  BLOCKS[id].onRandomTick = (world, x, y, z, rnd) => world.tickSapling(x, y, z, w.key, rnd);
+}
 
 export class Chunk {
   constructor(cx, cz) {
@@ -82,6 +99,8 @@ export class World {
     this.lavaQueue = new Set();
     this.lavaTimer = 0;
     this.fallTimer = 0;
+    this.randomTimer = 0;
+    this.saplingStages = new Map(); // "x,y,z" -> hidden growth stage of a sapling (not saved)
     this.onBlockBroken = null; // (x,y,z,id) for drops when the simulation breaks blocks
     this.pool = null;          // WorkerPool for generation; none: generate inline
     this.generating = new Set(); // keys of columns being generated in the pool
@@ -164,6 +183,7 @@ export class World {
     const old = c.blocks.get(i);
     if (old === id) return false;
     c.blocks.set(i, id);
+    if (this.saplingStages.size && BLOCKS[old].onRandomTick) this.saplingStages.delete(x + ',' + y + ',' + z);
     const mk = c.cx + ',' + c.cz;
     let m = this.mods.get(mk);
     if (!m) { m = new Map(); this.mods.set(mk, m); }
@@ -189,6 +209,7 @@ export class World {
     this.lavaQueue.add(k(x, y + 1, z)); this.lavaQueue.add(k(x, y - 1, z));
     this.fallQueue.add(k(x, y, z));
     this.fallQueue.add(k(x, y + 1, z));
+    if (BLOCKS[this.getBlock(x, y - 1, z)].hang) this.fallQueue.add(k(x, y - 1, z)); // hanging vines may have lost their hold
     // Wall torches beside it may have lost their wall.
     this.fallQueue.add(k(x + 1, y, z)); this.fallQueue.add(k(x - 1, y, z));
     this.fallQueue.add(k(x, y, z + 1)); this.fallQueue.add(k(x, y, z - 1));
@@ -549,6 +570,90 @@ export class World {
     }
   }
 
+  // ---------- Random ticks: saplings grow ----------
+  // Called every frame; each RANDOM_TICK seconds ticks the lit chunks within RANDOM_REACH of
+  // chunk (cx, cz). rnd: the random source (the game passes Math.random; growth is play, not
+  // generation). A long frame runs at most 4 ticks; the rest is dropped.
+  randomTicks(dt, cx, cz, rnd = Math.random) {
+    this.randomTimer += dt;
+    let n = 0;
+    while (this.randomTimer >= RANDOM_TICK - 1e-9 && n < 4) {
+      this.randomTimer -= RANDOM_TICK;
+      n++;
+      for (let dz = -RANDOM_REACH; dz <= RANDOM_REACH; dz++) for (let dx = -RANDOM_REACH; dx <= RANDOM_REACH; dx++) {
+        const c = this.getChunk(cx + dx, cz + dz);
+        if (c && c.state >= LIT) this.randomTickChunk(c, rnd);
+      }
+    }
+    if (this.randomTimer >= RANDOM_TICK) this.randomTimer = 0;
+  }
+
+  // RANDOM_PICKS random cells in each section that may hold a block with onRandomTick.
+  randomTickChunk(c, rnd) {
+    const x0 = c.cx * CS, z0 = c.cz * CS;
+    for (let s = 0; s <= c.blocks.top; s++) {
+      const u = c.blocks.uniform(s);
+      if (u !== null && !BLOCKS[u].onRandomTick) continue;
+      for (let k = 0; k < RANDOM_PICKS; k++) {
+        const l = Math.floor(rnd() * 4096) & 4095;
+        const id = c.blocks.get(s * 4096 + l);
+        const tick = BLOCKS[id].onRandomTick;
+        if (tick) tick(this, x0 + (l & 15), s * 16 + (l >> 8), z0 + ((l >> 4) & 15), rnd);
+      }
+    }
+  }
+
+  // Can a sapling of this species grow on the block below it?
+  saplingSoil(x, y, z, species) {
+    const g = this.getBlock(x, y - 1, z);
+    if (species === 'PALM') return SAPLING_SOIL.has(g) || SAND_KINDS.has(g);
+    if (species === 'MANGROVE') {
+      if (g === B.MUD) return true;
+      if (!SAPLING_SOIL.has(g) && !SAND_KINDS.has(g) && g !== B.CLAY) return false;
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        if (isWater(this.getBlock(x + dx, y - 1, z + dz)) || isWater(this.getBlock(x + dx, y, z + dz))) return true;
+      }
+      return false;
+    }
+    return SAPLING_SOIL.has(g);
+  }
+
+  // A random tick on a sapling: in light and on soil it advances; the last stage grows the tree.
+  tickSapling(x, y, z, species, rnd) {
+    const l = this.getLight(x, y + 1, z);
+    if (Math.max(l.sky, l.block) < SAPLING_LIGHT || !this.saplingSoil(x, y, z, species)) return;
+    if (rnd() >= SAPLING_CHANCE) return;
+    const k = x + ',' + y + ',' + z;
+    const stage = (this.saplingStages.get(k) || 0) + 1;
+    if (stage < SAPLING_STAGES) { this.saplingStages.set(k, stage); return; }
+    // Blocked: it stays a sapling at its last stage and tries again on its next advance.
+    if (!this.growTree(x, y, z, SAPLING_TREES[species], rnd)) this.saplingStages.set(k, SAPLING_STAGES - 1);
+  }
+
+  // Grows the tree feature `name` with its trunk's foot at (x, y, z), written with setBlock (so it
+  // is saved and meshed as an edit). Uses the writer generation uses; overlaps inside the tree
+  // resolve by decoration rank. Replaces only air and plants; a trunk cell at or above the foot
+  // that is anything else (or outside the lit world) blocks the whole tree. Returns true if grown.
+  growTree(x, y, z, name, rnd = Math.random) {
+    const f = FEATURES[name];
+    const salt = Math.floor(rnd() * 2147483647);
+    const c0 = this.getChunk(x >> 4, z >> 4);
+    const biome = c0 ? c0.biome[(z & 15) * CS + (x & 15)] : 0;
+    const cells = new Map();
+    let blocked = false;
+    f.build((dx, dy, dz, id, trunk) => {
+      const wx = x + dx, wy = y + dy, wz = z + dz;
+      const ck = this.getChunk(wx >> 4, wz >> 4);
+      const free = wy >= 1 && wy <= WH - 2 && ck && ck.state >= LIT && growsInto(this.getBlock(wx, wy, wz));
+      if (!free) { if (trunk && dy >= 0) blocked = true; return; }
+      const key = wx + ',' + wy + ',' + wz, had = cells.get(key);
+      if (had === undefined || decorRank(id) > decorRank(had[3])) cells.set(key, [wx, wy, wz, id]);
+    }, (k) => hash3(x, k, z, salt), { sea: this.sea, top: y - 1, biome });
+    if (blocked) return false;
+    for (const [wx, wy, wz, id] of cells.values()) this.setBlock(wx, wy, wz, id);
+    return true;
+  }
+
   updateFall(x, y, z) {
     if (y <= 0 || y >= WH) return;
     const id = this.getBlock(x, y, z);
@@ -558,7 +663,7 @@ export class World {
       if (!this.getChunk(x >> 4, z >> 4)) return;
       this.setBlock(x, y, z, B.AIR);
       this.setBlock(x, y - 1, z, id);
-    } else if ((def.support && !solidFace(below, 2))
+    } else if ((def.support && !solidFace(below, 2)) || (def.hang && !hangsFrom(this.getBlock(x, y + 1, z)))
       || (def.attach && !solidFace(this.getBlock(x + def.attach[0], y, z + def.attach[1]), faceOf([-def.attach[0], 0, -def.attach[1]])))) {
       this.setBlock(x, y, z, B.AIR);
       if (this.onBlockBroken) this.onBlockBroken(x, y, z, id);

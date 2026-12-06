@@ -4,6 +4,9 @@ import { TIERS, GOLD_TOOLS, TOOL_TYPES, modTier, STONES, WOODS, COLOURS, planksK
 import { B, T, BLOCKS, BLOCK_KEYS, VANILLA_TILES, VANILLA_HIGH, NATURAL_BLOCKS, STONE_FAMILY, blockDrops } from '../../src/blocks.js';
 import { I, ITEMS, ITEM_TILE_BASE, creativeItems, CREATIVE_ITEMS, canHarvest, RECIPES, isKnownItem, itemDef } from '../../src/items.js';
 import { buildAtlasImage, tileDrawn } from '../../tools/atlas-node.mjs';
+import { FEATURES } from '../../src/features.js';
+import { BIOMES } from '../../src/biomes.js';
+import { hash3 } from '../../src/noise.js';
 
 // Every block, item and tile id as it was at f37f1e0 (2.5.0-snapshot.2). Ids are append-only.
 const B_AT_F37 = {
@@ -291,6 +294,21 @@ test('every visible block and item uses tiles the atlas draws (tile 0 included)'
   for (const v of Object.values(T)) if (v >= 256) assert.ok(v <= 767, String(v));
 });
 
+// Every block the decoration of some biome writes: each feature of each biome's table, built for
+// 200 anchors in that biome (on a sea floor for coral).
+function decoratedBlocks() {
+  const out = new Set();
+  BIOMES.forEach((b, biome) => {
+    for (const [name] of b.decor) {
+      for (let a = 0; a < 200; a++) {
+        const ctx = { sea: 192, top: name === 'coral' ? 184 : 200, biome };
+        FEATURES[name].build((dx, dy, dz, id) => out.add(id), (k) => hash3(a, k, 17, 4242), ctx);
+      }
+    }
+  });
+  return [...out];
+}
+
 test('recipes use known items, and every family member can be made from natural blocks', () => {
   const ids = (ing) => (typeof ing === 'number' ? [ing] : ing.any);
   for (const r of RECIPES) {
@@ -303,7 +321,7 @@ test('recipes use known items, and every family member can be made from natural 
   // What a player can collect: what the generator's blocks drop (every chance taken, or none).
   const natural = [B.GRASS, B.DIRT, B.STONE, B.SAND, B.LOG, B.LEAVES, B.GRAVEL, B.COAL_ORE, B.ORE, B.BIRCH_LOG, B.BIRCH_LEAVES,
     B.PINE_LOG, B.PINE_LEAVES, B.RED_SAND, B.CLAY_ORANGE, B.CLAY_CREAM, B.CLAY_BROWN, B.ICE, B.SNOW, B.SNOW_BLOCK, B.TALL_GRASS,
-    B.FLOWER_RED, B.FLOWER_YELLOW, B.DEAD_BUSH, B.CACTUS, ...NATURAL_BLOCKS];
+    B.FLOWER_RED, B.FLOWER_YELLOW, B.DEAD_BUSH, B.CACTUS, ...NATURAL_BLOCKS, ...decoratedBlocks()];
   const have = new Set();
   for (const id of natural) for (const rnd of [() => 0, () => 0.999]) for (const [d] of blockDrops(id, rnd)) have.add(d);
   for (let grew = true; grew;) {
@@ -321,6 +339,8 @@ test('recipes use known items, and every family member can be made from natural 
   for (const w of WOODS) want.push(planksKey(w), `${planksKey(w)}_SLAB`, `${planksKey(w)}_STAIRS_N`, `${w.key}_SAPLING`);
   for (const c of COLOURS) want.push(`GLASS_${c.key}`, `TERRACOTTA_${c.key}`);
   want.push('MOSSY_COBBLE', 'MUD_BRICKS', 'SALT_BRICKS', 'SNOW_BRICKS', 'ICE_BRICKS', 'GLOW_LAMP', 'BRICK', 'TORCH', 'CLAY');
+  // The plants of task 3, which biome decoration places (features.test.mjs finds each in generated terrain).
+  want.push('FLOWER_PINK', 'FLOWER_CYAN', 'TALL_FERN', 'CATTAIL', 'CACTUS_FLOWER', 'BARREL_CACTUS', 'VINE_TUFT', 'MUSHROOM_RED', 'CORAL_VIOLET');
   const missing = want.filter((k) => !have.has(B[k]));
   assert.deepEqual(missing, []);
   for (const k of ['STICK', 'CHARCOAL', 'BRICK_ITEM', 'CLAY_BALL', 'PICK_WOOD']) assert.ok(have.has(I[k]), k);

@@ -2,14 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FEATURES, TREES, STRUCTURES, decorRank } from '../../src/features.js';
 import { World, GEN_HOOKS, POPULATED, WH } from '../../src/world.js';
-import { B, BLOCKS } from '../../src/blocks.js';
+import { B, BLOCKS, hangsFrom } from '../../src/blocks.js';
 import { BIOME } from '../../src/biomes.js';
 import { hash3 } from '../../src/noise.js';
 import { CS, idx, ckey } from '../../src/consts.js';
 
 const NAMES = ['oak', 'birch', 'pine', 'redwood', 'acacia', 'palm', 'mangrove', 'maple', 'glowcap', 'petrified',
   'grass', 'fern', 'shrub', 'dry_grass', 'reeds', 'cactus', 'deadbush', 'flower_r', 'flower_y', 'flower_b', 'flower_w',
-  'flower_v', 'flower_o', 'mushroom_t', 'mushroom_s', 'coral', 'boulder', 'fallen_log', 'well', 'tower'];
+  'flower_v', 'flower_o', 'mushroom_t', 'mushroom_s', 'coral', 'boulder', 'fallen_log', 'well', 'tower',
+  'redwood_single', 'flower_p', 'tidebloom', 'tall_fern', 'cattail', 'cactus_bloom', 'barrel_cactus', 'mushroom_r'];
 const LEAFY = new Set([B.LEAVES, B.BIRCH_LEAVES, B.PINE_LEAVES, B.REDWOOD_LEAVES, B.ACACIA_LEAVES, B.PALM_LEAVES,
   B.MANGROVE_LEAVES, B.MAPLE_LEAVES, B.GLOWCAP_CAP]);
 
@@ -30,7 +31,7 @@ test('features: every name exists with reach, on() and build()', () => {
     assert.equal(typeof f.on, 'function');
     assert.equal(typeof f.build, 'function');
   }
-  assert.deepEqual([...TREES].sort(), ['acacia', 'birch', 'glowcap', 'mangrove', 'maple', 'oak', 'palm', 'petrified', 'pine', 'redwood']);
+  assert.deepEqual([...TREES].sort(), ['acacia', 'birch', 'glowcap', 'mangrove', 'maple', 'oak', 'palm', 'petrified', 'pine', 'redwood', 'redwood_single']);
   assert.deepEqual([...STRUCTURES].sort(), ['boulder', 'fallen_log', 'tower', 'well']);
 });
 
@@ -54,7 +55,7 @@ test('features: writes stay within reach, are deterministic and use real blocks'
 });
 
 test('features: trees have trunks from dy 0 and canopies', () => {
-  for (const n of ['oak', 'birch', 'pine', 'redwood', 'acacia', 'palm', 'mangrove', 'maple', 'glowcap']) {
+  for (const n of ['oak', 'birch', 'pine', 'redwood', 'redwood_single', 'acacia', 'palm', 'mangrove', 'maple', 'glowcap']) {
     for (let a = 0; a < 200; a++) {
       const w = record(n, a);
       const trunk = w.filter((e) => e[4]);
@@ -122,7 +123,8 @@ test('features: coral stays under water; plants are one block', () => {
       assert.ok(w.every((e) => e[1] >= 0), `coral #${a} below the floor`);
     }
   }
-  for (const n of ['grass', 'fern', 'shrub', 'dry_grass', 'reeds', 'deadbush', 'flower_r', 'flower_o', 'mushroom_t', 'mushroom_s']) {
+  for (const n of ['grass', 'fern', 'shrub', 'dry_grass', 'reeds', 'deadbush', 'flower_r', 'flower_o', 'mushroom_t', 'mushroom_s',
+    'flower_p', 'tidebloom', 'tall_fern', 'cattail', 'cactus_bloom', 'barrel_cactus', 'mushroom_r']) {
     assert.deepEqual(record(n, 3).map((e) => e.slice(0, 3)), [[0, 0, 0]], n);
   }
 });
@@ -185,7 +187,9 @@ function populateIn(order, reload = [], gen) {
   return w;
 }
 
-for (const [label, centre] of [['forest', FOREST], ['structure', TOWER_PIN]]) {
+// A Rainforest area at seed 1 with Hanging Vines under the trees, Tall Ferns and Tidebloom.
+const RAINFOREST_PIN = [-42, 30];
+for (const [label, centre] of [['forest', FOREST], ['structure', TOWER_PIN], ['rainforest plants', RAINFOREST_PIN]]) {
   test(`border order: a 5 x 5 ${label} area decorates the same in three orders`, { timeout: 120000 }, () => {
     const [cx, cz] = centre;
     const area = AREA_KEYS(cx, cz, 2);
@@ -204,8 +208,40 @@ for (const [label, centre] of [['forest', FOREST], ['structure', TOWER_PIN]]) {
     }
     assert.ok(logs > 100, `the area has trees (${logs} log blocks)`);
     if (label === 'structure') assert.ok([...A.values()].some((arr) => arr.includes(B.COBBLE)), 'the tower is there');
+    if (label === 'rainforest plants') {
+      for (const id of [B.VINE_TUFT, B.TALL_FERN, B.FLOWER_CYAN]) {
+        assert.ok([...A.values()].some((arr) => arr.includes(id)), `${BLOCKS[id].name} in the area`);
+      }
+    }
   });
 }
+
+// Seed 1 chunks where each plant of task 3 grows (found by scanning populated chunks).
+const PLANT_PINS = {
+  FLOWER_PINK: [18, 18], FLOWER_CYAN: [6, -48], TALL_FERN: [6, 54], CATTAIL: [-48, 42], CACTUS_FLOWER: [-18, -18],
+  BARREL_CACTUS: [-30, -18], VINE_TUFT: [-54, 42], MUSHROOM_RED: [-42, 24], CORAL_VIOLET: [-36, 24],
+};
+test('the nine plants of task 3 grow in generated terrain, and Hanging Vines always hang', { timeout: 120000 }, () => {
+  const w = new World(SEED, {}, { type: 'standard' });
+  let cave = 0, under = 0, russetCave = 0;
+  for (const [key, [cx, cz]] of Object.entries(PLANT_PINS)) {
+    const c = w.ensure(cx, cz, POPULATED);
+    let n = 0;
+    for (let i = 0; i < CS * CS * WH; i++) {
+      const id = c.blocks.get(i);
+      if (id === B[key]) n++;
+      if (id !== B.VINE_TUFT && id !== B.MUSHROOM_RED) continue;
+      const ci = i & 255, y = i >> 8, deep = y < c.surf[ci] - 4;
+      if (id === B.MUSHROOM_RED) { if (deep) russetCave++; continue; }
+      const above = c.blocks.get(i + 256);
+      assert.ok(hangsFrom(above), `vine at ${i} hangs from ${BLOCKS[above].name}`);
+      if (deep) cave++; else under++;
+    }
+    assert.ok(n > 0, `${BLOCKS[B[key]].name} at chunk ${cx},${cz}`);
+  }
+  assert.ok(cave > 0 && under > 0, `vines under cave rock (${cave}) and under leaves (${under})`);
+  assert.ok(russetCave > 0, 'Russet Mushrooms in Mossy Hollows');
+});
 
 test('decoration stays between y 1 and WH - 2, and trees that would not fit are skipped whole', () => {
   const w = new World(SEED, {}, { type: 'towering' });

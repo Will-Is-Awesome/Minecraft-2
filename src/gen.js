@@ -337,8 +337,8 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
         } else if (u === UNDER.MOSSY_HOLLOWS) {
           if (floor) {
             d[below] = B.MOSS;
-            if (r < 0.07) d[i] = B.GLOWSHROOM; else if (r < 0.27) d[i] = B.CAVE_MOSS_TUFT;
-          }
+            if (r < 0.07) d[i] = B.GLOWSHROOM; else if (r < 0.27) d[i] = B.CAVE_MOSS_TUFT; else if (r < 0.3) d[i] = B.MUSHROOM_RED;
+          } else if (ceil && hash3(wx, y, wz, seed + 47) < 0.08) d[i] = B.VINE_TUFT; // Hanging Vines under the rock
         } else if (u === UNDER.EMBER_DEPTHS) {
           const nb = [below, above];
           if (lx > 0) nb.push(i - 1); if (lx < CS - 1) nb.push(i + 1);
@@ -448,8 +448,9 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
     if (o.spires && hasBiome(BIOME.SKYGLASS_SPIRES)) veinsOf(o, r, o.veins * rich, o.y[0], o.y[1], BIOME.SKYGLASS_SPIRES);
   }
   // Mod ores (heights for the old world, see oreY) keep inside their band, in their own stream.
+  // oreRichness 0 (Custom worlds) removes them along with the game's own.
   const rng = mulberry32((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ seed) >>> 0);
-  for (const o of extraOres) {
+  for (const o of rich > 0 ? extraOres : []) {
     const ymin = oreY(o.minY, sea), ymax = oreY(o.maxY, sea);
     for (let v = 0; v < o.count; v++) {
       let x = Math.floor(rng() * 16), y = ymin + Math.floor(rng() * (ymax - ymin)), z = Math.floor(rng() * 16);
