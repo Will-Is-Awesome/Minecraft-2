@@ -91,6 +91,20 @@ test('wear: 3 takes 1 from each worn piece, 12 takes 3, an empty slot is skipped
   assert.deepEqual(stacks.map((s) => s && s.dur), [85, 130, null, 94]);
 });
 
+test('wear skips a stack in an armor slot that is not armor', () => {
+  // Something that is not armor (put there by a mod or an old bug) is never worn down or reported.
+  const stacks = full('IRON');
+  stacks[1] = { id: I.PICK_IRON, count: 1, dur: 1 };
+  stacks[2] = { id: B.DIRT, count: 5 };
+  const a = new Armor(stacks);
+  const r = a.absorb(8, 'mob');
+  assert.deepEqual(r.broke, []);
+  assert.deepEqual(stacks[1], { id: I.PICK_IRON, count: 1, dur: 1 });
+  assert.deepEqual(stacks[2], { id: B.DIRT, count: 5 });
+  assert.equal(stacks[0].dur, maxDur(I.HELMET_IRON) - 2);
+  assert.equal(stacks[3].dur, maxDur(I.BOOTS_IRON) - 2);
+});
+
 test('a piece that breaks still protects for that hit', () => {
   const stacks = full('IRON');
   stacks[0].dur = 1;
@@ -195,6 +209,10 @@ test('armor survives a save', () => {
   const fix = new Inventory([], [], [{ id: I.HELMET_IRON, count: 3 }]);
   assert.deepEqual(fix.armor[0], { id: I.HELMET_IRON, count: 1, dur: 200 });
   assert.deepEqual(fix.misplaced, [{ id: I.HELMET_IRON, count: 2, dur: 200 }]);
+  // A piece saved worn out (durability 0 or less) is gone: not healed, not given back.
+  const worn = new Inventory([], [], [{ id: I.HELMET_IRON, count: 1, dur: 0 }, { id: I.CHESTPLATE_IRON, count: 2, dur: -3 }, null, { id: I.BOOTS_IRON, count: 1, dur: 1 }]);
+  assert.deepEqual(worn.armor, [null, null, null, { id: I.BOOTS_IRON, count: 1, dur: 1 }]);
+  assert.deepEqual(worn.misplaced, []);
 });
 
 test('take, remove and countOf leave worn armor alone', () => {

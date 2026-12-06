@@ -30,7 +30,7 @@ export class Armor {
 
   /**
    * A hit of `amount` from `cause`. For a reduced cause each point takes 4% off (with the carry),
-   * then every worn piece wears by max(1, floor(amount / 4)); a piece worn to 0 is removed and
+   * then every worn piece (a stack whose item has an `armor` def) wears by max(1, floor(amount / 4)); a piece worn to 0 is removed and
    * listed in `broke`. It still protects for the hit that breaks it. Other causes: all of it
    * gets through and nothing wears.
    */
@@ -47,7 +47,8 @@ export class Armor {
     const broke = [];
     for (let i = 0; i < this.stacks.length; i++) {
       const s = this.stacks[i];
-      if (!s) continue;
+      // An empty slot, or something that is not armor (it has no points and never wears).
+      if (!s || isBlockId(s.id) || !ITEMS[s.id]?.armor) continue;
       s.dur = (typeof s.dur === 'number' ? s.dur : maxDur(s.id) ?? 1) - wear;
       if (s.dur <= 0) { this.stacks[i] = null; broke.push(s); }
     }

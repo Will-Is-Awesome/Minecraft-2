@@ -205,6 +205,7 @@ export class Inventory {
         const s = loadStack(saved);
         if (!s) return;
         if (!isArmorFor(s.id, i)) { this.misplaced.push(s); return; }
+        if (typeof s.dur === 'number' && s.dur <= 0) return; // saved worn out: it broke, so it is gone
         const dur = typeof s.dur === 'number' && s.dur > 0 ? s.dur : maxDur(s.id);
         this.armor[i] = { ...s, count: 1, dur };
         if (s.count > 1) this.misplaced.push({ ...s, count: s.count - 1, dur });
