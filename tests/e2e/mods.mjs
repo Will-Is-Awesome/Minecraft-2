@@ -72,6 +72,10 @@ try {
     for (const it of Object.values(ITEMS)) if (it && it.key) ids[it.key] = it.id;
     return ids;
   });
+  await g.page.evaluate((m) => { window.__modIds = m; }, {
+    wand: ids['builders_wand:builders_wand'], kitchenWheat: ids['hearthside_kitchen:wheat'], kitchenTomato: ids['hearthside_kitchen:tomato'],
+    kitchenSeeds: ids['hearthside_kitchen:wheat_seeds'], kitchenTomatoSeeds: ids['hearthside_kitchen:tomato_seeds'],
+  });
   const missing = [], blockKeys = [];
   let declared = 0;
   for (const id of order) {
@@ -212,6 +216,66 @@ try {
     await g.page.waitForFunction(() => window.game.ui.screen === null, null, { timeout: 10000 });
   } else check('a 3×3 mod recipe with a unique output exists to craft at the table', false);
 
+  // ---------- Farming, doors and the mods (section 5) ----------
+  // On a cleared grass patch beside the player, in Survival, with every mod loaded.
+  const s5 = await g.page.evaluate(async () => {
+    const { B, BLOCKS } = await import('/src/blocks.js');
+    const { I } = await import('/src/items.js');
+    const { world, player, inv, entities } = window.game;
+    player.mode = 'survival';
+    const p = player.pos.map(Math.floor);
+    const oy = p[1] + 30, ox = p[0] + 40, oz = p[2];
+    for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) for (let y = -2; y <= 4; y++) world.setBlock(ox + x, oy + y, oz + z, y < -1 ? B.DIRT : y === -1 ? B.GRASS : B.AIR);
+    player.pos = [ox + 0.5, oy + 0.01, oz + 3.5]; player.vel = [0, 0, 0];
+    player.flying = true;
+    const hitOn = (q, normal = [0, 1, 0]) => ({ hit: q, normal, id: world.getBlock(...q), point: [q[0] + 0.5, q[1] + 1, q[2] + 0.5] });
+    const sel = window.game.ui.game.getSelected();
+    // A vanilla hoe still tills.
+    inv.slots[sel] = { id: I.HOE_STONE, count: 1, dur: 132 };
+    const tilled = window.game.useHeld(hitOn([ox, oy - 1, oz])) === true && world.getBlock(ox, oy - 1, oz) === B.FARMLAND;
+    // A vanilla door still toggles with an empty hand.
+    const d = [ox + 2, oy, oz];
+    world.setBlock(...d, B.OAK_DOOR_LNLC); world.setBlock(d[0], d[1] + 1, d[2], B.OAK_DOOR_UNLC);
+    inv.slots[sel] = null;
+    const toggled = window.game.useHeld(hitOn(d, [0, 0, -1])) === true
+      && BLOCKS[world.getBlock(...d)].state.open === true && BLOCKS[world.getBlock(d[0], d[1] + 1, d[2])].state.open === true;
+    // A Builder's Wand (its useItem handler calls preventDefault) stops the door from moving.
+    const before = [world.getBlock(...d), world.getBlock(d[0], d[1] + 1, d[2])];
+    const wand = window.__modIds.wand;
+    inv.slots[sel] = { id: wand, count: 1 };
+    const wandResult = window.game.useHeld(hitOn(d, [0, 0, -1]));
+    const wandKept = wandResult === false && world.getBlock(...d) === before[0] && world.getBlock(d[0], d[1] + 1, d[2]) === before[1];
+    // Breaking tall grass 400 times: vanilla Wheat Seeds drop (Hearthside may add its own seeds).
+    inv.slots[sel] = null;
+    entities.items.length = 0;
+    const g0 = [ox - 2, oy, oz - 2];
+    const seedsHeld = () => inv.countOf(I.WHEAT_SEEDS);
+    const heldBefore = seedsHeld();
+    for (let i = 0; i < 400; i++) {
+      world.setBlock(...g0, B.TALL_GRASS);
+      window.game.breakBlock({ hit: [...g0], normal: [0, 1, 0], id: B.TALL_GRASS });
+    }
+    let loose = 0, modSeeds = 0;
+    for (const it of entities.items) {
+      if (it.id === I.WHEAT_SEEDS) loose += it.count;
+      else if (it.id === window.__modIds.kitchenSeeds || it.id === window.__modIds.kitchenTomatoSeeds) modSeeds += it.count;
+    }
+    entities.items.length = 0;
+    player.flying = false;
+    return { tilled, toggled, wandResult, wandKept, wheatSeeds: loose + seedsHeld() - heldBefore, modSeeds };
+  }).catch((e) => ({ error: String(e) }));
+  check('with every mod loaded, a vanilla hoe still tills', s5.tilled === true, JSON.stringify(s5));
+  check('with every mod loaded, a vanilla door still toggles', s5.toggled === true);
+  check('a Builder\'s Wand held (useItem preventDefault) keeps a right-clicked door as it was', s5.wandKept === true, `useHeld gave ${s5.wandResult}`);
+  check(`breaking tall grass 400 times with Hearthside Kitchen drops vanilla Wheat Seeds (${s5.wheatSeeds}; Hearthside seeds ${s5.modSeeds})`, s5.wheatSeeds > 10);
+  const kitchen = await g.page.evaluate(async () => {
+    const { I, ITEMS } = await import('/src/items.js');
+    const m = window.__modIds;
+    const name = (id) => ITEMS[id]?.name;
+    return { ids: [I.WHEAT, I.TOMATO, m.kitchenWheat, m.kitchenTomato], names: [name(I.WHEAT), name(I.TOMATO), name(m.kitchenWheat), name(m.kitchenTomato)] };
+  });
+  check('Hearthside Kitchen\'s Wheat and Tomato and the vanilla ones are separate items that all exist',
+    new Set(kitchen.ids).size === 4 && kitchen.ids.every((i) => typeof i === 'number') && kitchen.names.every(Boolean), JSON.stringify(kitchen));
   check('no page errors', g.errors.length === 0, g.errors.slice(0, 4).join(' | '));
 } finally { await g.close(); }
 // A test mod asks api.world.biome() (and chunkGenerated's c.biome()) in Single Biome worlds.
