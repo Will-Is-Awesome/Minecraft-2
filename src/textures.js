@@ -4,7 +4,7 @@
 // flat color fields. UVs come from tileU/tileV below, in tile/16 units.
 import { mulberry32 } from './noise.js';
 import { T, BLOCKS, isBlockId } from './blocks.js';
-import { I, ITEMS, ITEM_TILE_BASE } from './items.js';
+import { I, ITEMS } from './items.js';
 import { BIOMES, BIOME } from './biomes.js';
 
 export const TILE = 32;
@@ -650,7 +650,8 @@ export function buildAtlas() {
       }
     });
   };
-  const sprite = (id, fn) => tile(ITEM_TILE_BASE + (id - 256), (s) => {
+  // Each item's sprite goes in its own tile (ITEMS[id].tile: 80.. for the first items, 768.. for later ones).
+  const sprite = (id, fn) => tile(ITEMS[id].tile, (s) => {
     clear();
     each((x, y, px, py) => {
       const u = ((px - 4) - (py - 28)) * Math.SQRT1_2, v = ((px - 4) + (py - 28)) * Math.SQRT1_2;

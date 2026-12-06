@@ -140,7 +140,12 @@
       <div class="inv-cols">
         <div>
           <h2 id="inv-title">Inventory</h2>
+          <div id="palette-bar" hidden>
+            <div id="palette-tabs" role="group" aria-label="Categories"></div>
+            <div class="palette-search"><label for="palette-search">Search</label><input id="palette-search" type="search" autocomplete="off" spellcheck="false"></div>
+          </div>
           <div id="inv-grid" class="slots"></div>
+          <p id="palette-empty" class="note" hidden>Nothing matches.</p>
           <div id="inv-hotbar" class="slots hotrow"></div>
         </div>
         <div id="recipes-panel">

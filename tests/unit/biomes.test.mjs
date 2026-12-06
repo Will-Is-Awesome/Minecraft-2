@@ -109,7 +109,7 @@ test('block properties', () => {
   const cc = BLOCKS[B.CAVE_CRYSTAL];
   assert.ok(cc.shape === 'cube' && cc.cutout && !cc.opaque && cc.emit === 12 && cc.sound === 'glass');
   const sc = BLOCKS[B.SKYGLASS_CRYSTAL];
-  assert.ok(sc.shape === 'cube' && sc.cutout && !sc.opaque && sc.emit === 7 && sc.tier === 2 && sc.drop === 258);
+  assert.ok(sc.shape === 'cube' && sc.cutout && !sc.opaque && sc.emit === 7 && sc.tier === 5 && sc.drop === 258);
   assert.equal(BLOCKS[B.BLACK_SAND].gravity, true);
   for (const n of ['BLACK_SAND', 'MUD', 'CLAY', 'COARSE_DIRT', 'ASH', 'MOSS']) assert.equal(BLOCKS[B[n]].tool, 'shovel', n);
   assert.ok(BLOCKS[B.PACKED_ICE].opaque && BLOCKS[B.PACKED_ICE].tool === 'pickaxe');

@@ -1,8 +1,12 @@
 // HUD (hotbar, hearts, hunger, air) and the inventory / crafting screen.
 import { itemIcon, hudIcon } from './textures.js';
-import { itemDef, ITEMS, RECIPES, CREATIVE_ITEMS, ingredientIcon, ingredientLabel } from './items.js';
+import { itemDef, ITEMS, RECIPES, creativeItems, ingredientIcon, ingredientLabel } from './items.js';
 
 const $ = (id) => document.getElementById(id);
+
+// Creative palette tabs: [category, label]. 'all' shows everything.
+const PALETTE_TABS = [['all', 'All'], ['natural', 'Natural'], ['stone', 'Stone'], ['wood', 'Wood'], ['ores', 'Ores'],
+  ['colour', 'Colour'], ['plants', 'Plants'], ['utility', 'Utility'], ['tools', 'Tools'], ['materials', 'Materials'], ['food', 'Food']];
 
 export class UI {
   constructor(atlas, game) {
@@ -16,6 +20,33 @@ export class UI {
       this.cursorEl.style.left = e.clientX + 'px';
       this.cursorEl.style.top = e.clientY + 'px';
     });
+    this.setupPalette();
+  }
+
+  // ---------- Creative palette: category tabs and search ----------
+  setupPalette() {
+    this.paletteTab = 'all';
+    const tabs = $('palette-tabs');
+    for (const [cat, label] of PALETTE_TABS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.dataset.category = cat;
+      b.setAttribute('aria-pressed', String(cat === this.paletteTab));
+      b.addEventListener('click', () => { this.paletteTab = cat; $('inv-grid').scrollTop = 0; this.renderInventory(); });
+      tabs.appendChild(b);
+    }
+    const search = $('palette-search');
+    search.addEventListener('input', () => { $('inv-grid').scrollTop = 0; this.renderInventory(); });
+    // Typing a name must not reach the game's key bindings (E closes the inventory, digits pick slots).
+    // Esc still closes the inventory.
+    for (const type of ['keydown', 'keyup']) search.addEventListener(type, (e) => { if (e.code !== 'Escape') e.stopPropagation(); });
+  }
+
+  paletteEntries() {
+    const q = $('palette-search').value.trim().toLowerCase();
+    return creativeItems().filter((e) => (this.paletteTab === 'all' || e.category === this.paletteTab)
+      && (!q || itemDef(e.id).name.toLowerCase().includes(q)));
   }
 
   icon(id) { return itemIcon(this.atlas, id); }
@@ -84,6 +115,7 @@ export class UI {
 
   closeInventory() {
     $('inventory').hidden = true;
+    $('palette-search').blur();
     if (this.cursor) {
       const left = this.game.inv.add(this.cursor.id, this.cursor.count, this.cursor.dur);
       if (left > 0) this.game.dropItem(this.cursor.id, left, this.cursor.dur);
@@ -132,12 +164,20 @@ export class UI {
     const inv = this.game.inv;
     $('inv-title').textContent = creative ? 'Creative — all items' : 'Inventory';
     const grid = $('inv-grid');
+    const scroll = grid.scrollTop;
     grid.innerHTML = '';
+    grid.classList.toggle('palette', creative);
+    $('palette-bar').hidden = !creative;
+    $('palette-empty').hidden = true;
     if (creative) {
-      for (const id of CREATIVE_ITEMS) {
+      for (const b of $('palette-tabs').children) b.setAttribute('aria-pressed', String(b.dataset.category === this.paletteTab));
+      const entries = this.paletteEntries();
+      $('palette-empty').hidden = entries.length > 0;
+      for (const { id, category } of entries) {
         const b = document.createElement('div');
         b.className = 'slot';
         b.title = itemDef(id).name;
+        b.dataset.category = category;
         b.innerHTML = `<img src="${this.icon(id)}" alt="">`;
         b.addEventListener('mousedown', (e) => {
           e.preventDefault();
@@ -149,6 +189,7 @@ export class UI {
         });
         grid.appendChild(b);
       }
+      grid.scrollTop = scroll;
     } else {
       for (let i = 9; i < 36; i++) grid.appendChild(this.slotEl(i));
     }

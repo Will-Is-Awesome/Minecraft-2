@@ -6,7 +6,7 @@ import { packSectionMesh } from './meshpack.js';
 import { SH, NS } from './consts.js';
 import { Renderer, perspective, viewMatrix } from './renderer.js';
 import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isTorch, isBlockId } from './blocks.js';
-import { ITEMS, Inventory, itemDef, isFood, I } from './items.js';
+import { ITEMS, Inventory, itemDef, isFood, I, canHarvest as canHarvestWith } from './items.js';
 import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
 import { Player } from './player.js';
 import { raycast } from './physics.js';
@@ -648,9 +648,7 @@ function useTool() {
 }
 
 function canHarvest(def) {
-  if (!def.tool || !def.tier) return true;
-  const t = heldTool();
-  return !!t && t.type === def.tool && t.tier >= def.tier;
+  return canHarvestWith(def, heldTool());
 }
 
 function breakTime(def) {

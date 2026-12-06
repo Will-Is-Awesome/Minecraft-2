@@ -115,6 +115,52 @@ try {
   await g.page.screenshot({ path: shot2 });
   console.log(`  screenshot: ${shot2}`);
 
+  // Creative palette: category tabs and a search field. Opened the way a player does (E while playing).
+  await g.page.evaluate(() => { window.game.player.mode = 'creative'; document.getElementById('menu').hidden = false; });
+  await g.page.click('#play');
+  await g.page.waitForFunction(() => window.game.state === 'playing', null, { timeout: 10000 });
+  await g.page.keyboard.press('KeyE');
+  await g.page.waitForFunction(() => window.game.state === 'inventory' && !document.getElementById('inventory').hidden, null, { timeout: 10000 });
+  const pal = async () => g.page.evaluate(() => {
+    const slots = [...document.querySelectorAll('#inv-grid .slot')];
+    return {
+      tabs: [...document.querySelectorAll('#palette-tabs button')].map((b) => [b.textContent, b.getAttribute('aria-pressed')]),
+      cats: [...new Set(slots.map((s) => s.dataset.category))],
+      titles: slots.map((s) => s.title),
+      label: document.querySelector('label[for="palette-search"]')?.textContent,
+      open: !document.getElementById('inventory').hidden && window.game.state === 'inventory',
+    };
+  });
+  const all = await pal();
+  const TAB_NAMES = ['All', 'Natural', 'Stone', 'Wood', 'Ores', 'Colour', 'Plants', 'Utility', 'Tools', 'Materials', 'Food'];
+  check('creative inventory shows the category tabs', JSON.stringify(all.tabs.map((t) => t[0])) === JSON.stringify(TAB_NAMES) && all.tabs[0][1] === 'true',
+    all.tabs.map((t) => t.join(':')).join(' '));
+  check('the search field is labelled "Search"', all.label === 'Search', all.label);
+  check('All lists blocks and items', all.titles.length >= 99 && all.titles.includes('Stone') && all.titles.includes('Skyglass Pickaxe'), `${all.titles.length} entries`);
+  await g.page.click('#palette-tabs button[data-category="stone"]');
+  const stone = await pal();
+  check('Stone shows only stone-category entries', stone.cats.length === 1 && stone.cats[0] === 'stone' && stone.titles.includes('Granite')
+    && stone.tabs.find((t) => t[0] === 'Stone')[1] === 'true', `${stone.titles.length}: ${stone.titles.join(', ')}`);
+  await g.page.click('#palette-tabs button[data-category="all"]');
+  await g.page.click('#palette-search');
+  await g.page.keyboard.type('birch');
+  const birch = await pal();
+  check('typing "birch" leaves only entries named Birch', birch.titles.length > 0 && birch.titles.every((t) => t.includes('Birch')), birch.titles.join(', '));
+  // E and digits typed in the field go to the field, not to the game.
+  const sel = await g.page.evaluate(() => window.game.ui.game.getSelected());
+  await g.page.keyboard.type(' e3');
+  const typed = await pal();
+  const sel2 = await g.page.evaluate(() => window.game.ui.game.getSelected());
+  check('typing in the search field does not trigger key bindings', typed.open && sel2 === sel
+    && (await g.page.inputValue('#palette-search')) === 'birch e3', `open ${typed.open}, slot ${sel} -> ${sel2}`);
+  fs.mkdirSync(SHOTS, { recursive: true });
+  await g.page.fill('#palette-search', '');
+  await g.page.click('#palette-tabs button[data-category="wood"]');
+  const shot3 = path.join(SHOTS, 's3-task1-creative-palette.png');
+  await g.page.screenshot({ path: shot3 });
+  console.log(`  screenshot: ${shot3}`);
+  await g.page.keyboard.press('Escape');
+
   check('bedrock at y=0', r.bedrock0);
   check('bedrock below the world', r.bedrockBelow);
   check('air above the world', r.airTop);
@@ -130,4 +176,19 @@ try {
   check('blocks + light average under 140000 bytes per chunk', r.avgBytes < 140000, `${r.avgBytes} over ${r.chunks} chunks`);
   check('no page errors', g.errors.length === 0, g.errors.slice(0, 3).join(' | '));
 } finally { await g.close(); }
+
+// The title screen is ready (Singleplayer enabled) within 8 s of navigation.
+{
+  const t = await startGame({ query: '', title: true });
+  try {
+    // Ready: the title screen is shown with Singleplayer enabled. The time is taken in the page
+    // (from navigation start) the first time that holds.
+    const ms = await (await t.page.waitForFunction(() => {
+      const title = document.getElementById('title'), single = document.getElementById('t-single');
+      return !title.hidden && !single.disabled && single.offsetParent !== null && performance.now();
+    }, null, { timeout: 60000, polling: 'raf' })).jsonValue();
+    check('title screen ready within 8 s of navigation', ms < 8000, `${Math.round(ms)} ms`);
+    check('no page errors on the title screen', t.errors.length === 0, t.errors.slice(0, 3).join(' | '));
+  } finally { await t.close(); }
+}
 summary();

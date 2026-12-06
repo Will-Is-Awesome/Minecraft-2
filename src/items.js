@@ -1,5 +1,6 @@
 // Items (tools, food, materials), crafting recipes and the inventory model.
-import { B, BLOCKS, FLOW_BASE, NATURAL_BLOCKS, isBlockId } from './blocks.js';
+import { B, BLOCKS, BLOCK_KEYS, isBlockId } from './blocks.js';
+import { TIERS } from './content.js';
 
 export const I = {
   STICK: 256, COAL: 257, SHARD: 258, APPLE: 259, MEAT_RAW: 260, MEAT_COOKED: 261, ESSENCE: 262,
@@ -9,16 +10,19 @@ export const I = {
   SWORD_WOOD: 272, SWORD_STONE: 273, SWORD_SKY: 274,
 };
 
-// Sprite tile index in the atlas for each non-block item.
+// Sprite tile index in the atlas for each non-block item: the items above use
+// ITEM_TILE_BASE + (id - 256); items added with addItem use ADDED_ITEM_TILES.
 export const ITEM_TILE_BASE = 80;
-const TIERS = [
-  { name: 'Wooden', tier: 1, speed: 2, dur: 60, dmg: 0 },
-  { name: 'Stone', tier: 2, speed: 4, dur: 132, dmg: 1 },
-  { name: 'Skyglass', tier: 3, speed: 8, dur: 600, dmg: 3 },
-];
+export const ADDED_ITEM_TILES = { first: 768, last: 1023 };
+// The game's own item ids end below the first mod item id (1024).
+const VANILLA_ITEM_LAST = 1023;
 
 export const ITEMS = {};
-const item = (id, name, extra = {}) => { ITEMS[id] = { id, name, tile: ITEM_TILE_BASE + (id - 256), stack: 64, ...extra }; };
+// Creative palette tab of an item: 'tools', 'food' or 'materials'.
+const categoryOf = (extra) => extra.category || (extra.tool ? 'tools' : extra.food ? 'food' : 'materials');
+const item = (id, name, extra = {}) => {
+  ITEMS[id] = { id, name, tile: ITEM_TILE_BASE + (id - 256), stack: 64, ...extra, category: categoryOf(extra) };
+};
 item(I.STICK, 'Stick');
 item(I.COAL, 'Coal');
 item(I.SHARD, 'Skyglass Shard');
@@ -26,8 +30,10 @@ item(I.APPLE, 'Apple', { food: 4, sat: 2.4 });
 item(I.MEAT_RAW, 'Raw Venison', { food: 3, sat: 1.8 });
 item(I.MEAT_COOKED, 'Roast Venison', { food: 8, sat: 12.8 });
 item(I.ESSENCE, 'Gloom Essence');
+// The first three tool sets (wood, stone, skyglass) keep the ids they had: PICK_WOOD + ti * 3 + k.
+const FIRST_TIERS = ['wood', 'stone', 'sky'].map((key) => TIERS.find((t) => t.key === key));
 ['pickaxe', 'axe', 'shovel', 'sword'].forEach((type, ti) => {
-  TIERS.forEach((t, k) => {
+  FIRST_TIERS.forEach((t, k) => {
     const id = I.PICK_WOOD + ti * 3 + k;
     const label = { pickaxe: 'Pickaxe', axe: 'Axe', shovel: 'Shovel', sword: 'Sword' }[type];
     item(id, `${t.name} ${label}`, {
@@ -36,6 +42,29 @@ item(I.ESSENCE, 'Gloom Essence');
     });
   });
 });
+
+let nextItem = I.SWORD_SKY + 1;
+let nextItemTile = ADDED_ITEM_TILES.first;
+/**
+ * Register one of the game's own items at the next free id (from 275) with the next sprite tile
+ * (from 768), and record it as I[key]. Ids are saved in worlds: add items in the same order, at the end.
+ * extra: { stack, food, sat, tool: { type, tier, speed, dur, dmg }, category } — a tool stacks to 1.
+ */
+export function addItem(key, name, extra = {}) {
+  if (key in I) throw new Error(`Item ${key} already exists`);
+  if (nextItem > VANILLA_ITEM_LAST) throw new Error('No item ids left for the game');
+  if (nextItemTile > ADDED_ITEM_TILES.last) throw new Error('No item sprite tiles left');
+  const id = nextItem++;
+  I[key] = id;
+  item(id, name, { ...(extra.tool ? { stack: 1 } : {}), ...extra, tile: nextItemTile++ });
+  return id;
+}
+
+/** Can a block be harvested (dropping its items) with this tool (an item's `tool`, or null)? */
+export function canHarvest(def, tool) {
+  if (!def.tool || !def.tier) return true;
+  return !!tool && tool.type === def.tool && tool.tier >= def.tier;
+}
 
 export function itemDef(id) {
   if (isBlockId(id)) {
@@ -156,9 +185,29 @@ export class Inventory {
 export const ingredientLabel = (ing) => (typeof ing === 'number' ? itemDef(ing).name : ing.label);
 export const ingredientIcon = (ing) => (typeof ing === 'number' ? ing : ing.any[0]);
 
-// All items shown in the creative palette.
-export const CREATIVE_ITEMS = [
-  ...Array.from({ length: 34 }, (_, i) => i).filter((id) => id !== B.AIR && id !== B.BEDROCK && id < FLOW_BASE),
-  ...NATURAL_BLOCKS,
-  ...Object.keys(ITEMS).map(Number),
-];
+// ---------- Creative palette ----------
+// The game's own blocks and items, in id order, without the hidden ones (creative: false).
+const vanillaCreative = () => {
+  const out = [];
+  BLOCK_KEYS.forEach((k, id) => {
+    const b = BLOCKS[id];
+    if (k && id !== B.AIR && !b.mod && b.creative !== false) out.push({ id, category: b.category });
+  });
+  for (const it of Object.values(ITEMS)) if (!it.mod && it.creative !== false) out.push({ id: it.id, category: it.category });
+  return out;
+};
+// Mod blocks have no category in mod API 1.2: plants (cross shape) go under Plants, the rest Natural.
+const modCategory = (id) => {
+  if (!isBlockId(id)) return ITEMS[id].category || categoryOf(ITEMS[id]);
+  return BLOCKS[id].shape === 'cross' ? 'plants' : 'natural';
+};
+/** Everything in the creative palette, in registry order: the game's blocks, its items, then mods' things. */
+export function creativeItems() {
+  const modIds = CREATIVE_ITEMS.filter((id) => (isBlockId(id) ? BLOCKS[id].mod : ITEMS[id]?.mod));
+  return [...vanillaCreative(), ...modIds.map((id) => ({ id, category: modCategory(id) }))];
+}
+/**
+ * Ids in the creative palette, kept for older code: the game's own at load time, then what mods
+ * add (modding.js pushes here). New code uses creativeItems().
+ */
+export const CREATIVE_ITEMS = vanillaCreative().map((e) => e.id);

@@ -11,6 +11,7 @@ import { EXTRA_ORES, GEN_HOOKS } from './world.js';
 import { BIOME_KEYS } from './biomes.js';
 import { blockDrops } from './blocks.js';
 import { EXTRA_TILES, TILE, MAX_TILE } from './textures.js';
+import { modTier } from './content.js';
 import { modStoreKey } from './worlds.js';
 
 export const MOD_API_VERSION = '1.2.0';
@@ -29,6 +30,14 @@ const SHAPES = ['cube', 'cross'];
 const SOUNDS = ['stone', 'dirt', 'grass', 'sand', 'wood', 'glass', 'snow'];
 const UI_SOUNDS = ['place', 'break', 'swing', 'hit', 'eat', 'burp', 'splash', 'thunder', 'hurt'];
 const STORE_KEY = 'blockhaven-mod-store2';
+
+// Tool tiers grew from three (wood 1, stone 2, skyglass 3) to the seven in content.js. A mod
+// written for mod API below 1.3 has its tiers read through modTier (3 = skyglass = 6).
+// The launcher checks each mod's declared modApi range but does not pass it to the game, so
+// a mod without one counts as written for this game's API; while that is 1.2.x, every mod is.
+const minVersion = (range) => /(\d+)\.(\d+)/.exec(String(range || ''))?.slice(1).map(Number) || null;
+const before13 = ([a, b]) => a < 1 || (a === 1 && b < 3);
+const usesOldTiers = (mod) => before13(minVersion(mod.modApi) || minVersion(MOD_API_VERSION));
 
 // The running game (world, player, inventory, ...). main.js connects it once
 // the world exists; until then the world/player API throws a clear error.
@@ -140,6 +149,7 @@ function hashStr(str) {
 
 // ---------- the API given to each mod ----------
 function createApi(mod, base, pending) {
+  const tierOf = usesOldTiers(mod) ? modTier : (t) => t;
   const qualify = (key) => {
     if (typeof key !== 'string' || !KEY_RE.test(key)) throw new Error(`Invalid key "${key}" (use lowercase letters, digits and _)`);
     return `${mod.id}:${key}`;
@@ -210,7 +220,7 @@ function createApi(mod, base, pending) {
           emit: Math.max(0, Math.min(15, def.light | 0)),
           hardness: typeof def.hardness === 'number' ? def.hardness : 1,
           tool: def.tool || null,
-          tier: def.tier | 0,
+          tier: tierOf(def.tier | 0),
           gravity: !!def.gravity,
           replaceable: cross,
           support: cross,
@@ -259,7 +269,7 @@ function createApi(mod, base, pending) {
           const t = def.tool;
           if (!TOOLS.includes(t.type)) throw new Error(`${full}: tool.type must be one of ${TOOLS.join(', ')}`);
           item.stack = 1;
-          item.tool = { type: t.type, tier: t.tier | 0 || 1, speed: t.speed ?? 2, dur: t.durability ?? 100, dmg: t.damage ?? 2 };
+          item.tool = { type: t.type, tier: tierOf(t.tier | 0 || 1), speed: t.speed ?? 2, dur: t.durability ?? 100, dmg: t.damage ?? 2 };
         }
         ITEMS[id] = item;
         names.set(full, id);

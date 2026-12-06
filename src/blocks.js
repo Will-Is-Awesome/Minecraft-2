@@ -47,7 +47,8 @@ export const T = {
   CRACK0: 48, // 48..57
   BUCK_HIDE: 64, BUCK_FACE: 65, BUCK_BELLY: 66, ANTLER: 67, HOLLOW_SKIN: 68, HOLLOW_FACE: 69,
   // item sprites use 80..111 (see items.js)
-  // Natural blocks (2.5) use 112..255; mods' textures start at 256 (see modding.js).
+  // Natural blocks (2.5) use 112..255. Blocks added later use 256..767 and item sprites
+  // added later 768..1023; mods' textures start at 1024 (see modding.js).
   SLATE: 112, DEEPSTONE: 113, GRANITE: 114, LIMESTONE: 115, BASALT_SIDE: 116, BASALT_TOP: 117, MARBLE: 118,
   SANDSTONE_SIDE: 119, SANDSTONE_TOP: 120, RED_SANDSTONE_SIDE: 121, RED_SANDSTONE_TOP: 122, COARSE_DIRT: 123,
   MUD: 124, CLAY: 125, BLACK_SAND: 126, PACKED_ICE: 127, SALT_BLOCK: 128, MOSS: 129, ASH: 130, MAGMA: 131,
@@ -60,13 +61,15 @@ export const T = {
   MUSHROOM_SPOTTED: 167, GLOWSHROOM: 168, CAVE_MOSS_TUFT: 169,
 };
 /** Atlas tiles the game draws itself (textures.js); mods get the tiles after these. */
-export const VANILLA_TILES = { first: 0, last: 255 };
+export const VANILLA_TILES = { first: 0, last: 1023 };
 
 const AIR_DEF = {
   name: 'Air', shape: 'none', opaque: false, solid: false, cutout: false, emit: 0, lightOp: 0,
   hardness: -1, tool: null, tier: 0, drop: null, replaceable: true, gravity: false, support: false, sound: 'stone',
   // Biome colour multiplied into the texture: 'none', 'grass' (grass top, grassy plants) or 'leaf'.
   tint: 'none',
+  // Creative palette tab: 'natural', 'stone', 'wood', 'ores', 'colour', 'plants' or 'utility'.
+  category: 'natural',
 };
 
 function def(name, top, side = top, bottom = top, opts = {}) {
@@ -95,8 +98,8 @@ BLOCKS[B.COBBLE] = def('Cobblestone', T.COBBLE, T.COBBLE, T.COBBLE, { hardness: 
 BLOCKS[B.GLASS] = def('Glass', T.GLASS, T.GLASS, T.GLASS, { opaque: false, lightOp: 0, hardness: 0.3, drop: null, sound: 'glass' });
 BLOCKS[B.SNOW] = def('Snowy Turf', T.SNOW, T.SNOW_SIDE, T.DIRT, { hardness: 0.6, tool: 'shovel', drop: B.DIRT, sound: 'snow' });
 BLOCKS[B.BRICK] = def('Brick', T.BRICK, T.BRICK, T.BRICK, { hardness: 2, tool: 'pickaxe', tier: 1 });
-BLOCKS[B.ORE] = def('Skyglass Ore', T.ORE, T.ORE, T.ORE, { hardness: 3, tool: 'pickaxe', tier: 2, drop: 258 });
-BLOCKS[B.BEDROCK] = def('Bedrock', T.BEDROCK, T.BEDROCK, T.BEDROCK, { hardness: -1 });
+BLOCKS[B.ORE] = def('Skyglass Ore', T.ORE, T.ORE, T.ORE, { hardness: 3, tool: 'pickaxe', tier: 5, drop: 258 });
+BLOCKS[B.BEDROCK] = def('Bedrock', T.BEDROCK, T.BEDROCK, T.BEDROCK, { hardness: -1, creative: false });
 BLOCKS[B.CACTUS] = def('Cactus', T.CACTUS_TOP, T.CACTUS_SIDE, T.CACTUS_TOP, { hardness: 0.4, sound: 'grass' });
 BLOCKS[B.LAMP] = def('Sun Lamp', T.LAMP, T.LAMP, T.LAMP, { emit: 15, hardness: 0.3, sound: 'glass' });
 BLOCKS[B.GRAVEL] = def('Gravel', T.GRAVEL, T.GRAVEL, T.GRAVEL, { hardness: 0.6, tool: 'shovel', gravity: true, sound: 'dirt' });
@@ -121,7 +124,7 @@ BLOCKS[B.TORCH] = def('Torch', T.TORCH, T.TORCH, T.TORCH, {
 // Wall torches: `attach` points from the torch to the block holding it (+x east, +z south).
 // They lean away from it, and drop as an ordinary torch.
 for (const [id, attach] of [[B.WALL_TORCH_E, [1, 0]], [B.WALL_TORCH_W, [-1, 0]], [B.WALL_TORCH_S, [0, 1]], [B.WALL_TORCH_N, [0, -1]]]) {
-  BLOCKS[id] = { ...BLOCKS[B.TORCH], shape: 'wallTorch', support: false, attach, drop: B.TORCH };
+  BLOCKS[id] = { ...BLOCKS[B.TORCH], shape: 'wallTorch', support: false, attach, drop: B.TORCH, creative: false };
 }
 
 // ---------- natural blocks (2.5) ----------
@@ -161,7 +164,7 @@ BLOCKS[B.GLOWCAP_CAP] = one('Glowcap Cap', T.GLOWCAP_CAP, { hardness: 0.4, tool:
 BLOCKS[B.PETRIFIED_LOG] = def('Petrified Log', T.PETRIFIED_TOP, T.PETRIFIED_SIDE, T.PETRIFIED_TOP, { hardness: 2.5, tool: 'pickaxe', tier: 1, sound: 'stone' });
 BLOCKS[B.FOSSIL_STONE] = rock('Fossil Stone', T.FOSSIL_STONE, 1.5);
 const CRYSTAL = { opaque: false, cutout: true, lightOp: 1, sound: 'glass' };
-BLOCKS[B.SKYGLASS_CRYSTAL] = one('Skyglass Crystal', T.SKYGLASS_CRYSTAL, { ...CRYSTAL, emit: 7, hardness: 3, tool: 'pickaxe', tier: 2, drop: 258 });
+BLOCKS[B.SKYGLASS_CRYSTAL] = one('Skyglass Crystal', T.SKYGLASS_CRYSTAL, { ...CRYSTAL, emit: 7, hardness: 3, tool: 'pickaxe', tier: 5, drop: 258 });
 BLOCKS[B.CAVE_CRYSTAL] = one('Cave Crystal', T.CAVE_CRYSTAL, { ...CRYSTAL, emit: 12, hardness: 1, tool: 'pickaxe' });
 BLOCKS[B.CORAL_ROSE] = one('Rose Coral', T.CORAL_ROSE, { hardness: 0.6 });
 BLOCKS[B.CORAL_AZURE] = one('Azure Coral', T.CORAL_AZURE, { hardness: 0.6 });
@@ -178,6 +181,22 @@ BLOCKS[B.MUSHROOM_TAN] = plant('Tan Mushroom', T.MUSHROOM_TAN);
 BLOCKS[B.MUSHROOM_SPOTTED] = plant('Spotted Mushroom', T.MUSHROOM_SPOTTED);
 BLOCKS[B.GLOWSHROOM] = plant('Glowshroom', T.GLOWSHROOM, { emit: 11 });
 BLOCKS[B.CAVE_MOSS_TUFT] = plant('Cave Moss', T.CAVE_MOSS_TUFT, { drop: null });
+
+// Creative palette tabs of the blocks above (the rest stay 'natural').
+const CATEGORIES = {
+  stone: ['STONE', 'COBBLE', 'BRICK', 'SLATE', 'DEEPSTONE', 'GRANITE', 'LIMESTONE', 'BASALT', 'MARBLE', 'SANDSTONE',
+    'RED_SANDSTONE', 'FOSSIL_STONE'],
+  wood: ['LOG', 'PLANKS', 'BIRCH_LOG', 'PINE_LOG', 'REDWOOD_LOG', 'ACACIA_LOG', 'PALM_LOG', 'MANGROVE_LOG', 'MAPLE_LOG',
+    'GLOWCAP_STEM', 'PETRIFIED_LOG'],
+  ores: ['ORE', 'COAL_ORE', 'SKYGLASS_CRYSTAL'],
+  colour: ['CLAY_ORANGE', 'CLAY_CREAM', 'CLAY_BROWN'],
+  plants: ['LEAVES', 'BIRCH_LEAVES', 'PINE_LEAVES', 'CACTUS', 'TALL_GRASS', 'FLOWER_RED', 'FLOWER_YELLOW', 'DEAD_BUSH',
+    'REDWOOD_LEAVES', 'ACACIA_LEAVES', 'PALM_LEAVES', 'MANGROVE_LEAVES', 'MAPLE_LEAVES', 'GLOWCAP_CAP', 'CORAL_ROSE',
+    'CORAL_AZURE', 'CORAL_GOLD', 'FERN', 'REEDS', 'SHRUB', 'DRY_GRASS', 'FLOWER_BLUE', 'FLOWER_WHITE', 'FLOWER_VIOLET',
+    'FLOWER_ORANGE', 'MUSHROOM_TAN', 'MUSHROOM_SPOTTED', 'GLOWSHROOM', 'CAVE_MOSS_TUFT'],
+  utility: ['GLASS', 'LAMP', 'TORCH', 'WALL_TORCH_E', 'WALL_TORCH_W', 'WALL_TORCH_S', 'WALL_TORCH_N'],
+};
+for (const [category, keys] of Object.entries(CATEGORIES)) for (const k of keys) BLOCKS[B[k]].category = category;
 
 /** The wall torch held up by the block in direction [dx, dz] (one of the four sides). */
 export const wallTorchFacing = (dx, dz) => (dx > 0 ? B.WALL_TORCH_E : dx < 0 ? B.WALL_TORCH_W : dz > 0 ? B.WALL_TORCH_S : B.WALL_TORCH_N);
@@ -203,6 +222,27 @@ export function blockBox(id) {
 export const isTorch = (id) => id === B.TORCH || BLOCKS[id].shape === 'wallTorch';
 for (let l = 1; l <= 7; l++) BLOCKS[flowId(l)] = { ...BLOCKS[B.WATER] };
 
+/** The B key of each of the game's own block ids (BLOCK_KEYS[B.STONE] === 'STONE'). */
+export const BLOCK_KEYS = [];
+for (const [k, id] of Object.entries(B)) BLOCK_KEYS[id] = k;
+// The next id addBlock hands out: after the natural blocks, in the game's part of the high ids.
+let nextHigh = VANILLA_HIGH.first + NATURAL.length;
+/**
+ * Register one of the game's own blocks at the next free id in VANILLA_HIGH and record it as
+ * B[key]. Ids are saved in worlds, so blocks must always be added in the same order, at the end.
+ * `def` is a full block def (from defineBlock); it should say its `category`.
+ */
+export function addBlock(key, def) {
+  if (key in B) throw new Error(`Block ${key} already exists`);
+  if (nextHigh > VANILLA_HIGH.last) throw new Error('No block ids left in VANILLA_HIGH');
+  const id = nextHigh++;
+  B[key] = id;
+  BLOCK_KEYS[id] = key;
+  BLOCKS[id] = def;
+  refreshBlock(id);
+  return id;
+}
+
 // Fast lookup tables.
 export const OPAQUE = new Uint8Array(BLOCK_ID_LIMIT);      // hides neighbor faces
 export const OCCLUDES = new Uint8Array(BLOCK_ID_LIMIT);    // casts ambient occlusion
@@ -214,16 +254,17 @@ export const REPLACEABLE = new Uint8Array(BLOCK_ID_LIMIT);
 export const STONE_FAMILY = new Uint8Array(BLOCK_ID_LIMIT);
 const STONES = [B.STONE, B.SLATE, B.DEEPSTONE, B.GRANITE, B.LIMESTONE, B.BASALT, B.MARBLE];
 // Rebuilt after mods register blocks (see modding.js).
+function refreshBlock(i) {
+  const b = BLOCKS[i];
+  OPAQUE[i] = b.opaque && b.shape === 'cube' ? 1 : 0;
+  OCCLUDES[i] = (b.opaque || b.cutout) && b.shape === 'cube' ? 1 : 0;
+  LIGHT_OP[i] = b.lightOp;
+  EMIT[i] = b.emit;
+  SOLID[i] = b.solid ? 1 : 0;
+  REPLACEABLE[i] = b.replaceable ? 1 : 0;
+}
 export function refreshBlockTables() {
-  for (let i = 0; i < BLOCK_ID_LIMIT; i++) {
-    const b = BLOCKS[i];
-    OPAQUE[i] = b.opaque && b.shape === 'cube' ? 1 : 0;
-    OCCLUDES[i] = (b.opaque || b.cutout) && b.shape === 'cube' ? 1 : 0;
-    LIGHT_OP[i] = b.lightOp;
-    EMIT[i] = b.emit;
-    SOLID[i] = b.solid ? 1 : 0;
-    REPLACEABLE[i] = b.replaceable ? 1 : 0;
-  }
+  for (let i = 0; i < BLOCK_ID_LIMIT; i++) refreshBlock(i);
   STONE_FAMILY.fill(0);
   for (const id of STONES) STONE_FAMILY[id] = 1;
 }
