@@ -5,9 +5,9 @@ import { packSection, buildSectionMesh, blockDefsForMesher } from './mesher.js';
 import { packSectionMesh } from './meshpack.js';
 import { SH, NS } from './consts.js';
 import { Renderer, perspective, viewMatrix } from './renderer.js';
-import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, isFluid, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isTorch, isBlockId, blockBoxes, solidFace, faceOf, hangsFrom } from './blocks.js';
+import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, isFluid, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isBlockId, blockBoxes, solidFace, faceOf, hangsFrom } from './blocks.js';
 import { facingFromLook } from './shapes.js';
-import { ITEMS, Inventory, itemDef, isFood, I, canHarvest as canHarvestWith, loadStack } from './items.js';
+import { ITEMS, Inventory, itemDef, isFood, I, canHarvest as canHarvestWith, loadStack, pickItem } from './items.js';
 import { tillAt, trample, isFarmland } from './farming.js';
 import { doorPlacement, toggleAt, trapdoorPlacement, ladderPlacement } from './doors.js';
 import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
@@ -1043,12 +1043,7 @@ function placeBlock(b, id) {
 function pickBlock() {
   const h = lookHit();
   if (!h || !h.block) return;
-  let id = h.block.id;
-  if (id === B.GRASS || id === B.SNOW) id = player.survival ? B.DIRT : id;
-  if (isTorch(id)) id = B.TORCH;
-  if (BLOCKS[id].item !== undefined) id = BLOCKS[id].item; // a door's halves and states: the door
-  // A top slab or turned stairs: the item they drop.
-  if (BLOCKS[id].base !== undefined && isBlockId(BLOCKS[id].drop)) id = BLOCKS[id].drop;
+  const id = pickItem(h.block.id, player.survival);
   const at = inv.slots.findIndex((s, i) => i < 9 && s && s.id === id);
   if (at >= 0) selectSlot(at);
   else if (!player.survival) { inv.slots[selected] = { id, count: 64 }; selectSlot(selected); }

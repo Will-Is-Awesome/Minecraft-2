@@ -1,5 +1,5 @@
 // Items (tools, food, materials) and the inventory model. Recipes are in recipes.js.
-import { B, BLOCKS, BLOCK_KEYS, isBlockId } from './blocks.js';
+import { B, BLOCKS, BLOCK_KEYS, isBlockId, isTorch } from './blocks.js';
 import { TIERS, GOLD_TOOLS, TOOL_TYPES, TOOL_LABEL, ORES, CROPS, ARMOR_SETS, ARMOR_LABEL, toolKey, toolStats, armorKey, armorStats } from './content.js';
 
 export const I = {
@@ -147,6 +147,7 @@ addItem('PUMPKIN_SEEDS', 'Pumpkin Seeds');
   for (const c of CROPS) {
     ITEMS[I[c.seed]].plants = B[`${c.block}_0`];
     for (let stage = 0; stage < c.stages; stage++) {
+      BLOCKS[B[`${c.block}_${stage}`]].item = I[c.seed]; // what picking the crop (middle-click) gives
       const ripe = stage === c.stages - 1 && c.ripe;
       BLOCKS[B[`${c.block}_${stage}`]].drop = rolls(ripe ? c.ripe : c.young);
     }
@@ -366,3 +367,16 @@ export function creativeItems() {
  * add (modding.js pushes here). New code uses creativeItems().
  */
 export const CREATIVE_ITEMS = vanillaCreative().map((e) => e.id);
+
+/**
+ * What picking block `id` (middle-click) gives: grass and snowy turf give dirt in Survival; a wall
+ * torch the torch; a block with `item` (a door's halves and states, a crop's stages) that item; a
+ * top slab or turned stairs the block they drop; anything else itself.
+ */
+export function pickItem(id, survival) {
+  if (id === B.GRASS || id === B.SNOW) return survival ? B.DIRT : id;
+  if (isTorch(id)) return B.TORCH;
+  if (BLOCKS[id].item !== undefined) return BLOCKS[id].item;
+  if (BLOCKS[id].base !== undefined && isBlockId(BLOCKS[id].drop)) return BLOCKS[id].drop;
+  return id;
+}

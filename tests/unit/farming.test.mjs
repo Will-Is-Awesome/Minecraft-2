@@ -3,8 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { World, LIT } from '../../src/world.js';
-import { B, BLOCKS, blockDrops, flowId } from '../../src/blocks.js';
-import { I } from '../../src/items.js';
+import { B, BLOCKS, blockDrops, flowId, wallTorchFacing } from '../../src/blocks.js';
+import { I, pickItem } from '../../src/items.js';
 import { CROPS } from '../../src/content.js';
 import { scoop, pour } from '../../src/buckets.js';
 import {
@@ -329,4 +329,17 @@ test('bucket water wets farmland', () => {
   for (let i = 0; i < 1200 && (w.waterQueue.size || w.lavaQueue.size); i++) w.tick(0.05);
   tickFarmland(w, X, G, Z);
   assert.equal(w.getBlock(X, G, Z), B.FARMLAND);
+});
+
+test('picking a crop stage gives its seed item', () => {
+  for (const c of CROPS) {
+    for (let s = 0; s < c.stages; s++) assert.equal(pickItem(B[`${c.block}_${s}`], true), I[c.seed], `${c.block}_${s}`);
+  }
+  // Other blocks as before: grass gives dirt in Survival, a door half the door, a wall torch the torch.
+  assert.equal(pickItem(B.GRASS, true), B.DIRT);
+  assert.equal(pickItem(B.GRASS, false), B.GRASS);
+  assert.equal(pickItem(B.STONE, true), B.STONE);
+  assert.equal(pickItem(B.WILD_WHEAT, true), B.WILD_WHEAT);
+  assert.equal(pickItem(B.OAK_DOOR_UNRO, true), B.OAK_DOOR);
+  assert.equal(pickItem(wallTorchFacing(1, 0), true), B.TORCH);
 });
