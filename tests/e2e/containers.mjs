@@ -213,6 +213,28 @@ await page.evaluate(() => window.game.world.tickFurnaces(60));
 await frames(5);
 check('when the fuel runs out it is the unlit furnace again', await page.evaluate(([p, id]) => window.game.world.getBlock(...p) === id, [F, ids.FURNACE])
   && await page.evaluate((p) => window.game.world.getLight(p[0], p[1], p[2] - 1).block, F) < 10);
+// Smelting on sticks (2 s each) at 60 steps/s: the block stays lit from one stick to the next.
+const stickRun = await page.evaluate(([p, ids]) => {
+  const { world } = window.game;
+  const d = world.data.get(...p);
+  d.input = { id: ids.RAW_IRON, count: 3 }; d.fuel = { id: ids.STICK, count: 12 };
+  let offs = 0, steps = 0, prev = world.getBlock(...p) === ids.FURNACE_LIT;
+  while (d.input && steps < 60 * 60) {
+    world.tickFurnaces(1 / 60);
+    steps++;
+    const lit = world.getBlock(...p) === ids.FURNACE_LIT;
+    if (prev && !lit && d.input) offs++;
+    prev = lit;
+  }
+  const sticksUsed = 12 - (d.fuel ? d.fuel.count : 0);
+  for (let i = 0; i < 60; i++) world.tickFurnaces(1 / 60);
+  const unlitAfter = world.getBlock(...p) === ids.FURNACE;
+  const out = d.output && d.output.count;
+  d.output = d.fuel = null; // leave it empty for the item totals below
+  return { offs, steps, sticksUsed, unlitAfter, out };
+}, [F, ids]);
+check('smelting 3 items on sticks: no lit→unlit change across fuel items until the input runs out, then unlit',
+  stickRun.offs === 0 && stickRun.sticksUsed >= 3 && stickRun.out === 3 && stickRun.unlitAfter, JSON.stringify(stickRun));
 
 // ---------- Chest: store, save, reload ----------
 const C = [X - 3, Y, Z];

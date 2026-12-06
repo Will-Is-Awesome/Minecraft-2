@@ -114,6 +114,85 @@ test('a 60 s step equals sixty 1 s steps', () => {
   assert.deepEqual(c, d);
 });
 
+// Fuel boundaries: the next fuel item lights inside the same step, so the furnace never shows
+// unlit for a frame between two fuel items. The totals are pinned to the numbers from before.
+const sticksRun = (input, sticks, steps, dt = 1 / 60) => {
+  const f = furnace({ input: { id: I.RAW_IRON, count: input }, fuel: { id: I.STICK, count: sticks } });
+  let unlitEdges = 0, prev = false, lastLit = -1;
+  for (let i = 0; i < steps; i++) {
+    const lit = stepFurnace(f, dt);
+    if (prev && !lit) unlitEdges++;
+    if (lit) lastLit = i;
+    prev = lit;
+  }
+  return { f, unlitEdges, lastLit };
+};
+
+test('lit stays true across stick boundaries at 60 steps/s while smelting several items', () => {
+  // 5 raw iron, 20 sticks (40 s of fuel = 5 items): lit every step until the last item is done.
+  const { f, unlitEdges, lastLit } = sticksRun(5, 20, 60 * 50);
+  assert.equal(unlitEdges, 1); // once, at the end
+  assert.ok(lastLit >= 60 * 40 - 2 && lastLit <= 60 * 40, String(lastLit));
+  assert.deepEqual(f.output, { id: I.IRON_INGOT, count: 5 });
+  assert.equal(f.input, null);
+  assert.equal(f.fuel, null);
+  // Every step of the first 40 s is lit.
+  const g = furnace({ input: { id: I.RAW_IRON, count: 5 }, fuel: { id: I.STICK, count: 20 } });
+  for (let i = 0; i < 60 * 40 - 2; i++) assert.equal(stepFurnace(g, 1 / 60), true, `step ${i}`);
+});
+
+test('items smelted and fuel used across fuel boundaries are the same as before the fix', () => {
+  // Pinned from the code before the fix: [input, sticks, dt] -> output, input left, sticks left.
+  for (const [input, sticks, dt, out, inLeft, fuelLeft] of [
+    [3, 20, 1 / 60, 3, 0, 8],
+    [5, 40, 1 / 60, 5, 0, 20],
+    [10, 20, 1 / 60, 5, 5, 0],
+    [4, 16, 1 / 60, 4, 0, 0],
+    [3, 20, 0.05, 3, 0, 8],
+    [4, 30, 1 / 60, 4, 0, 14],
+  ]) {
+    const { f, unlitEdges } = sticksRun(input, sticks, Math.round(120 / dt), dt);
+    const what = `${input} in, ${sticks} sticks, dt ${dt}`;
+    assert.equal(f.output.count, out, what);
+    assert.equal(f.input ? f.input.count : 0, inLeft, what);
+    assert.equal(f.fuel ? f.fuel.count : 0, fuelLeft, what);
+    assert.equal(unlitEdges, 1, what);
+  }
+});
+
+test('at a fuel boundary it goes unlit when the input has run out', () => {
+  // The last item finishes as the stick burns out: no next stick is lit for nothing.
+  const f = furnace({ input: { id: I.RAW_IRON, count: 1 }, fuel: { id: I.STICK, count: 9 }, cook: 6, burn: 2, burnMax: 2 });
+  assert.equal(stepFurnace(f, 2), false);
+  assert.deepEqual(f.output, { id: I.IRON_INGOT, count: 1 });
+  assert.equal(f.input, null);
+  assert.deepEqual(f.fuel, { id: I.STICK, count: 9 });
+  assert.equal(f.burn, 0);
+});
+
+test('at a fuel boundary it does not light fuel when the output is full', () => {
+  // Burning with a blocked output: the current fuel burns out and no new one is taken.
+  const f = furnace({ input: { id: I.RAW_IRON, count: 3 }, fuel: { id: I.STICK, count: 4 }, output: { id: I.IRON_INGOT, count: 64 }, burn: 1, burnMax: 2 });
+  assert.equal(stepFurnace(f, 0.5), true);
+  assert.equal(stepFurnace(f, 1), false);
+  assert.deepEqual(f.fuel, { id: I.STICK, count: 4 });
+  // The last item fills the output as the fuel runs out.
+  const g = furnace({ input: { id: I.RAW_IRON, count: 3 }, fuel: { id: I.STICK, count: 4 }, output: { id: I.IRON_INGOT, count: 63 }, burn: 2, burnMax: 2, cook: 6 });
+  assert.equal(stepFurnace(g, 2.5), false);
+  assert.equal(g.output.count, 64);
+  assert.deepEqual(g.fuel, { id: I.STICK, count: 4 });
+  assert.equal(g.input.count, 2);
+});
+
+test('a fuel boundary in the middle of a step carries the rest of the step to the next fuel', () => {
+  // 1.5 s left on a stick, a 2 s step: 0.5 s goes on the next stick, cooking all 2 s.
+  const f = furnace({ input: { id: I.RAW_IRON, count: 2 }, fuel: { id: I.STICK, count: 2 }, burn: 1.5, burnMax: 2, cook: 1 });
+  assert.equal(stepFurnace(f, 2), true);
+  assert.equal(f.cook, 3);
+  assert.equal(f.burn, 1.5);
+  assert.deepEqual(f.fuel, { id: I.STICK, count: 1 });
+});
+
 test('the block is lit while burning and unlit after', () => {
   const w = flatWorld();
   const calls = watch(w);
