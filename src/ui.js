@@ -530,7 +530,16 @@ export class RecipeBook {
     } else {
       ok = this.grid.fill(r, inv);
       if (ok && all) {
-        while (this.grid.takeAll(inv) > 0 && this.grid.fill(r, inv));
+        let made = 0;
+        for (;;) {
+          const n = this.grid.takeAll(inv);
+          made += n;
+          if (n === 0 || !this.grid.fill(r, inv)) break;
+        }
+        // The set laid out last had no room for its output: it goes back to the inventory it
+        // came from (it always fits there). Anything that somehow does not stays in the grid.
+        this.grid.returnTo(inv).forEach((st, i) => { this.grid.cells[i] = st; });
+        ok = made > 0;
       }
     }
     ui.game.sound(ok ? (all || isBulk(r) ? 'craft' : 'click') : 'click');

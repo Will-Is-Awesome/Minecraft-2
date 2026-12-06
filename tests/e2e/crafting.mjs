@@ -130,6 +130,30 @@ await closeInv();
 check('closing with an item on the cursor drops it at the player', await near(ids.STONE) === 1 && !(await state()).cursor
   && JSON.stringify(await total()) === JSON.stringify(before));
 
+// Shift-click craft-all from the book until the inventory fills: the set laid out last, which
+// cannot be crafted, goes back to the inventory, so nothing is left in the grid.
+await page.waitForFunction(() => window.game.state === 'playing', null, { timeout: 10000 });
+await page.evaluate((ids) => {
+  const { inv, entities } = window.game;
+  entities.items.length = 0;
+  for (let i = 0; i < 36; i++) inv.slots[i] = { id: ids.DIRT, count: 64 };
+  inv.slots[0] = { id: ids.LOG, count: 20 };
+  inv.slots[1] = null;
+}, ids);
+await openInv();
+before = await total();
+await page.keyboard.down('Shift');
+await page.click(`#recipes .recipe[data-out="${ids.PLANKS}"]`);
+await page.keyboard.up('Shift');
+const filled = await page.evaluate((ids) => {
+  const { inv, ui } = window.game;
+  return { log: inv.countOf(ids.LOG), planks: inv.countOf(ids.PLANKS), grid: ui.grid.cells.filter(Boolean).length };
+}, ids);
+check('shift-click craft-all stops when the inventory is full and leaves nothing in the grid',
+  filled.log === 4 && filled.planks === 64 && filled.grid === 0 && JSON.stringify(await total()) === JSON.stringify({ ...before, [ids.LOG]: 4, [ids.PLANKS]: 64 }),
+  JSON.stringify(filled));
+await closeInv();
+
 // Dying with the screen open returns the grid too.
 await page.waitForFunction(() => window.game.state === 'playing', null, { timeout: 10000 });
 await page.evaluate((ids) => { const { inv, entities } = window.game; entities.items.length = 0; inv.slots.fill(null); inv.slots[0] = { id: ids.STONE, count: 5 }; }, ids);
