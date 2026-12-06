@@ -8,6 +8,7 @@ import { Renderer, perspective, viewMatrix } from './renderer.js';
 import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, isFluid, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isTorch, isBlockId, blockBoxes, solidFace, faceOf, hangsFrom } from './blocks.js';
 import { facingFromLook } from './shapes.js';
 import { ITEMS, Inventory, itemDef, isFood, I, canHarvest as canHarvestWith } from './items.js';
+import { loadStack } from './screens.js';
 import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
 import { Player, safeFromLava } from './player.js';
 import { raycast } from './physics.js';
@@ -87,7 +88,8 @@ const DIFFICULTIES = {
   hard: { label: 'Hard', hint: 'Hollows hit for 2½ hearts.', mobDamage: 5 },
 };
 let difficulty = DIFFICULTIES[save?.difficulty] ? save.difficulty : DIFFICULTIES[pending?.difficulty] ? pending.difficulty : 'normal';
-const inv = new Inventory(save?.inv);
+// save.seen: item ids ever held (recipe discovery); older saves have none and seed it from the inventory.
+const inv = new Inventory(save?.inv, save?.seen);
 if (!save) {
   if (player.mode === 'creative') DEFAULT_HOTBAR.forEach((id, i) => { inv.slots[i] = { id, count: 64 }; });
 }
@@ -147,6 +149,8 @@ function writeSave() {
   try {
     worlds.writeSave(worldId, {
       format: worlds.FORMAT, seed, spawn, mode: player.mode, difficulty, inv: inv.serialize(), selected, time: timeOfDay, weather: weather.serialize(),
+      // The inventory's crafting grid, and a stack held on the cursor, so nothing is lost if the page closes.
+      seen: [...inv.seen], grid: ui.grid.serialize(), ...(ui.cursor ? { cursor: { ...ui.cursor } } : {}),
       player: {
         x: player.pos[0], y: player.pos[1], z: player.pos[2], yaw: player.yaw, pitch: player.pitch, fly: player.fly,
         health: player.health, hunger: player.hunger, saturation: player.saturation, air: player.air,
@@ -167,7 +171,9 @@ function writeSave() {
   }
 }
 setInterval(writeSave, 15000);
-window.addEventListener('beforeunload', writeSave);
+// Closing the page: what sits in the crafting grid or on the cursor goes back into the inventory
+// where it fits; the rest is saved where it is (save.grid, save.cursor).
+window.addEventListener('beforeunload', () => { if (saving) ui.stow(); writeSave(); });
 
 // ---------- Chunk streaming ----------
 const OFFSETS = [];
@@ -312,8 +318,23 @@ const ui = new UI(atlas, {
   setSelected: (i) => { selected = i; ui.renderHotbar(); },
   mode: () => player.mode,
   dropItem: (id, count, dur) => throwItem(id, count, dur),
+  dropAtFeet: (id, count, dur) => dropAtFeet(id, count, dur),
   sound: (n) => audio.play(n),
 });
+// The crafting grid and cursor as saved: unknown items are dropped; a saved cursor stack goes back
+// into the inventory, else into the grid, else at the player's feet.
+ui.grid.load(save?.grid);
+{
+  const held = loadStack(save?.cursor);
+  if (held) {
+    held.count = inv.add(held.id, held.count, held.dur);
+    const free = ui.grid.cells.indexOf(null);
+    if (held.count > 0 && free >= 0) ui.grid.cells[free] = held;
+    else if (held.count > 0) dropAtFeet(held.id, held.count, held.dur);
+  }
+}
+// Creative has no grid: give its items back.
+if (player.mode === 'creative') ui.returnAll();
 
 entities.onPickup = (id, count, dur) => {
   const left = inv.add(id, count, dur);
@@ -331,6 +352,7 @@ player.onHurt = () => {
   setTimeout(() => el.classList.remove('on'), 120);
 };
 player.onDeath = () => {
+  if (!$('inventory').hidden) ui.closeInventory();
   state = 'dead';
   document.exitPointerLock();
   $('death-title').textContent = player.deathCause === 'lava' ? 'You burned' : 'You fell';
@@ -340,6 +362,11 @@ player.onLand = (fall) => {
   if (fall > 1.2) audio.play('step', { mat: BLOCKS[player.groundBlock()].sound, vol: 1.5 });
 };
 weather.onThunder = (delay, dist) => setTimeout(() => audio.play('thunder', { vol: Math.max(0.4, 1.2 - dist / 150), crack: dist < 60 ? 1 : 0.3 }), delay * 1000);
+
+// Drop items where the player stands (things that did not fit back in the inventory).
+function dropAtFeet(id, count, dur) {
+  entities.spawnItem(id, count, player.pos[0], player.pos[1] + 0.3, player.pos[2], dur);
+}
 
 function throwItem(id, count, dur) {
   const e = player.eye(), d = player.look();
@@ -455,6 +482,7 @@ function renderWorldSettings(el) {
     b.addEventListener('click', () => {
       player.mode = mode;
       if (player.mode === 'survival') player.fly = false;
+      else ui.returnAll(); // creative has no crafting grid
       updateWorldInfo();
       ui.lastStats = '';
       ui.renderHotbar();
@@ -526,6 +554,8 @@ $('play').addEventListener('click', () => { if (ready) lock(); });
 
 // Save and quit to the title screen: save, then start the page afresh (boot.js shows the title).
 $('save-quit').addEventListener('click', () => {
+  if (!$('inventory').hidden) ui.closeInventory();
+  ui.stow();
   writeSave();
   saving = false;
   streaming = false;

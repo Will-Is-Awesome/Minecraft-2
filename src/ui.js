@@ -1,7 +1,8 @@
 // HUD (hotbar, hearts, hunger, air) and the inventory / crafting screen.
 import { itemIcon, hudIcon } from './textures.js';
-import { itemDef, ITEMS, creativeItems, ingredientIcon, ingredientLabel } from './items.js';
-import { RECIPES } from './recipes.js';
+import { itemDef, ITEMS, creativeItems, ingredientIcon, ingredientLabel, matches } from './items.js';
+import { RECIPES, needsTable, isBulk, discovered } from './recipes.js';
+import { CraftGrid, clickSlot, quickMove, canMake, makeStack } from './screens.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -12,7 +13,7 @@ const PALETTE_TABS = [['all', 'All'], ['natural', 'Natural'], ['stone', 'Stone']
 export class UI {
   constructor(atlas, game) {
     this.atlas = atlas;
-    this.game = game; // { inv, player, getSelected, setSelected, mode(), dropItem(id,count,dur), sound(name) }
+    this.game = game; // { inv, player, getSelected, setSelected, mode(), dropItem(id,count,dur), dropAtFeet(id,count,dur), sound(name) }
     this.cursor = null; // stack held by the mouse in the inventory
     this.cursorEl = $('cursor-item');
     this.hotbarEl = $('hotbar');
@@ -22,6 +23,12 @@ export class UI {
       this.cursorEl.style.top = e.clientY + 'px';
     });
     this.setupPalette();
+    // The inventory's 2×2 crafting grid and its recipe book.
+    this.grid = new CraftGrid(2);
+    this.book = new RecipeBook(this, $('recipes'), {
+      grid: this.grid, searchId: 'recipe-search',
+      onChange: () => { this.afterChange(); },
+    });
   }
 
   // ---------- Creative palette: category tabs and search ----------
@@ -114,15 +121,35 @@ export class UI {
     this.renderInventory();
   }
 
+  /** Put the cursor and the crafting grid back into the inventory; what does not fit stays where it is. */
+  stow() {
+    const inv = this.game.inv;
+    if (this.cursor) {
+      const left = inv.add(this.cursor.id, this.cursor.count, this.cursor.dur);
+      this.cursor = left > 0 ? { ...this.cursor, count: left } : null;
+    }
+    this.grid.cells.forEach((c, i) => {
+      if (!c) return;
+      const left = inv.add(c.id, c.count, c.dur);
+      this.grid.cells[i] = left > 0 ? { ...c, count: left } : null;
+    });
+  }
+
+  /** Return the cursor and grid to the inventory, dropping what does not fit at the player's feet. */
+  returnAll() {
+    this.stow();
+    const left = [this.cursor, ...this.grid.cells].filter(Boolean);
+    this.cursor = null;
+    this.grid.cells.fill(null);
+    for (const s of left) this.game.dropAtFeet(s.id, s.count, s.dur);
+    this.renderCursor();
+  }
+
   closeInventory() {
     $('inventory').hidden = true;
     $('palette-search').blur();
-    if (this.cursor) {
-      const left = this.game.inv.add(this.cursor.id, this.cursor.count, this.cursor.dur);
-      if (left > 0) this.game.dropItem(this.cursor.id, left, this.cursor.dur);
-      this.cursor = null;
-    }
-    this.renderCursor();
+    this.book.blur();
+    this.returnAll();
     this.renderHotbar();
   }
 
@@ -130,34 +157,59 @@ export class UI {
     this.cursorEl.innerHTML = this.cursor ? this.slotHTML(this.cursor) : '';
   }
 
-  slotClick(i, right) {
+  // Slot refs (see screens.js) for the inventory and the crafting grid.
+  invRef(i) {
     const inv = this.game.inv;
-    const s = inv.slots[i];
-    const c = this.cursor;
-    if (!right) {
-      if (!c) { this.cursor = s; inv.slots[i] = null; }
-      else if (!s) { inv.slots[i] = c; this.cursor = null; }
-      else if (s.id === c.id && itemDef(s.id).stack > 1) {
-        const room = itemDef(s.id).stack - s.count;
-        const n = Math.min(room, c.count);
-        s.count += n; c.count -= n;
-        if (c.count <= 0) this.cursor = null;
-      } else { inv.slots[i] = c; this.cursor = s; }
-    } else {
-      if (!c && s) {
-        const half = Math.ceil(s.count / 2);
-        this.cursor = { ...s, count: half };
-        s.count -= half;
-        if (s.count <= 0) inv.slots[i] = null;
-      } else if (c && (!s || (s.id === c.id && s.count < itemDef(s.id).stack))) {
-        if (!s) inv.slots[i] = { ...c, count: 1 };
-        else s.count++;
-        c.count--;
-        if (c.count <= 0) this.cursor = null;
-      }
-    }
-    this.game.sound('click');
+    return { get: () => inv.slots[i], set: (s) => { inv.slots[i] = s; } };
+  }
+
+  invRefs(from, to) {
+    const out = [];
+    for (let i = from; i < to; i++) out.push(this.invRef(i));
+    return out;
+  }
+
+  cellRef(grid, i) { return { get: () => grid.cells[i], set: (s) => { grid.cells[i] = s; } }; }
+
+  outRef(grid) {
+    return {
+      takeOnly: true,
+      get: () => { const r = grid.result(); return r ? makeStack(r.out[0], r.out[1]) : null; },
+      set: () => { grid.take(); },
+    };
+  }
+
+  /**
+   * A slot element for a ref. `shift` is what shift-click does: an array of target refs to move
+   * the stack to, or a function.
+   */
+  refSlotEl(ref, shift) {
+    const s = ref.get();
+    const el = document.createElement('div');
+    el.className = 'slot';
+    el.innerHTML = this.slotHTML(s);
+    if (s) el.title = itemDef(s.id).name;
+    el.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      const right = e.button === 2;
+      if (e.shiftKey && !right && shift) {
+        if (typeof shift === 'function') shift();
+        else quickMove(ref, shift);
+      } else this.cursor = clickSlot(ref, this.cursor, right);
+      this.afterChange('click');
+    });
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+    return el;
+  }
+
+  /** After the player moved items: note what is held as seen, play a sound and redraw. */
+  afterChange(sound) {
+    const inv = this.game.inv;
+    inv.noteHeld();
+    if (this.cursor) inv.seen.add(this.cursor.id);
+    if (sound) this.game.sound(sound);
     this.renderInventory();
+    this.renderHotbar();
   }
 
   renderInventory() {
@@ -170,6 +222,7 @@ export class UI {
     grid.classList.toggle('palette', creative);
     $('palette-bar').hidden = !creative;
     $('palette-empty').hidden = true;
+    const main = this.invRefs(9, 36), hot = this.invRefs(0, 9);
     if (creative) {
       for (const b of $('palette-tabs').children) b.setAttribute('aria-pressed', String(b.dataset.category === this.paletteTab));
       const entries = this.paletteEntries();
@@ -182,8 +235,7 @@ export class UI {
         b.innerHTML = `<img src="${this.icon(id)}" alt="">`;
         b.addEventListener('mousedown', (e) => {
           e.preventDefault();
-          const tool = ITEMS[id]?.tool;
-          inv.slots[this.game.getSelected()] = { id, count: itemDef(id).stack, ...(tool ? { dur: tool.dur } : {}) };
+          inv.slots[this.game.getSelected()] = makeStack(id, itemDef(id).stack);
           this.game.sound('click');
           this.renderInventory();
           this.renderHotbar();
@@ -192,63 +244,153 @@ export class UI {
       }
       grid.scrollTop = scroll;
     } else {
-      for (let i = 9; i < 36; i++) grid.appendChild(this.slotEl(i));
+      main.forEach((ref) => grid.appendChild(this.refSlotEl(ref, hot)));
     }
     const hb = $('inv-hotbar');
     hb.innerHTML = '';
     for (let i = 0; i < 9; i++) {
-      const el = this.slotEl(i, !creative);
-      if (i === this.game.getSelected()) el.classList.add('selected');
+      let el;
       if (creative) {
+        el = document.createElement('div');
+        el.className = 'slot';
+        el.innerHTML = this.slotHTML(inv.slots[i]);
+        if (inv.slots[i]) el.title = itemDef(inv.slots[i].id).name;
         el.addEventListener('mousedown', () => { this.game.setSelected(i); this.renderInventory(); });
-      }
+      } else el = this.refSlotEl(hot[i], main);
+      if (i === this.game.getSelected()) el.classList.add('selected');
       hb.appendChild(el);
     }
     $('recipes-panel').hidden = creative;
-    if (!creative) this.renderRecipes();
+    if (!creative) {
+      this.renderGrid($('craft-grid'), $('craft-out'), this.grid);
+      this.book.render();
+    }
     this.renderCursor();
   }
 
-  slotEl(i, interactive = true) {
-    const s = this.game.inv.slots[i];
-    const el = document.createElement('div');
-    el.className = 'slot';
-    el.innerHTML = this.slotHTML(s);
-    if (s) el.title = itemDef(s.id).name;
-    if (interactive) {
-      el.addEventListener('mousedown', (e) => { e.preventDefault(); this.slotClick(i, e.button === 2); });
-      el.addEventListener('contextmenu', (e) => e.preventDefault());
-    }
-    return el;
+  /** Draw a crafting grid and its output slot. Shift-click moves a cell to the inventory, or crafts all. */
+  renderGrid(gridEl, outEl, grid) {
+    const all = [...this.invRefs(9, 36), ...this.invRefs(0, 9)];
+    gridEl.innerHTML = '';
+    gridEl.style.gridTemplateColumns = `repeat(${grid.w}, 46px)`;
+    grid.cells.forEach((_, i) => gridEl.appendChild(this.refSlotEl(this.cellRef(grid, i), all)));
+    outEl.innerHTML = '';
+    const out = this.refSlotEl(this.outRef(grid), () => { grid.takeAll(this.game.inv); });
+    out.classList.add('out');
+    outEl.appendChild(out);
   }
 
-  renderRecipes() {
-    const inv = this.game.inv;
-    const list = $('recipes');
-    list.innerHTML = '';
-    const sorted = [...RECIPES].sort((a, b) => Number(inv.canCraft(b)) - Number(inv.canCraft(a)));
-    for (const r of sorted) {
-      const ok = inv.canCraft(r);
+  /** For tests and the recipe book: lay out a recipe (or craft it all) as a click on its row does. */
+  craftFromBook(recipe, all = false) {
+    return this.book.craft(recipe, all);
+  }
+}
+
+/**
+ * The recipe book: a search box and the list of discovered recipes, for a crafting grid.
+ * root: the element to fill. opts: { grid, table (at a crafting table), searchId, onChange }.
+ */
+export class RecipeBook {
+  constructor(ui, root, { grid, table = false, searchId = '', onChange = () => {} }) {
+    this.ui = ui;
+    this.grid = grid;
+    this.table = table;
+    this.onChange = onChange;
+    root.innerHTML = '';
+    const bar = document.createElement('div');
+    bar.className = 'palette-search book-search';
+    const label = document.createElement('label');
+    label.textContent = 'Search';
+    this.search = document.createElement('input');
+    this.search.type = 'search';
+    this.search.autocomplete = 'off';
+    this.search.spellcheck = false;
+    if (searchId) { this.search.id = searchId; label.htmlFor = searchId; }
+    bar.append(label, this.search);
+    this.list = document.createElement('div');
+    this.list.className = 'recipes';
+    this.empty = document.createElement('p');
+    this.empty.className = 'note';
+    this.empty.hidden = true;
+    root.append(bar, this.list, this.empty);
+    this.search.addEventListener('input', () => { this.list.scrollTop = 0; this.render(); });
+    // Typing must not reach the game's key bindings; Esc still closes the screen.
+    for (const type of ['keydown', 'keyup']) this.search.addEventListener(type, (e) => { if (e.code !== 'Escape') e.stopPropagation(); });
+  }
+
+  blur() { this.search.blur(); }
+
+  /** Can this recipe be crafted here at all (the inventory's grid cannot make table recipes)? */
+  usable(r) { return this.table ? (isBulk(r) || this.grid.fits(r)) : !needsTable(r) && this.grid.fits(r); }
+
+  /** The recipes to list: discovered ones (all in creative), craftable first, then in RECIPES order. */
+  entries() {
+    const inv = this.ui.game.inv;
+    const creative = this.ui.game.mode() === 'creative';
+    const q = this.search.value.trim().toLowerCase();
+    const extra = this.grid.cells;
+    const rows = [];
+    for (const r of RECIPES) {
+      if (!creative && !discovered(r, inv.seen)) continue;
+      if (q && !itemDef(r.out[0]).name.toLowerCase().includes(q)) continue;
+      const usable = this.usable(r);
+      rows.push({ r, usable, ok: usable && canMake(r, inv, extra) });
+    }
+    return [...rows.filter((e) => e.ok), ...rows.filter((e) => !e.ok)];
+  }
+
+  render() {
+    const ui = this.ui, inv = ui.game.inv;
+    inv.noteHeld();
+    const scroll = this.list.scrollTop;
+    this.list.innerHTML = '';
+    const have = new Map();
+    for (const s of [...inv.slots, ...this.grid.cells]) if (s) have.set(s.id, (have.get(s.id) || 0) + s.count);
+    const count = (ing) => { let n = 0; for (const [id, c] of have) if (matches(ing, id)) n += c; return n; };
+    const entries = this.entries();
+    this.empty.hidden = entries.length > 0;
+    this.empty.textContent = this.search.value.trim() ? 'Nothing matches.' : 'Pick things up to find recipes.';
+    for (const { r, usable, ok } of entries) {
       const row = document.createElement('button');
-      row.className = 'recipe' + (ok ? ' ok' : '');
-      const ins = r.in.map(([ing, n]) => {
-        const have = inv.countOf(ing);
-        return `<span class="ing${have >= n ? '' : ' missing'}" title="${ingredientLabel(ing)}"><img src="${this.icon(ingredientIcon(ing))}" alt="">${n}</span>`;
-      }).join('');
-      row.innerHTML = `<img class="out" src="${this.icon(r.out[0])}" alt=""><span class="rname">${itemDef(r.out[0]).name}${r.out[1] > 1 ? ' ×' + r.out[1] : ''}</span><span class="ings">${ins}</span>`;
+      row.type = 'button';
+      row.className = 'recipe' + (ok ? ' ok' : '') + (usable ? '' : ' locked');
+      row.disabled = !usable;
+      row.dataset.out = String(r.out[0]);
+      const ins = r.in.map(([ing, n]) => `<span class="ing${count(ing) >= n ? '' : ' missing'}" title="${ingredientLabel(ing)}"><img src="${ui.icon(ingredientIcon(ing))}" alt="">${n}</span>`).join('');
+      const note = usable ? '' : '<span class="rnote">needs a crafting table</span>';
+      row.innerHTML = `<img class="out" src="${ui.icon(r.out[0])}" alt=""><span class="rname">${itemDef(r.out[0]).name}${r.out[1] > 1 ? ' ×' + r.out[1] : ''}${note}</span><span class="ings">${ins}</span>`;
       row.addEventListener('mousedown', (e) => {
         e.preventDefault();
-        if (!inv.canCraft(r)) return;
-        let times = e.shiftKey ? 64 : 1;
-        while (times-- > 0 && inv.canCraft(r)) {
-          const res = inv.craft(r);
-          if (res && res[1] > 0) this.game.dropItem(res[0], res[1]);
-        }
-        this.game.sound('craft');
-        this.renderInventory();
-        this.renderHotbar();
+        if (!usable) return;
+        this.craft(r, e.shiftKey);
       });
-      list.appendChild(row);
+      this.list.appendChild(row);
     }
+    this.list.scrollTop = scroll;
+  }
+
+  /**
+   * Click on a recipe: lay one set out in the grid (all: craft as many as possible into the
+   * inventory). Bulk recipes craft straight from the inventory, at a table only. Returns success.
+   */
+  craft(r, all = false) {
+    const ui = this.ui, inv = ui.game.inv;
+    if (!this.usable(r)) return false;
+    let ok = false;
+    if (isBulk(r)) {
+      for (let times = all ? 64 : 1; times > 0 && inv.canCraft(r); times--) {
+        const res = inv.craft(r);
+        if (res && res[1] > 0) ui.game.dropAtFeet(res[0], res[1]);
+        ok = true;
+      }
+    } else {
+      ok = this.grid.fill(r, inv);
+      if (ok && all) {
+        while (this.grid.takeAll(inv) > 0 && this.grid.fill(r, inv));
+      }
+    }
+    ui.game.sound(ok ? (all || isBulk(r) ? 'craft' : 'click') : 'click');
+    this.onChange();
+    return ok;
   }
 }

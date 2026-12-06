@@ -113,12 +113,23 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 2p
 #inv-grid.palette { height: 46vh; max-height: none; align-content: start; }
 .slots.hotrow { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .slots .slot:hover { border-color: rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .09); }
-#recipes { display: flex; flex-direction: column; gap: 3px; max-height: 58vh; overflow-y: auto; padding-right: 4px; }
+#recipes-panel { min-width: 0; }
+.craft-row { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
+.slots.craft-grid { grid-template-columns: repeat(2, 46px); }
+.slots.craft-out { grid-template-columns: 46px; }
+.slots.craft-out .slot { width: 56px; height: 56px; }
+.craft-arrow { font-size: 22px; color: var(--muted); }
+.book-title { margin: 0 0 8px; font: 400 16px/1.2 var(--serif); color: var(--muted); }
+.book-search { margin-bottom: 8px; }
+.recipes { display: flex; flex-direction: column; gap: 3px; max-height: 34vh; overflow-y: auto; padding-right: 4px; }
 .recipe { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 10px; padding: 5px 10px; border-radius: 8px; border: 1px solid transparent; background: rgba(255, 255, 255, .025); text-align: left; opacity: .4; transition: background .12s, border-color .12s; }
 .recipe.ok { opacity: 1; }
 .recipe.ok:hover { background: rgba(255, 255, 255, .07); border-color: var(--line-strong); }
 .recipe img.out { width: 30px; height: 30px; image-rendering: pixelated; }
 .rname { font-size: 13px; }
+.rnote { display: block; font-size: 11px; color: var(--faint); }
+.recipe.locked { cursor: default; }
+.recipe:disabled { color: var(--ink); }
 .ings { display: flex; gap: 8px; }
 .ing { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ing img { width: 18px; height: 18px; image-rendering: pixelated; }
