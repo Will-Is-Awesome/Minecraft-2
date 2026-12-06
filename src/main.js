@@ -9,7 +9,7 @@ import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, isFluid, blockDrops, DEFAULT
 import { facingFromLook } from './shapes.js';
 import { ITEMS, Inventory, itemDef, isFood, I, canHarvest as canHarvestWith, loadStack } from './items.js';
 import { tillAt, trample, isFarmland } from './farming.js';
-import { doorPlacement, toggleAt } from './doors.js';
+import { doorPlacement, toggleAt, trapdoorPlacement, ladderPlacement } from './doors.js';
 import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
 import { Player, safeFromLava } from './player.js';
 import { Armor } from './armor.js';
@@ -914,12 +914,21 @@ function updateUse(dt, hit) {
 // { p, id, def } or null, plus `also: { p, id }` for a second block placed with it (a door's upper
 // half). Slabs go in the top or bottom half, and one slab on the other half of the same kind of
 // slab makes the full block; stairs face away from the player, and blocks with a front (furnace,
-// chest) towards them; doors as doors.js doorPlacement says.
+// chest) towards them; doors, trapdoors and ladders as doors.js says (doorPlacement,
+// trapdoorPlacement, ladderPlacement).
 function placement(b, id) {
   let def = BLOCKS[id];
   if (def.door) {
     const d = doorPlacement(world, b, id, player.look());
     return d && { p: d.lower.p, id: d.lower.id, def: BLOCKS[d.lower.id], also: d.upper };
+  }
+  if (def.shape === 'trapdoor') {
+    const d = trapdoorPlacement(world, b, id, player.look());
+    return d && { p: d.p, id: d.id, def: BLOCKS[d.id] };
+  }
+  if (def.climb) {
+    const d = ladderPlacement(world, b, id);
+    return d && { p: d.p, id: d.id, def: BLOCKS[d.id] };
   }
   // A slab onto the inner face of the same kind of slab fills that block.
   const hitDef = BLOCKS[b.id];

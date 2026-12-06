@@ -580,3 +580,40 @@ test('a door on a section border meshes both halves, in the section of each', as
   assert.equal(a[0].lo[1], y);
   assert.equal(b[0].lo[1], y + 1);
 });
+
+// ---------- thin panels: trapdoors and ladders (section 5, task 5) ----------
+
+test('a stone cube behind a ladder or under a closed trapdoor keeps its face', async () => {
+  for (const id of [B.LADDER_N, B.OAK_TRAPDOOR, B.LADDER_E, B.OAK_TRAPDOOR_TNC]) {
+    assert.equal(defs.hides[id], 0, BLOCKS[id].name);
+    assert.equal(defs.cover[id], 0, BLOCKS[id].name);
+  }
+  {
+    // A ladder hung on the stone north of it: the stone's south face shows through the rungs.
+    const { P, L } = box();
+    P[pi(7, 7, 7)] = B.LADDER_N;
+    P[pi(7, 7, 6)] = B.STONE;
+    const f = facesOf(buildSectionMesh(P, L, 0, 0, 0, defs).solid);
+    assert.equal(f.filter((x) => x.axis === 2 && x.plane === 7 && x.area === 1).length, 1, 'the wall keeps its face');
+    // The ladder itself: its panel's front (at z 7 + 2/16) is drawn; its back against the opaque wall is not.
+    assert.equal(f.filter((x) => x.axis === 2 && Math.abs(x.plane - (7 + 2 / 16)) < 1e-9 && x.area === 1).length, 1, 'the rungs');
+  }
+  {
+    // A closed bottom trapdoor on stone: the stone's top face is still drawn.
+    const { P, L } = box();
+    P[pi(7, 7, 7)] = B.OAK_TRAPDOOR;
+    P[pi(7, 6, 7)] = B.STONE;
+    const f = facesOf(buildSectionMesh(P, L, 0, 0, 0, defs).solid);
+    assert.equal(f.filter((x) => x.axis === 1 && x.plane === 7 && x.area === 1).length, 1, 'the stone top under the hatch');
+    assert.equal(f.filter((x) => x.axis === 1 && Math.abs(x.plane - (7 + 3 / 16)) < 1e-9 && x.area === 1).length, 1, 'the hatch top');
+  }
+  // Alone, a ladder and a hatch draw their six faces.
+  for (const [id, thick] of [[B.LADDER_W, 2 / 16], [B.OAK_TRAPDOOR_TEC, 3 / 16]]) {
+    const { P, L } = box();
+    P[pi(7, 7, 7)] = id;
+    const f = facesOf(buildSectionMesh(P, L, 0, 0, 0, defs).solid);
+    assert.equal(f.length, 6, BLOCKS[id].name);
+    const area = f.reduce((s, x) => s + x.area, 0);
+    assert.ok(Math.abs(area - 2 * (1 + 2 * thick)) < 1e-9, `area ${area}`);
+  }
+});

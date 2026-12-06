@@ -615,6 +615,44 @@ const DOOR_WOOD = { hardness: 3, tool: 'axe', sound: 'wood', category: 'wood' };
 for (const w of WOODS) addDoor(`${w.key}_DOOR`, `${w.name} Door`, DOOR_WOOD);
 addDoor('IRON_DOOR', 'Iron Door', { hardness: 5, tool: 'pickaxe', sound: 'stone', category: 'utility' });
 
+// 11. Trapdoors: a thin hatch on the bottom or top half of a cell; open, it stands against its
+// facing side (shapes.js). 16 states a trapdoor: half, facing, closed / open (see addTrapdoor).
+// They need no support.
+const TRAPDOOR_FIELDS = [
+  ['half', ['bottom', 'top'], ['B', 'T']],
+  ['facing', FACINGS, ['N', 'E', 'S', 'W']],
+  ['open', [false, true], ['C', 'O']],
+];
+/**
+ * Register a trapdoor's 16 states (addStates with TRAPDOOR_FIELDS: half B / T, facing N / E / S / W,
+ * closed C / open O, keyed like OAK_TRAPDOOR_BNC) and one new tile, <KEY>. `facing` is the side the
+ * hatch stands against when open. Each def: `toggle`, `item` (the first id) and drop = item; only
+ * the first is in the creative palette. opts: hardness, tool, sound, category. Returns the first id.
+ */
+export function addTrapdoor(key, name, opts) {
+  const t = newTile(key);
+  const first = nextHigh;
+  return addStates(key, TRAPDOOR_FIELDS, (st) => ({
+    ...AIR_DEF, name, top: t, side: t, bottom: t, shape: 'trapdoor', opaque: false, solid: true, lightOp: 0,
+    replaceable: false, hardness: 1, tier: 0, ...opts,
+    toggle: true, item: first, drop: first,
+    ...(st.half === 'bottom' && st.facing === 'n' && !st.open ? {} : { creative: false }),
+  }));
+}
+for (const w of WOODS) addTrapdoor(`${w.key}_TRAPDOOR`, `${w.name} Trapdoor`, DOOR_WOOD);
+
+// 12. The Ladder: a 2 px panel hung on the side of a whole block, named by the side its wall is on
+// (LADDER_N's wall is north of it). It needs its wall, as wall torches do (`attach`), and bodies in
+// its cell climb it (`climb`, player.js).
+{
+  const t = newTile('LADDER');
+  const ATTACH = { n: [0, -1], e: [1, 0], s: [0, 1], w: [-1, 0] };
+  addFacing('LADDER', (f) => def('Ladder', t, t, t, {
+    shape: 'ladder', opaque: false, cutout: true, solid: true, lightOp: 0,
+    hardness: 0.4, tool: 'axe', sound: 'wood', category: 'utility', attach: ATTACH[f], climb: true,
+  }));
+}
+
 refreshBlockTables();
 
 // Template for new cube blocks (used by mods).

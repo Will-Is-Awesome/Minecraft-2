@@ -307,3 +307,32 @@ test('doors: two columns of three planks make three of that species\' door; iron
   const mixed = grid(3, [P, P], [P, B.BIRCH_PLANKS], [P, P]);
   assert.equal(matchGrid(mixed, 3), null);
 });
+
+// ---------- trapdoors and ladders (section 5, task 5) ----------
+
+test('trapdoors: two rows of three of one species\' planks make two; sticks in an H make three ladders', async () => {
+  const { WOODS, planksKey } = await import('../../src/content.js');
+  const { recipeMatches } = await import('../../src/recipes.js');
+  for (const w of WOODS) {
+    const key = `${w.key}_TRAPDOOR`, m = B[planksKey(w)];
+    const r = find(B[key]);
+    assert.ok(r, key);
+    assert.deepEqual(r.out, [B[key], 2]);
+    assert.deepEqual(r.pattern, ['PPP', 'PPP']);
+    for (const oy of [0, 1]) {
+      const cells = new Array(9).fill(null);
+      for (let y = 0; y < 2; y++) for (let x = 0; x < 3; x++) cells[(y + oy) * 3 + x] = m;
+      assert.equal(matchGrid(cells, 3), r, `${key} at row ${oy}`);
+      assert.deepEqual(RECIPES.filter((x) => x !== r && recipeMatches(x, cells, 3)).map((x) => x.out[0]), [], `${key}: nothing else`);
+    }
+    assert.equal(needsTable(r), true);
+  }
+  assert.equal(matchGrid(grid(3, [P, P, P], [P, P, B.BIRCH_PLANKS]), 3), null, 'mixed planks make nothing');
+  const ladder = find(B.LADDER);
+  assert.deepEqual(ladder.out, [B.LADDER, 3]);
+  assert.deepEqual(ladder.pattern, ['S S', 'SSS', 'S S']);
+  const cells = grid(3, [S, _, S], [S, S, S], [S, _, S]);
+  assert.equal(matchGrid(cells, 3), ladder);
+  assert.deepEqual(RECIPES.filter((x) => x !== ladder && recipeMatches(x, cells, 3)).map((x) => x.out[0]), []);
+  assert.equal(matchGrid(grid(3, [S, _, S], [S, S, S], [S, _, _]), 3), null);
+});

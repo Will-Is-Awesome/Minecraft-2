@@ -7,7 +7,8 @@ import { World, LIT } from '../../src/world.js';
 import { B, BLOCKS, BOXES, blockDrops, withState, isWater } from '../../src/blocks.js';
 import { WH } from '../../src/consts.js';
 import { Body } from '../../src/physics.js';
-import { doorPlacement, toggleAt } from '../../src/doors.js';
+import { doorPlacement, toggleAt, trapdoorPlacement } from '../../src/doors.js';
+import { PANEL } from '../../src/shapes.js';
 
 // Flat world: grass at y 192 (G), plants cleared above it, chunks -1..1 loaded.
 const G = 192, Y = 193, X = 8, Z = 8;
@@ -261,4 +262,127 @@ test('water flows around a door, not through its cell', () => {
   assert.ok(BLOCKS[v.getBlock(X, Y, Z)].door);
   assert.ok(isWater(v.getBlock(X + 3, Y, Z - 1)), 'the water spread along the wall');
   for (let dx = -3; dx <= 3; dx++) assert.equal(v.getBlock(X + dx, Y, Z + 1), B.AIR, `no water behind the door at ${dx}`);
+});
+
+// ---------- trapdoors (section 5, task 5) ----------
+
+const plainBoxes = (boxes) => JSON.parse(JSON.stringify(boxes));
+
+test('toggling a trapdoor stands it against its facing side and lays it back down', () => {
+  const w = flatWorld();
+  const id = withState(B.OAK_TRAPDOOR, { facing: 'e' });
+  w.setBlock(X, Y, Z, id);
+  assert.deepEqual(plainBoxes(BOXES[id]), [[[0, 0, 0], [1, 3 / 16, 1]]]);
+  assert.deepEqual(toggleAt(w, X, Y, Z, () => false), { open: true });
+  const open = w.getBlock(X, Y, Z);
+  assert.equal(open, withState(id, { open: true }));
+  assert.deepEqual(state(open), { half: 'bottom', facing: 'e', open: true });
+  assert.equal(BOXES[open][0], PANEL.e, 'against the east side');
+  // Only its own cell changes.
+  assert.equal(w.getBlock(X, Y + 1, Z), B.AIR);
+  assert.deepEqual(toggleAt(w, X, Y, Z, () => false), { open: false });
+  assert.equal(w.getBlock(X, Y, Z), id);
+  // A top trapdoor opens against the same side.
+  const top = withState(B.BIRCH_TRAPDOOR, { half: 'top', facing: 's' });
+  w.setBlock(X + 2, Y, Z, top);
+  toggleAt(w, X + 2, Y, Z, () => false);
+  assert.equal(BOXES[w.getBlock(X + 2, Y, Z)][0], PANEL.s);
+});
+
+test('a trapdoor does not open or close on a body', () => {
+  const w = flatWorld();
+  const id = withState(B.OAK_TRAPDOOR, { facing: 'e' });
+  w.setBlock(X, Y, Z, id);
+  // Standing by the east side of the cell, where the open hatch would stand.
+  const body = new Body(w, 0.3, 1.8);
+  body.pos = [X + 1.2, Y + 3 / 16, Z + 0.5];
+  const blocked = (p, boxes) => body.overlapsBlock(...p, boxes);
+  assert.equal(toggleAt(w, X, Y, Z, blocked), null);
+  assert.equal(w.getBlock(X, Y, Z), id, 'unchanged');
+  // Clear of the east side: it opens; then a body standing in the cell keeps it from closing on it.
+  body.pos = [X + 2, Y, Z + 0.5];
+  assert.deepEqual(toggleAt(w, X, Y, Z, blocked), { open: true });
+  body.pos = [X + 0.4, Y, Z + 0.5];
+  assert.equal(toggleAt(w, X, Y, Z, blocked), null);
+  assert.equal(state(w.getBlock(X, Y, Z)).open, true, 'still open');
+});
+
+test('bodies walk over a closed bottom trapdoor, stand on a closed top one and fall through an open one', () => {
+  const w = flatWorld();
+  // A bottom hatch on the ground: a 3 px step.
+  w.setBlock(X, Y, Z, B.OAK_TRAPDOOR);
+  const a = new Body(w, 0.3, 1.8);
+  a.stepHeight = 0.5;
+  a.pos = [X - 1.5, Y, Z + 0.5];
+  let highest = 0;
+  for (let t = 0; t < 2; t += 0.02) {
+    a.vel[0] = 3; a.vel[2] = 0; a.vel[1] -= 28 * 0.02;
+    a.move(0.02);
+    if (Math.floor(a.pos[0]) === X && Math.abs(a.pos[0] - X - 0.5) < 0.2) highest = Math.max(highest, a.pos[1]);
+  }
+  assert.ok(a.pos[0] > X + 2, `walked over: ${a.pos}`);
+  assert.ok(Math.abs(highest - (Y + 3 / 16)) < 0.01, `on the hatch at ${highest}`);
+  // A top hatch over a two-deep hole, flush with the ground.
+  w.setBlock(X + 4, G, Z, B.AIR);
+  w.setBlock(X + 4, G - 1, Z, B.AIR);
+  const top = withState(B.OAK_TRAPDOOR, { half: 'top' });
+  w.setBlock(X + 4, G, Z, top);
+  const b = new Body(w, 0.3, 1.8);
+  b.pos = [X + 4.5, Y + 1, Z + 0.5];
+  for (let i = 0; i < 60; i++) { b.vel[1] -= 28 / 60; b.move(1 / 60); }
+  assert.ok(b.onGround && Math.abs(b.pos[1] - Y) < 0.01, `stands on it: ${b.pos}`);
+  // Open (the hatch stands against the north side): the body falls through.
+  toggleAt(w, X + 4, G, Z, (p, boxes) => b.overlapsBlock(...p, boxes));
+  assert.equal(state(w.getBlock(X + 4, G, Z)).open, true);
+  for (let i = 0; i < 60; i++) { b.vel[1] -= 28 / 60; b.move(1 / 60); }
+  assert.ok(Math.abs(b.pos[1] - (G - 1)) < 0.01, `fell to the bottom of the hole: ${b.pos}`);
+});
+
+test('a trapdoor keeps its state in the save, needs no support and drops one trapdoor', () => {
+  const w = flatWorld();
+  const id = withState(B.PINE_TRAPDOOR, { half: 'top', facing: 'w', open: true });
+  w.setBlock(X, Y + 1, Z, id); // hanging in the air
+  const out = broken(w);
+  for (let i = 0; i < 3; i++) w.tick(0.05);
+  const w2 = new World(5, JSON.parse(JSON.stringify(w.serializeMods())), { type: 'flat' });
+  w2.ensure(0, 0, LIT);
+  assert.equal(w2.getBlock(X, Y + 1, Z), id);
+  // The blocks round it go: it stays.
+  w.setBlock(X + 1, Y + 1, Z, B.STONE);
+  w.setBlock(X + 1, Y + 1, Z, B.AIR);
+  w.setBlock(X, G, Z, B.AIR);
+  for (let i = 0; i < 5; i++) w.tick(0.05);
+  assert.equal(w.getBlock(X, Y + 1, Z), id);
+  assert.deepEqual(out, []);
+  // Every state drops the trapdoor item, once.
+  for (const v of BLOCKS[B.PINE_TRAPDOOR].variants.ids) assert.deepEqual(blockDrops(v), [[B.PINE_TRAPDOOR, 1]]);
+  assert.equal(BLOCKS[B.PINE_TRAPDOOR].variants.ids.length, 16);
+});
+
+test('trapdoor placement: the top half from an underside or a side\'s upper half; facing the clicked side or away from the player', () => {
+  const w = flatWorld();
+  w.setBlock(X, Y, Z, B.STONE);
+  const pl = (hit, look = SOUTH) => trapdoorPlacement(w, hit, B.OAK_TRAPDOOR, look);
+  // On top of the ground: bottom half, facing away from the player (looking south: s).
+  let r = pl(onGround(w, X + 2, Z));
+  assert.deepEqual(r.p, [X + 2, Y, Z]);
+  assert.deepEqual(state(r.id), { half: 'bottom', facing: 's', open: false });
+  assert.equal(state(pl(onGround(w, X + 2, Z), [-0.8, -0.6, 0]).id).facing, 'w');
+  // The east side of the stone, low: bottom half against the stone (west of the new cell).
+  r = pl({ hit: [X, Y, Z], normal: [1, 0, 0], id: B.STONE, point: [X + 1, Y + 0.3, Z + 0.5] });
+  assert.deepEqual(r.p, [X + 1, Y, Z]);
+  assert.deepEqual(state(r.id), { half: 'bottom', facing: 'w', open: false });
+  // High on the north side: top half, facing s (the stone is south of the new cell).
+  r = pl({ hit: [X, Y, Z], normal: [0, 0, -1], id: B.STONE, point: [X + 0.5, Y + 0.7, Z] });
+  assert.deepEqual(r.p, [X, Y, Z - 1]);
+  assert.deepEqual(state(r.id), { half: 'top', facing: 's', open: false });
+  // The underside of a block: top half.
+  w.setBlock(X + 4, Y + 2, Z, B.STONE);
+  r = pl({ hit: [X + 4, Y + 2, Z], normal: [0, -1, 0], id: B.STONE, point: [X + 4.5, Y + 2, Z + 0.5] }, [0.8, 0.6, 0]);
+  assert.deepEqual(r.p, [X + 4, Y + 1, Z]);
+  assert.deepEqual(state(r.id), { half: 'top', facing: 'e', open: false });
+  // Into a cell that is taken: nothing. Only trapdoors.
+  w.setBlock(X + 2, Y, Z, B.DIRT);
+  assert.equal(pl(onGround(w, X + 2, Z)), null);
+  assert.equal(trapdoorPlacement(w, onGround(w, X + 6, Z), B.STONE, SOUTH), null);
 });

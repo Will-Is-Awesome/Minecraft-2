@@ -720,6 +720,15 @@ export class World {
     return true;
   }
 
+  // Does the wall a block hangs on (a wall torch, a ladder: attach = [dx, dz] points at it) hold it
+  // up? While the chunk holding the wall is not loaded (state < LIT) it is taken to: the wall
+  // cannot be seen, so the block is left alone until it can.
+  holds(x, y, z, [dx, dz]) {
+    const wx = x + dx, wz = z + dz, c = this.getChunk(wx >> 4, wz >> 4);
+    if (!c || c.state < LIT) return true;
+    return solidFace(this.getBlock(wx, y, wz), faceOf([-dx, 0, -dz]));
+  }
+
   updateFall(x, y, z) {
     if (y <= 0 || y >= WH) return;
     const id = this.getBlock(x, y, z);
@@ -730,7 +739,7 @@ export class World {
       this.setBlock(x, y, z, B.AIR);
       this.setBlock(x, y - 1, z, id);
     } else if ((def.support && !solidFace(below, 2)) || (def.crop && !isFarmland(below)) || (def.hang && !hangsFrom(this.getBlock(x, y + 1, z)))
-      || (def.attach && !solidFace(this.getBlock(x + def.attach[0], y, z + def.attach[1]), faceOf([-def.attach[0], 0, -def.attach[1]])))) {
+      || (def.attach && !this.holds(x, y, z, def.attach))) {
       this.setBlock(x, y, z, B.AIR);
       if (this.onBlockBroken) this.onBlockBroken(x, y, z, id);
     } else if (def.door && !doorStands(this, x, y, z, id)) {

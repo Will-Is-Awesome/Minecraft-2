@@ -118,6 +118,9 @@ export const RECIPES = [
   // Doors (section 5, task 4): two columns of three, one species' planks or iron ingots.
   ...WOODS.map((w) => shaped([B[`${w.key}_DOOR`], 3], ['PP', 'PP', 'PP'], { P: B[planksKey(w)] })),
   shaped([B.IRON_DOOR, 3], ['PP', 'PP', 'PP'], { P: I.IRON_INGOT }),
+  // Trapdoors and the ladder (section 5, task 5).
+  ...WOODS.map((w) => shaped([B[`${w.key}_TRAPDOOR`], 2], ['PPP', 'PPP'], { P: B[planksKey(w)] })),
+  shaped([B.LADDER, 3], ['S S', 'SSS', 'S S'], { S: I.STICK }),
 ];
 
 // ---------- sizes ----------

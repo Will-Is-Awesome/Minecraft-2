@@ -2447,6 +2447,56 @@ export function buildAtlas() {
   tile(T.IRON_DOOR_UPPER, (s) => doorIron(s, true));
   tile(T.IRON_DOOR_LOWER, (s) => doorIron(s, false));
 
+  // ---------- trapdoors and the ladder (section 5, task 5) ----------
+  // A trapdoor: boards across inside a darker frame, two iron straps over them and two small clear
+  // spy-holes between the straps (cut out, so you see through). Symmetric both ways, as the boxed
+  // mesh may show it mirrored or turned.
+  const trapdoor = (s, pal, o) => {
+    planks(s, shade(pal, 0.94), { ...o, vertical: false });
+    const FRAME = shade(pal, 0.68);
+    each((x, y) => {
+      const e = Math.min(x, y, 31 - x, 31 - y);
+      if (e > 2) return;
+      const lit = e === 0 ? -0.3 : e === 2 ? (x <= 2 || y <= 2 ? 0.12 : -0.15) : 0;
+      set(x, y, grain(ramp(FRAME, clamp(0.45 + lit + (fbm(x + 0.5, y + 0.5, 4, 2, s + 9) - 0.5) * 0.3 + rnd() * 0.08)), 4));
+    });
+    // The straps: dark iron, lit along the top row, a rivet near each end and at the middle.
+    for (const sy of [6, 24]) {
+      for (let x = 3; x <= 28; x++) {
+        put(x, sy, grain(ramp(MP.iron, 0.55), 3));
+        put(x, sy + 1, grain(ramp(MP.iron, 0.3), 3));
+      }
+      for (const rx of [5, 15, 16, 26]) put(rx, sy, grain(ramp(MP.iron, 0.9), 3));
+    }
+    // The spy-holes: 4 x 4, each in a dark rim.
+    for (const hx of [9, 19]) {
+      for (let y = 13; y <= 18; y++) for (let x = hx - 1; x <= hx + 4; x++) {
+        const inner = x >= hx && x <= hx + 3 && y >= 14 && y <= 17;
+        if (inner) set(x, y, [0, 0, 0], 0);
+        else scale(x, y, y === 18 ? 1.12 : 0.62);
+      }
+    }
+  };
+  for (const w of WOODS) {
+    const pal = w.key === 'OAK' ? P.planks : WOOD[w.key].planks, o = w.key === 'OAK' ? {} : WOOD[w.key].o;
+    tile(T[`${w.key}_TRAPDOOR`], (s) => trapdoor(s, pal, o));
+  }
+  // The ladder: two rails and four rungs on a clear tile (the wall shows between them). Rails are
+  // lit on their left and shaded on their right; rungs lit on top; a dark peg where each rung meets
+  // a rail.
+  tile(T.LADDER, (s) => {
+    clear();
+    const pal = shade(P.planks, 0.92);
+    const wood = (x, y, f) => set(x, y, grain(ramp(pal, clamp(f + (fbm(x * 0.4 + 0.5, y + 0.5, 3, 2, s) - 0.5) * 0.35 + rnd() * 0.06)), 4));
+    for (const [r0, r1] of [[4, 7], [24, 27]]) {
+      for (let y = 0; y < N; y++) for (let x = r0; x <= r1; x++) wood(x, y, x === r0 ? 0.62 : x === r1 ? 0.2 : 0.45);
+    }
+    for (const ry of [2, 10, 18, 26]) {
+      for (let x = 8; x <= 23; x++) for (let y = ry; y <= ry + 2; y++) wood(x, y, y === ry ? 0.66 : y === ry + 2 ? 0.18 : 0.46);
+      for (const px of [6, 25]) put(px, ry + 1, ramp(shade(pal, 0.5), 0.1));
+    }
+  });
+
   // Tiles supplied by mods: 32x32 RGBA pixel arrays keyed by tile index.
   for (const [i, px] of EXTRA_TILES) {
     const tx = tileX(i), ty = tileY(i);

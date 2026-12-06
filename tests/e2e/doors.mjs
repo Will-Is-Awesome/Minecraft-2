@@ -3,7 +3,9 @@
 // sound; a door under a low ceiling is not placed and not used up; breaking the upper half in
 // Survival drops one door, in Creative none; a door does not close on the player in the doorway;
 // an open door stays open across a save and reload; the outline is the panel; the crafting book
-// makes three doors from six planks. Screenshots go to $BLOCKHAVEN_SHOTS (default: a temp folder).
+// makes three doors from six planks. Ladders placed by right-click up a pillar are climbed by holding
+// W; a trapdoor over a hole holds the player, does not open onto them, and opened drops them through.
+// Screenshots go to $BLOCKHAVEN_SHOTS (default: a temp folder).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -255,6 +257,179 @@ await page.keyboard.press('KeyE');
 await page.waitForFunction(() => window.game.ui.screen === null, null, { timeout: 10000 }).catch(() => {});
 if (await page.evaluate(() => window.game.state !== 'playing')) await play();
 
+// ---------- ladders (section 5, task 5) ----------
+// A cobble pillar six high at x = X + 3 with a platform on top to the east; six ladders placed by
+// right-click on its west side, from the bottom up; holding W climbs them onto the top.
+const LX = X + 3, LZ = Z;
+await page.evaluate(([X, Y, Z, LX, LZ, ids, ladder]) => {
+  const { world, inv, entities } = window.game;
+  for (let dx = -7; dx <= 7; dx++) for (let dz = -7; dz <= 7; dz++) {
+    world.setBlock(X + dx, Y - 1, Z + dz, ids.GRASS);
+    for (let y = Y; y < Y + 8; y++) world.setBlock(X + dx, y, Z + dz, ids.AIR);
+  }
+  for (let y = Y; y < Y + 6; y++) world.setBlock(LX, y, LZ, ids.COBBLE);
+  for (let dx = 1; dx <= 3; dx++) for (let dz = -1; dz <= 1; dz++) world.setBlock(LX + dx, Y + 5, LZ + dz, ids.COBBLE);
+  inv.slots.fill(null);
+  inv.slots[0] = { id: ladder, count: 8 };
+  entities.items.length = 0;
+}, [X, Y, Z, LX, LZ, ids, await page.evaluate(async () => (await import('/src/blocks.js')).B.LADDER)]);
+const L = await page.evaluate(async () => {
+  const { B } = await import('/src/blocks.js');
+  return { LADDER: B.LADDER, E: B.LADDER_E, TRAP: B.OAK_TRAPDOOR };
+});
+await page.keyboard.press('Digit1');
+await setPlayer([LX - 1.5, Y + 0.01, LZ + 0.5]);
+await frames(3);
+const placedLadders = [];
+for (let k = 0; k < 6; k++) {
+  const aimed = await aimAt([LX, Y + k + 0.5, LZ + 0.5]);
+  await rightClick();
+  placedLadders.push([aimed, await block([LX - 1, Y + k, LZ])]);
+}
+check('six ladders placed by right-click on the pillar\'s west side, hung on it (LADDER_E)',
+  placedLadders.every(([aimed, id], k) => aimed === [LX, Y + k, LZ].join() && id === L.E), JSON.stringify(placedLadders));
+check('six ladders used', await count(L.LADDER) === 2);
+// A click on the top of the ground places no ladder.
+await aimAt([LX - 2.5, Y, LZ + 1.5]);
+await rightClick();
+check('a ladder is not placed on top of a block', await block([LX - 3, Y, LZ + 1]) === ids.AIR && await count(L.LADDER) === 2);
+// The outline of a ladder, aimed at from the side (south-west), is its 2 px panel.
+await setPlayer([LX - 2.5, Y + 0.01, LZ + 2.5]);
+await frames(2);
+check('aiming at a ladder from the side', await aimAt([LX - 0.06, Y + 1.5, LZ + 0.5]) === [LX - 1, Y + 1, LZ].join());
+await frames(3);
+{
+  const o = await page.evaluate(() => {
+    const h = window.game.lookHit();
+    return { box: JSON.stringify(h && h.block && h.block.box), outline: JSON.stringify(window.game.renderer.outlineBox) };
+  });
+  const want = JSON.stringify([[14 / 16, 0, 0], [1, 1, 1]]);
+  check('a ladder\'s aim box and outline are the 2 px panel against its wall', o.box === want && o.outline === want, JSON.stringify(o));
+}
+await page.screenshot({ path: path.join(SHOTS, 'ladder-outline-side.png') });
+console.log(`  screenshot: ${path.join(SHOTS, 'ladder-outline-side.png')}`);
+// Climb: face east at the foot of the ladder, hold W until on the platform.
+await setPlayer([LX - 0.5, Y + 0.01, LZ + 0.5], -Math.PI / 2, 0);
+await frames(3);
+await page.keyboard.down('KeyW');
+const climbed = await page.waitForFunction(([LX, Y]) => {
+  const p = window.game.player;
+  return p.onGround && p.pos[1] > Y + 5.9 && p.pos[0] > LX + 0.2;
+}, [LX, Y], { timeout: 60000, polling: 'raf' }).then(() => true).catch(() => false);
+await page.keyboard.up('KeyW');
+await frames(3);
+{
+  const p = await page.evaluate(() => [...window.game.player.pos, window.game.player.health]);
+  check('holding W climbs the ladder onto the top', climbed && Math.abs(p[1] - (Y + 6)) < 0.05, p.map((v) => v.toFixed(3)).join());
+  check('without being hurt', p[3] === 20, String(p[3]));
+}
+
+// ---------- trapdoors ----------
+// A hole two deep at (TX, Y - 1, TZ); a trapdoor placed by right-click high on the hole's far (east)
+// side goes in the top half of the hole's top cell, facing east, flush with the ground.
+const [TX, TZ] = [X - 3, Z + 2];
+await page.evaluate(([TX, Y, TZ, ids, trap]) => {
+  const { world, inv } = window.game;
+  world.setBlock(TX, Y - 1, TZ, ids.AIR);
+  world.setBlock(TX, Y - 2, TZ, ids.AIR);
+  inv.slots[1] = { id: trap, count: 2 };
+}, [TX, Y, TZ, ids, L.TRAP]);
+await page.keyboard.press('Digit2');
+await setPlayer([TX - 1.5, Y + 0.01, TZ + 0.5]);
+await frames(3);
+check('aiming at the upper half of the hole\'s east side', await aimAt([TX + 1, Y - 0.25, TZ + 0.5]) === [TX + 1, Y - 1, TZ].join());
+await rightClick();
+check('right-click puts a closed top trapdoor there, facing east',
+  JSON.stringify(await stateOf([TX, Y - 1, TZ])) === JSON.stringify({ half: 'top', facing: 'e', open: false }), JSON.stringify(await stateOf([TX, Y - 1, TZ])));
+check('one trapdoor used', await count(L.TRAP) === 1);
+// Stand on it and open it: the player falls through to the bottom of the hole.
+await setPlayer([TX + 0.5, Y + 0.3, TZ + 0.5]);
+await frames(10);
+{
+  const y = await page.evaluate(() => window.game.player.pos[1]);
+  check('the player stands on the closed trapdoor', Math.abs(y - Y) < 0.01, y.toFixed(3));
+}
+await setPlayer([TX + 0.32, Y + 0.01, TZ + 0.5]); // clear of the east side, where it stands when open
+await frames(5);
+await aimAt([TX + 0.5, Y, TZ + 0.5]);
+await rightClick();
+check('right-click opens it, with the door sound', (await stateOf([TX, Y - 1, TZ]))?.open === true
+  && await page.evaluate(() => window.sounds.some(([s, o]) => s === 'door' && o.open)));
+await page.waitForFunction((Y) => window.game.player.onGround && window.game.player.pos[1] < Y - 1.9, Y, { timeout: 20000, polling: 'raf' }).catch(() => {});
+{
+  const y = await page.evaluate(() => window.game.player.pos[1]);
+  check('and the player falls through it to the bottom of the hole', Math.abs(y - (Y - 2)) < 0.01, y.toFixed(3));
+}
+// A bottom trapdoor facing east on the ground: with the player standing on its east edge (where
+// the open hatch would stand) right-click does nothing; opened, it does not close onto the player
+// standing in its cell.
+const T2 = [TX + 3, Y, TZ];
+await page.evaluate(async ([T2]) => {
+  const { B, withState } = await import('/src/blocks.js');
+  window.game.world.setBlock(...T2, withState(B.OAK_TRAPDOOR, { facing: 'e' }));
+}, [T2]);
+await setPlayer([T2[0] + 0.75, Y + 0.3, T2[2] + 0.5]);
+await frames(10);
+let n0 = await page.evaluate(() => window.sounds.length);
+await aimAt([T2[0] + 0.3, Y + 0.1, T2[2] + 0.5]);
+await rightClick();
+{
+  const st = await stateOf(T2);
+  check('a trapdoor does not open onto the player', st?.open === false
+    && await page.evaluate((n) => window.sounds.slice(n).every(([s]) => s !== 'door'), n0), JSON.stringify(st));
+}
+await setPlayer([T2[0] - 0.6, Y + 0.01, T2[2] + 0.5]);
+await frames(5);
+await aimAt([T2[0] + 0.5, Y + 0.1, T2[2] + 0.5]);
+await rightClick();
+check('clear of it, right-click opens it', (await stateOf(T2))?.open === true, JSON.stringify(await stateOf(T2)));
+await setPlayer([T2[0] + 0.4, Y + 0.01, T2[2] + 0.5]);
+await frames(5);
+n0 = await page.evaluate(() => window.sounds.length);
+await aimAt([T2[0] + 0.9, Y + 0.5, T2[2] + 0.5]);
+await rightClick();
+{
+  const st = await stateOf(T2);
+  check('and it does not close onto the player standing in its cell', st?.open === true
+    && await page.evaluate((n) => window.sounds.slice(n).every(([s]) => s !== 'door'), n0), JSON.stringify(st));
+}
+
+// ---------- pictures: ladders and trapdoors ----------
+await page.evaluate(async ([X, Y, Z, LX, LZ, ids]) => {
+  const { world } = window.game;
+  const { B, withState } = await import('/src/blocks.js');
+  // A torch beside the ladder run; a three-high wall west of the pillar with ladders round a corner.
+  world.setBlock(LX - 1, Y + 2, LZ + 1, B.WALL_TORCH_E);
+  world.setBlock(LX, Y + 2, LZ + 1, ids.COBBLE);
+  for (let y = Y; y < Y + 3; y++) {
+    world.setBlock(X - 5, y, Z - 4, ids.COBBLE);
+    world.setBlock(X - 5, y, Z - 3, B.LADDER_N); // on the south side
+    world.setBlock(X - 4, y, Z - 4, B.LADDER_W); // on the east side
+  }
+  // Trapdoors on a row of posts: flat (bottom, top) and upright (open), closed and open.
+  const row = [[{ half: 'bottom' }, B.OAK_TRAPDOOR], [{ half: 'top' }, B.BIRCH_TRAPDOOR], [{ half: 'bottom', open: true, facing: 'n' }, B.PINE_TRAPDOOR],
+    [{ half: 'top', open: true, facing: 'e' }, B.ACACIA_TRAPDOOR], [{ half: 'bottom' }, B.MANGROVE_TRAPDOOR], [{ half: 'top' }, B.MAPLE_TRAPDOOR]];
+  row.forEach(([st, id], i) => world.setBlock(X - 4 + 2 * i, Y, Z + 5, withState(id, st)));
+  for (let i = 0; i < 6; i++) world.setBlock(X - 4 + 2 * i, Y + 1, Z + 6, ids.COBBLE);
+  window.game.entities.items.length = 0;
+  window.game.setTime(0.25);
+}, [X, Y, Z, LX, LZ, ids]);
+const look = async (name, pos, q) => {
+  await setPlayer(pos);
+  const hit = await aimAt(q);
+  await frames(30);
+  await page.screenshot({ path: path.join(SHOTS, name) });
+  console.log(`  screenshot: ${path.join(SHOTS, name)} (aimed at ${hit})`);
+  return hit;
+};
+await page.evaluate(() => { window.game.ui.toast = () => {}; });
+await look('ladder-run-torch.png', [LX - 3.5, Y + 0.01, LZ + 0.5], [LX - 0.1, Y + 2.5, LZ + 0.5]);
+await look('ladder-corner.png', [X - 2, Y + 0.01, Z - 1], [X - 4.5, Y + 1.5, Z - 3.5]);
+await look('trapdoors-row.png', [X + 1, Y + 0.01, Z + 1.5], [X + 1, Y, Z + 5]);
+await look('trapdoor-closed-outline.png', [X - 4 + 0.5, Y + 0.01, Z + 3], [X - 3.5, Y + 0.1, Z + 5.5]);
+await look('trapdoor-top-outline.png', [X - 2 + 0.5, Y + 0.01, Z + 3], [X - 1.5, Y + 0.95, Z + 5.5]);
+await look('trapdoor-open-outline.png', [X + 0.5, Y + 0.01, Z + 3], [X + 0.5, Y + 0.6, Z + 5.1]);
+
 // ---------- pictures: a row of doors ----------
 // A wall along z = Z - 3 from X - 6 to X + 6; doorways hold, west to east: an oak door closed and
 // one open hinged left, a birch pair (double doors) both open (then both closed), an acacia door open hinged right,
@@ -304,7 +479,13 @@ await page.evaluate(async ([X, Y, Z]) => {
 }, [X, Y, Z]);
 await shot('doors-south-pair-closed.png', [X - 1, Y + 0.01, Z + 0.5], [X - 1, Y + 1.2, Z - 2.1]);
 await shot('doors-north-pair-closed.png', [X - 1, Y + 0.01, Z - 6], [X - 1, Y + 1.2, Z - 2.9]);
-await shot('doors-outline-open.png', [X - 4.5, Y + 0.01, Z + 0.5], [X - 3.1, Y + 1.2, Z - 2.5]);
+// The open oak door hinged left (facing south: its panel on the west side, x 0..3/16 of its cell),
+// aimed at from the south-east through the doorway.
+await setPlayer([X - 2.5, Y + 0.01, Z + 0.5]);
+check('aiming at the open door\'s panel for its picture', await aimAt([X - 4 + 0.09, Y + 1.2, Z - 2.5]) === [X - 4, Y + 1, Z - 3].join());
+await frames(30);
+await page.screenshot({ path: path.join(SHOTS, 'doors-outline-open.png') });
+console.log(`  screenshot: ${path.join(SHOTS, 'doors-outline-open.png')}`);
 // The hotbar with the nine door icons.
 await page.evaluate(async () => {
   const { B } = await import('/src/blocks.js');
