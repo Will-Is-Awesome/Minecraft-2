@@ -19,8 +19,7 @@ import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SET
 import { buildSettingsScreen } from './settings-ui.js';
 import * as worlds from './worlds.js';
 import { normalizeGen, genLabel } from './gensettings.js';
-import { SURFACE_BIOME_KEYS, BIOME_KEYS, BIOMES, UNDER_NAMES } from './biomes.js';
-import { snowLine } from './terrain.js';
+import { SURFACE_BIOME_KEYS, BIOME_KEYS, UNDER_NAMES } from './biomes.js';
 import { liveSettings, onFullscreenChange, applyUiScale as applyUiScaleTo } from './window-settings.js';
 
 const DAY_LENGTH = 1200;
@@ -848,14 +847,12 @@ function debugBiome(p) {
   return BIOME_NAMES[world.biomeAt(x, z)] + (under ? ` (${under})` : '');
 }
 
+// The weather at the player's column, worked out again only when the player changes column.
+let precipAt = { x: NaN, z: NaN, type: null };
 function precipitationType() {
   const x = Math.floor(player.pos[0]), z = Math.floor(player.pos[2]);
-  const precip = BIOMES[world.biomeAt(x, z)].precip;
-  if (precip === 'none') return null;
-  if (precip === 'snow') return 'snow';
-  // Rain turns to snow above the line where the generator starts snow cover.
-  if (player.pos[1] > world.sea + 30 && player.pos[1] > snowLine(world.sea, world.terrain.sample(x, z).temp)) return 'snow';
-  return 'rain';
+  if (x !== precipAt.x || z !== precipAt.z) precipAt = { x, z, type: world.terrain.precipitation(x, z) };
+  return precipAt.type;
 }
 
 function crackMesh(hit, progress) {

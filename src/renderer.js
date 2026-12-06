@@ -131,7 +131,7 @@ export function viewMatrix(yaw, pitch, eye) {
 }
 
 const STRIDE = 12 * 4;     // world meshes: x y z u v shade sky block anim r g b
-const DYN_STRIDE = 9 * 4;  // entities, particles and cracks: the same without the tint
+const DYN_STRIDE = 9 * 4;  // mining cracks: the same without the tint
 
 export class Renderer {
   constructor(canvas) {
@@ -152,7 +152,7 @@ export class Renderer {
     this.clouds = this.makeFlat(new Float32Array(0));
     this.rain = this.makeFlat(new Float32Array(0));
     this.bolt = this.makeFlat(new Float32Array(0));
-    this.dyn = this.makePart(new Float32Array(0), gl.DYNAMIC_DRAW); // entities, particles
+    this.dyn = this.makePart(new Float32Array(0), gl.DYNAMIC_DRAW, true); // entities, items, particles (tinted)
     this.crack = this.makePart(new Float32Array(0), gl.DYNAMIC_DRAW);
     this.scale = 1;        // resolution scale, 0.4..1
     this.brightness = 0.5;
@@ -183,7 +183,7 @@ export class Renderer {
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, obj.vbo);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-    obj.count = data.length / 9; // dynamic parts have no tint
+    obj.count = data.length / obj.floats;
   }
 
   setAtlas(canvas) {
@@ -209,7 +209,9 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, on && this.mipLevels > 1 ? gl.NEAREST_MIPMAP_LINEAR : gl.NEAREST);
   }
 
-  makePart(data, usage) {
+  // A vertex buffer in the world format; `tinted` parts carry the r g b tint (12 floats a
+  // vertex), others 9. World meshes are tinted; dynamic parts say which they are.
+  makePart(data, usage, tinted = usage !== this.gl.DYNAMIC_DRAW) {
     const gl = this.gl;
     if (!data.length && usage !== gl.DYNAMIC_DRAW) return null;
     const vao = gl.createVertexArray();
@@ -217,7 +219,6 @@ export class Renderer {
     const vbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
     gl.bufferData(gl.ARRAY_BUFFER, data, usage || gl.STATIC_DRAW);
-    const tinted = usage !== gl.DYNAMIC_DRAW;
     const stride = tinted ? STRIDE : DYN_STRIDE;
     const attrs = [[0, 3, 0], [1, 2, 12], [2, 1, 20], [3, 1, 24], [4, 1, 28], [5, 1, 32]];
     if (tinted) attrs.push([6, 3, 36]);
@@ -226,7 +227,8 @@ export class Renderer {
       gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, off);
     }
     gl.bindVertexArray(null);
-    return { vao, vbo, count: data.length / (tinted ? 12 : 9) };
+    const floats = tinted ? 12 : 9;
+    return { vao, vbo, floats, count: data.length / floats };
   }
 
   freePart(part) {

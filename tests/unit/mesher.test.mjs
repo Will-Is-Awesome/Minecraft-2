@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildSectionMesh, blockDefsForMesher, packSection, STRIDE } from '../../src/mesher.js';
-import { B } from '../../src/blocks.js';
+import { B, BLOCKS } from '../../src/blocks.js';
 import { ColumnStore } from '../../src/sections.js';
 import { NS, WH, idx } from '../../src/consts.js';
 
@@ -275,4 +275,42 @@ test('the worker job and the inline build produce identical vertex data', async 
   assert.deepEqual(job.reply.solid, inline.solid);
   assert.deepEqual(job.reply.water, inline.water);
   assert.ok(inline.solid.some((v, i) => i % STRIDE >= 9 && v !== 1), 'some vertex is tinted');
+});
+
+test('a glowing block lights its own faces even in the dark; others take the light beside them', () => {
+  for (const [id, glow] of [[B.CAVE_CRYSTAL, true], [B.MAGMA, true], [B.GLOWSHROOM, true], [B.STONE, false]]) {
+    const { P, L } = box();
+    L.fill(0); // no sky light, no block light anywhere
+    P[pi(7, 7, 7)] = id;
+    const m = buildSectionMesh(P, L, 0, 0, 0, defs);
+    assert.ok(m.solid.length > 0);
+    const emit = BLOCKS[id].emit;
+    for (let v = 0; v < m.solid.length; v += STRIDE) {
+      const blk = m.solid[v + 7];
+      if (glow) assert.ok(Math.abs(blk - emit / 15) < 1e-6, `${BLOCKS[id].name}: block light ${blk}, want ${emit / 15}`);
+      else assert.equal(blk, 0);
+    }
+  }
+});
+
+test('top-corner tints blend the four columns around each corner, in z as well as in x', () => {
+  // A 2 x 2 patch of grass (columns 7-8 in x and z); the tint's red changes across x and its
+  // green across z, so every top corner sees its own mix.
+  const b = box();
+  for (const [x, z] of [[7, 7], [8, 7], [7, 8], [8, 8]]) b.P[pi(x, 7, z)] = B.GRASS;
+  const G = grid(0);
+  // Grid index x + 1 is block column x; columns 7 and below are low in x, 8 and above high.
+  for (let z = 0; z < 18; z++) for (let x = 0; x < 18; x++) G[z * 18 + x] = c565(x <= 8 ? 248 : 0, z <= 8 ? 0 : 252, 0);
+  const vs = tintsOf(buildSectionMesh(b.P, b.L, 0, 0, 0, defs, G, grid(0)).solid).filter((v) => v.pos[1] === 8 && v.rgb[2] === 0);
+  const R = un565(c565(248, 0, 0))[0], Gn = un565(c565(0, 252, 0))[1];
+  const want = (x, z) => [x === 8 ? R / 2 : x < 8 ? R : 0, z === 8 ? Gn / 2 : z < 8 ? 0 : Gn, 0];
+  let seen = 0;
+  for (const v of vs) {
+    const [x, , z] = v.pos;
+    assert.ok(near(v.rgb, want(x, z), 1e-5), `corner ${x},${z}: ${v.rgb} vs ${want(x, z)}`);
+    seen++;
+  }
+  // 4 faces x 6 vertices; the centre corner (8, 8) mixes all four columns.
+  assert.equal(seen, 24);
+  assert.ok(vs.some((v) => v.pos[0] === 8 && v.pos[2] === 8));
 });

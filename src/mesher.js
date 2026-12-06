@@ -7,7 +7,9 @@
 // arguments, so a worker can run it with a structured clone of the block defs.
 import { CS, SH, WH, idx } from './consts.js';
 import { tileU, tileV } from './textures.js';
-import { BLOCKS, B, OPAQUE, OCCLUDES, LIGHT_OP, BLOCK_ID_LIMIT, waterLevel } from './blocks.js';
+import { BLOCKS, B, OPAQUE, OCCLUDES, LIGHT_OP, EMIT, BLOCK_ID_LIMIT, waterLevel } from './blocks.js';
+
+const ZERO_EMIT = new Uint8Array(BLOCK_ID_LIMIT);
 
 const PW = SH + 2; // 18: the section plus a border on each side
 const P = new Uint16Array(PW * PW * PW); // block ids
@@ -102,6 +104,7 @@ export function blockDefsForMesher() {
     shape: new Uint8Array(n), top: new Uint16Array(n), side: new Uint16Array(n), bottom: new Uint16Array(n),
     opaque: new Uint8Array(n), occludes: new Uint8Array(n), lightOp: new Uint8Array(n), cutout: new Uint8Array(n),
     attachX: new Int8Array(n), attachZ: new Int8Array(n), level: new Uint8Array(n), tint: new Uint8Array(n),
+    emit: new Uint8Array(n),
   };
   for (let id = 0; id < n; id++) {
     const b = BLOCKS[id];
@@ -116,6 +119,7 @@ export function blockDefsForMesher() {
     if (b.attach) { d.attachX[id] = b.attach[0]; d.attachZ[id] = b.attach[1]; }
     d.level[id] = waterLevel(id);
     d.tint[id] = b.tint === 'grass' ? 1 : b.tint === 'leaf' ? 2 : 0;
+    d.emit[id] = EMIT[id];
   }
   return d;
 }
@@ -188,6 +192,8 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
     tc[0] = r / 124; tc[1] = g / 252; tc[2] = b / 124;
   };
   const { shape: SHP, opaque: OPQ, occludes: OCC, lightOp: LOP, cutout: CUT, level: LVL } = defs;
+  // A glowing block's own faces are lit at least by its own light, whatever lies beside them.
+  const EMT = defs.emit || ZERO_EMIT;
   const solid = [];
   const water = [];
   const sky = [0, 0, 0, 0], blk = [0, 0, 0, 0], shade = [0, 0, 0, 0], aos = [0, 0, 0, 0];
@@ -202,7 +208,7 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
 
     if (shape === CROSS) {
       const l = L[p];
-      const sk = (l >> 4) / 15, bl = (l & 15) / 15;
+      const sk = (l >> 4) / 15, bl = Math.max(l & 15, EMT[id]) / 15;
       const t = defs.side[id];
       // Plants take their own column's tint on every quad.
       const tk = TNT[id], T = tk === 1 ? G : tk === 2 ? F : null, tv = T ? T[(z + 1) * PW + (x + 1)] : 0xffff;
@@ -254,6 +260,7 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
     const anim = cutout ? 2 : 0;
     const tk = TNT[id];
     const TA = tk === 1 ? G : tk === 2 ? F : null;
+    const glow = EMT[id];
     for (let fi = 0; fi < 6; fi++) {
       const f = FACES[fi];
       const nb = P[p + f.nd];
@@ -274,7 +281,7 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
         if (!(s1 && s2)) add(a3);
         if (!n) { const l = L[pn]; ss = l >> 4; sb = l & 15; n = 1; }
         sky[k] = ss / n / 15;
-        blk[k] = sb / n / 15;
+        blk[k] = Math.max(sb / n, glow) / 15;
         shade[k] = f.s * AO_CURVE[ao];
         if (tinted) { cornerTint(TA, x, z, f.c[k][0], f.c[k][2]); tr[k] = tc[0]; tg[k] = tc[1]; tb[k] = tc[2]; } else { tr[k] = tg[k] = tb[k] = 1; }
       }

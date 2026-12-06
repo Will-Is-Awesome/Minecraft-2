@@ -231,7 +231,7 @@ const entries = (page) => page.evaluate((k) => JSON.parse(localStorage.getItem(k
   const g = await startGame({ query: `?seed=${n}`, init: seedInit([[WORLDS_KEY, JSON.stringify(entry)]]) });
   const { page } = g;
   const r = await page.evaluate(async () => {
-    const { world, player, placeAtSpawn } = window.game;
+    const { world } = window.game;
     let hit = null;
     for (let x = -4000; x <= 4000 && !hit; x += 24) for (let z = -4000; z <= 4000 && !hit; z += 24) {
       const s = world.terrain.sample(x, z);
@@ -243,11 +243,70 @@ const entries = (page) => page.evaluate((k) => JSON.parse(localStorage.getItem(k
   check('a sky island column exists to test with', r.found, JSON.stringify(r));
   if (r.found) {
     const y = await page.evaluate(async ({ x, z }) => {
-      const { world, player, spawnAt } = window.game;
+      const { spawnAt } = window.game;
       return spawnAt ? spawnAt(x + 0.5, z + 0.5) : null;
     }, r);
     check('spawnAt on an island column puts the player below the island', y !== null && y < r.base, `y ${y} base ${r.base} top ${r.top}`);
   }
+  await g.close();
+}
+
+// 7. Custom values set in the form do not leak into a Flat world's stored settings.
+{
+  const g = await startGame({ query: '', title: true });
+  const { page } = g;
+  await openCreate(page);
+  await page.fill('#nw-name', 'Flat After Custom');
+  await page.selectOption('#nw-type', 'custom');
+  await page.fill('#nw-g-sea', '100');
+  await page.fill('#nw-g-treeDensity', '2');
+  await page.fill('#nw-g-caveDensity', '0');
+  await page.click('#nw-g-skyIslands');
+  await page.click('#nw-g-none');
+  await page.click('#nw-g-biomes input[value="desert"]');
+  await page.selectOption('#nw-type', 'flat');
+  await page.click('#create-world');
+  await waitReady(page);
+  const r = await page.evaluate(async (k) => {
+    const { normalizeGen } = await import('/src/gensettings.js');
+    const { SURFACE_BIOME_KEYS } = await import('/src/biomes.js');
+    const list = JSON.parse(localStorage.getItem(k));
+    const e = list.find((w) => w.name === 'Flat After Custom');
+    return { gen: e?.gen, want: normalizeGen({ type: 'flat' }, SURFACE_BIOME_KEYS), sea: window.game.world.sea };
+  }, WORLDS_KEY);
+  check('flat after editing Custom: stored gen is the plain Flat preset', JSON.stringify(r.gen) === JSON.stringify(r.want), JSON.stringify(r.gen));
+  check('flat after editing Custom: sea level 192', r.sea === 192, r.sea);
+  check('no page errors (flat after custom)', g.errors.length === 0, g.errors.join(' | '));
+  await g.close();
+}
+
+// 8. A Custom world limited to some biomes: stored list, and the world only has those.
+{
+  const g = await startGame({ query: '', title: true });
+  const { page } = g;
+  await openCreate(page);
+  await page.fill('#nw-name', 'Dry Lands');
+  await page.selectOption('#nw-type', 'custom');
+  await page.click('#nw-g-none');
+  for (const k of ['desert', 'savanna', 'badlands']) await page.click(`#nw-g-biomes input[value="${k}"]`);
+  await page.click('#create-world');
+  await waitReady(page);
+  const r = await page.evaluate(async (k) => {
+    const { BIOME_KEYS } = await import('/src/biomes.js');
+    const list = JSON.parse(localStorage.getItem(k));
+    const e = list.find((w) => w.name === 'Dry Lands');
+    const { world, player } = window.game;
+    const seen = new Set();
+    for (let dz = -2048; dz <= 2048; dz += 64) for (let dx = -2048; dx <= 2048; dx += 64) {
+      seen.add(BIOME_KEYS[world.terrain.sample(Math.floor(player.pos[0]) + dx, Math.floor(player.pos[2]) + dz).biome]);
+    }
+    const x = Math.floor(player.pos[0]), z = Math.floor(player.pos[2]);
+    return { gen: e?.gen, seen: [...seen].sort(), here: BIOME_KEYS[world.biomeAt(x, z)] };
+  }, WORLDS_KEY);
+  check('custom subset: stored biome list', JSON.stringify([...(r.gen?.biomes || [])].sort()) === JSON.stringify(['badlands', 'desert', 'savanna']), JSON.stringify(r.gen));
+  check('custom subset: only the chosen biomes in the world', r.seen.every((b) => ['badlands', 'desert', 'savanna'].includes(b)) && r.seen.length >= 2, r.seen.join(','));
+  check('custom subset: the player spawned in one of them', ['badlands', 'desert', 'savanna'].includes(r.here), r.here);
+  check('no page errors (custom subset)', g.errors.length === 0, g.errors.join(' | '));
   await g.close();
 }
 

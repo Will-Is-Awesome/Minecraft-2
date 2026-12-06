@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateColumn, oreY, scaleY } from '../../src/gen.js';
 import { runJob, WorkerPool } from '../../src/workers.js';
-import { Terrain } from '../../src/terrain.js';
+import { Terrain, snowLine } from '../../src/terrain.js';
 import { BIOME, UNDER } from '../../src/biomes.js';
-import { B, isWater, STONE_FAMILY } from '../../src/blocks.js';
+import { B, EMIT, isWater, STONE_FAMILY } from '../../src/blocks.js';
+import { World, LIT } from '../../src/world.js';
 import { idx, NS, WH } from '../../src/consts.js';
 import { ColumnStore } from '../../src/sections.js';
 import { blockDefsForMesher } from '../../src/mesher.js';
@@ -366,4 +367,137 @@ test('a column generates in under 40 ms on average', () => {
   const ms = (performance.now() - t0) / 128;
   console.log(`# mean column generation ${ms.toFixed(1)} ms`);
   assert.ok(ms < 40, `${ms.toFixed(1)} ms per column`);
+});
+
+// ---------- tuning checks ----------
+
+test('generated light sources light the cave air beside them when a chunk is first lit', () => {
+  const w = new World(SEED, {}, STD);
+  for (const [[cx, cz], id] of [[CRYSTAL_AT, B.CAVE_CRYSTAL], [MAGMA_AT, B.MAGMA]]) {
+    const c = w.ensure(cx, cz, LIT);
+    let checked = 0;
+    for (let y = 2; y < WH - 2 && checked < 50; y++) for (let lz = 1; lz < 15; lz++) for (let lx = 1; lx < 15; lx++) {
+      if (c.blocks.get(idx(lx, y, lz)) !== id) continue;
+      for (const [ax, ay, az] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+        const j = idx(lx + ax, y + ay, lz + az);
+        if (c.blocks.get(j) !== B.AIR) continue;
+        checked++;
+        assert.ok((c.lights.get(j) & 15) >= EMIT[id] - 1, `air beside ${id} at ${lx},${y},${lz} has block light ${c.lights.get(j) & 15}`);
+      }
+    }
+    assert.ok(checked > 0, `no air beside block ${id} in ${cx},${cz}`);
+  }
+});
+
+// The first Ashlands sample of SEED's world on a 64-block grid, scanning out from the origin.
+function findBiome(T, b, ok = () => true) {
+  for (let r = 0; r < 64; r++) for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
+    if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue;
+    const s = T.sample(i * 64, j * 64);
+    if (s.biome === b && ok(s)) return [i * 64, j * 64];
+  }
+  return null;
+}
+
+test('surface blocks fray across biome borders by at most 3 blocks; heights are unchanged by it', () => {
+  const T = new Terrain(SEED, STD);
+  const p = findBiome(T, BIOME.ASHLANDS);
+  assert.ok(p, 'ashlands in the world');
+  // Walk east to the border and take the chunks around it.
+  let x = p[0];
+  while (T.biomeAt(x, p[1]) === BIOME.ASHLANDS) x++;
+  let frayed = 0, inside = 0;
+  for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+    const cx = (x >> 4) + dx, cz = (p[1] >> 4) + dz, c = gen(cx, cz);
+    for (let i = 0; i < 256; i++) {
+      const wx = cx * 16 + (i & 15), wz = cz * 16 + (i >> 4);
+      const ashy = c.ground[i] === B.ASH || c.ground[i] === B.BLACK_SAND;
+      if (c.biome[i] === BIOME.ASHLANDS) { if (!ashy && c.ground[i] !== B.BASALT && c.ground[i] !== B.MAGMA) inside++; continue; }
+      if (!ashy) continue;
+      frayed++;
+      let near = false;
+      for (let oz = -3; oz <= 3 && !near; oz++) for (let ox = -3; ox <= 3 && !near; ox++) near = T.biomeAt(wx + ox, wz + oz) === BIOME.ASHLANDS;
+      assert.ok(near, `ash at ${wx},${wz} more than 3 blocks from Ashlands`);
+    }
+  }
+  assert.ok(frayed > 0 && inside > 0, `${frayed} ash columns outside Ashlands, ${inside} other columns inside`);
+});
+
+test('Ashlands basalt columns are sparse and stand in clusters', () => {
+  const T = new Terrain(SEED, STD);
+  const p = findBiome(T, BIOME.ASHLANDS);
+  const pillars = new Set();
+  let cols = 0;
+  for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) {
+    const cx = (p[0] >> 4) + dx, cz = (p[1] >> 4) + dz, c = gen(cx, cz);
+    for (let i = 0; i < 256; i++) {
+      if (c.biome[i] !== BIOME.ASHLANDS || c.surf[i] < 192) continue;
+      cols++;
+      if (c.ground[i] === B.BASALT) pillars.add((cx * 16 + (i & 15)) + ',' + (cz * 16 + (i >> 4)));
+    }
+  }
+  assert.ok(cols > 1000, `${cols} Ashlands columns`);
+  assert.ok(pillars.size > 0 && pillars.size / cols <= 0.025, `basalt columns on ${(100 * pillars.size / cols).toFixed(2)}% of Ashlands`);
+  let clustered = 0;
+  for (const k of pillars) {
+    const [px, pz] = k.split(',').map(Number);
+    let n = 0;
+    for (let oz = -3; oz <= 3; oz++) for (let ox = -3; ox <= 3; ox++) if ((ox || oz) && pillars.has((px + ox) + ',' + (pz + oz))) n++;
+    if (n >= 2) clustered++;
+  }
+  assert.ok(clustered / pillars.size >= 0.6, `${clustered} of ${pillars.size} basalt columns have two others within 3 blocks`);
+});
+
+test('the height is used: high land, deep caves and sky islands well above the ground (Standard)', () => {
+  const T = new Terrain(SEED, STD);
+  // Over the 8192 x 8192 sample area: at least 3% of land columns above y 300.
+  let land = 0, high = 0;
+  for (let z = -4096; z < 4096; z += 32) for (let x = -4096; x < 4096; x += 32) {
+    const h = T.sample(x, z).height;
+    if (h < 192) continue;
+    land++;
+    if (h > 300) high++;
+  }
+  assert.ok(high / land >= 0.03, `${(100 * high / land).toFixed(2)}% of land above y 300`);
+  // Caves below y 48: carved air in the deepstone of the area around the spawn.
+  let deep = 0;
+  for (const c of area()) for (let i = 0; i < 256; i++) for (let y = 9; y < 48; y++) if (c.cells[y * 256 + i] === B.AIR) deep++;
+  assert.ok(deep > 500, `${deep} cave cells below y 48`);
+  // Sky islands: the lowest island block is at least 40 above the ground under it.
+  const [ax, az] = [ISLE_AREA[0] >> 4, ISLE_AREA[1] >> 4];
+  let isles = 0;
+  for (let cz = az - 2; cz <= az + 2; cz++) for (let cx = ax - 2; cx <= ax + 2; cx++) {
+    const k = gen(cx, cz);
+    for (let i = 0; i < 256; i++) {
+      const s = T.sample(cx * 16 + (i & 15), cz * 16 + (i >> 4));
+      if (!s.island) continue;
+      let y = k.surf[i];
+      while (y > 0 && k.cells[y * 256 + i] !== B.AIR) y--;  // down through the island
+      const gap = y;
+      while (y > 0 && k.cells[y * 256 + i] === B.AIR) y--;  // down through the air under it
+      if (y === 0) continue;
+      isles++;
+      assert.ok(gap - y >= 39, `island over ${cx * 16 + (i & 15)},${cz * 16 + (i >> 4)}: ${gap - y} air cells under it`);
+    }
+  }
+  assert.ok(isles > 100, `${isles} island columns`);
+});
+
+test('weather agrees with the ground: snow falls where the generator put snow, rain on green mountain slopes', () => {
+  const T = new Terrain(SEED, STD);
+  // Mountains low and warm enough to be green, so the area has both snowy and green slopes.
+  const p = findBiome(T, BIOME.MOUNTAINS, (s) => s.height < 192 + 95 && s.height < snowLine(192, s.temp) - 15);
+  assert.ok(p, 'green mountains in the world');
+  let snowy = 0, snowAgree = 0, green = 0, rainAgree = 0;
+  for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) {
+    const cx = (p[0] >> 4) + dx, cz = (p[1] >> 4) + dz, c = gen(cx, cz);
+    for (let i = 0; i < 256; i++) {
+      const w = T.precipitation(cx * 16 + (i & 15), cz * 16 + (i >> 4));
+      if (c.ground[i] === B.SNOW || c.ground[i] === B.SNOW_BLOCK) { snowy++; if (w === 'snow') snowAgree++; }
+      if (c.ground[i] === B.GRASS && c.biome[i] === BIOME.MOUNTAINS) { green++; if (w === 'rain') rainAgree++; }
+    }
+  }
+  assert.ok(snowy > 100 && green > 100, `${snowy} snowy and ${green} green mountain columns`);
+  assert.ok(snowAgree / snowy >= 0.97, `snow falls on ${snowAgree} of ${snowy} snowy columns`);
+  assert.ok(rainAgree / green >= 0.9, `rain falls on ${rainAgree} of ${green} green mountain columns`);
 });

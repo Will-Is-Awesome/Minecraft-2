@@ -1,11 +1,24 @@
 // Creatures (Bramblebuck, Hollow), dropped items and block particles.
 import { Body, rayBox } from './physics.js';
 import { B, BLOCKS, T, SOLID, isWater, isBlockId } from './blocks.js';
-import { tileU, tileV } from './textures.js';
+import { tileU, tileV, ICON_TINT } from './textures.js';
 import { I, ITEMS } from './items.js';
 import { FACES } from './mesher.js';
 
 const U = 1 / 16;
+
+// Dropped items and particles of grass and leaves take the same fixed tints as their icons
+// (the atlas draws them in neutral grey-green for the biome tint).
+const WHITE = [1, 1, 1];
+const TINT = { grass: ICON_TINT.grass.map((v) => v / 255), leaf: ICON_TINT.leaf.map((v) => v / 255) };
+/** The tint of a block's faces when it is not in the world: [all faces, top face] (r g b, 0..1). */
+export function itemTint(id) {
+  const def = isBlockId(id) ? BLOCKS[id] : null;
+  if (!def || !def.tint || def.tint === 'none') return [WHITE, WHITE];
+  const t = TINT[def.tint] || WHITE;
+  // A grass cube is tinted on its top only (its sides are drawn in colour); plants all over.
+  return def.tint === 'grass' && def.shape === 'cube' ? [WHITE, t] : [t, t];
+}
 
 // Box model parts in 1/16 block units. Front of the model faces -Z.
 const MODELS = {
@@ -85,12 +98,13 @@ export class EntityManager {
     if (n <= 0) return;
     const def = BLOCKS[blockId];
     const tile = def.side ?? T.DIRT;
+    const tint = itemTint(blockId)[0]; // particles show the side texture
     for (let i = 0; i < n; i++) {
       this.particles.push({
         pos: [x + Math.random(), y + Math.random(), z + Math.random()],
         vel: [(Math.random() - 0.5) * 4, Math.random() * 4, (Math.random() - 0.5) * 4],
         life: 0.5 + Math.random() * 0.5,
-        tile, u: Math.floor(Math.random() * 12), v: Math.floor(Math.random() * 12),
+        tile, tint, u: Math.floor(Math.random() * 12), v: Math.floor(Math.random() * 12),
       });
     }
   }
@@ -290,7 +304,7 @@ export class EntityManager {
   // ---------- Geometry (world vertex format) ----------
   buildMesh(camYaw) {
     const out = [];
-    const v = (x, y, z, u, vv, s, sk, bl, an) => out.push(x, y, z, u, vv, s, sk, bl, an);
+    const v = (x, y, z, u, vv, s, sk, bl, an, t = WHITE) => out.push(x, y, z, u, vv, s, sk, bl, an, t[0], t[1], t[2]);
     const tu = tileU, tv = tileV;
     const lightAt = (x, y, z) => {
       const l = this.world.getLight(Math.floor(x), Math.floor(y), Math.floor(z));
@@ -298,17 +312,18 @@ export class EntityManager {
     };
 
     // Box helper: corner transform fn(local [x,y,z]) -> world
-    const box = (min, max, tiles, xf, sk, bl, anim, glowFront) => {
+    const box = (min, max, tiles, xf, sk, bl, anim, glowFront, tint = null) => {
       for (let fi = 0; fi < 6; fi++) {
         const f = FACES[fi];
         const tile = fi === 5 && tiles.front !== undefined ? tiles.front
           : fi === 2 ? (tiles.top ?? tiles.all ?? tiles.side) : fi === 3 ? (tiles.bottom ?? tiles.all ?? tiles.side) : (tiles.side ?? tiles.all);
         const an = glowFront && fi === 5 ? 5 : anim;
+        const t = tint ? tint[fi === 2 ? 1 : 0] : WHITE;
         for (const k of [0, 1, 2, 0, 2, 3]) {
           const c = f.c[k];
           const lp = [c[0] ? max[0] : min[0], c[1] ? max[1] : min[1], c[2] ? max[2] : min[2]];
           const wp = xf(lp);
-          v(wp[0], wp[1], wp[2], tu(tile, c[3] ? 15.99 : 0.01), tv(tile, c[4] ? 15.99 : 0.01), f.s, sk, bl, an);
+          v(wp[0], wp[1], wp[2], tu(tile, c[3] ? 15.99 : 0.01), tv(tile, c[4] ? 15.99 : 0.01), f.s, sk, bl, an, t);
         }
       }
     };
@@ -348,15 +363,16 @@ export class EntityManager {
         const a = it.age * 1.8 + it.spin, ca = Math.cos(a), sa = Math.sin(a);
         const def = BLOCKS[it.id];
         box([-0.125, 0, -0.125], [0.125, 0.25, 0.125], { top: def.top, bottom: def.bottom, side: def.side },
-          ([x, y, z]) => [b.pos[0] + x * ca + z * sa, b.pos[1] + bob + y, b.pos[2] - x * sa + z * ca], sk, bl, 0);
+          ([x, y, z]) => [b.pos[0] + x * ca + z * sa, b.pos[1] + bob + y, b.pos[2] - x * sa + z * ca], sk, bl, 0, false, itemTint(it.id));
       } else {
         const tile = isBlockId(it.id) ? BLOCKS[it.id].side : ITEMS[it.id].tile;
         const s = 0.22, cy0 = b.pos[1] + bob, cy1 = cy0 + s * 2;
         const L = [b.pos[0] - rx * s, b.pos[2] - rz * s], R = [b.pos[0] + rx * s, b.pos[2] + rz * s];
         const q = [[L[0], cy1, L[1], 0, 0], [R[0], cy1, R[1], 16, 0], [R[0], cy0, R[1], 16, 16], [L[0], cy0, L[1], 0, 16]];
+        const t = itemTint(it.id)[0];
         for (const k of [0, 1, 2, 0, 2, 3]) {
           const c = q[k];
-          v(c[0], c[1], c[2], tu(tile, c[3] ? 15.99 : 0.01), tv(tile, c[4] ? 15.99 : 0.01), 1, sk, bl, 0);
+          v(c[0], c[1], c[2], tu(tile, c[3] ? 15.99 : 0.01), tv(tile, c[4] ? 15.99 : 0.01), 1, sk, bl, 0, t);
         }
       }
     }
@@ -368,7 +384,7 @@ export class EntityManager {
       const corners = [[-1, 1, q.u, q.v], [1, 1, q.u + 3, q.v], [1, -1, q.u + 3, q.v + 3], [-1, -1, q.u, q.v + 3]];
       for (const k of [0, 1, 2, 0, 2, 3]) {
         const c = corners[k];
-        v(x + rx * s * c[0], y + s * c[1], z + rz * s * c[0], tu(q.tile, c[2]), tv(q.tile, c[3]), 0.9, sk, bl, 0);
+        v(x + rx * s * c[0], y + s * c[1], z + rz * s * c[0], tu(q.tile, c[2]), tv(q.tile, c[3]), 0.9, sk, bl, 0, q.tint || WHITE);
       }
     }
     return new Float32Array(out);

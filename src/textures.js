@@ -1224,7 +1224,7 @@ function buildMips(level0) {
 // ---------- Icons ----------
 // Icons are drawn from the atlas, where grass and leaves are neutral grey-green, so they get a
 // fixed biome colour: the Plains grass and the Forest leaf.
-const ICON_TINT = { grass: BIOMES[BIOME.PLAINS].grass, leaf: BIOMES[BIOME.FOREST].leaf };
+export const ICON_TINT = Object.freeze({ grass: BIOMES[BIOME.PLAINS].grass, leaf: BIOMES[BIOME.FOREST].leaf });
 function tileCanvas(atlas, tile, shade, tint) {
   const c = document.createElement('canvas');
   c.width = c.height = N;

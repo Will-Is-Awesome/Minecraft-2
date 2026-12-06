@@ -86,22 +86,23 @@ function maple(place, h) {
   }
 }
 
-// Redwood: a 2 x 2 trunk (this column and +x, +z) 18-30 tall; a narrow tiered crown in the top third.
+// Redwood: a 2 x 2 trunk (this column and +x, +z) 18-30 tall; a dense tiered crown over the
+// top two fifths, widening downwards, so a stand of redwoods reads as one canopy from above.
 function redwood(place, h) {
   const H = 18 + floor(h(2) * 13);
   for (let y = 0; y < H; y++) for (let k = 0; k < 4; k++) place(k & 1, y, k >> 1, B.REDWOOD_LOG, true);
-  const start = H - floor(H / 3), span = H + 1 - start;
+  const start = H - floor(H * 2 / 5), span = H + 1 - start;
   for (let dy = start; dy <= H + 1; dy++) {
     const t = H + 1 - dy;                 // 0 at the very top
-    const rmax = 1.1 + 1.5 * t / span;    // the crown widens downwards
-    const r = t <= 1 ? 0.9 : t % 3 === 2 ? rmax * 0.55 : rmax;
+    const rmax = 1.7 + 1.3 * t / span;    // the crown widens downwards
+    const r = t <= 1 ? 1.2 : t % 3 === 2 ? rmax * 0.78 : rmax;
     const lim = 4 * r * r;
     for (let dx = -2; dx <= 3; dx++) for (let dz = -2; dz <= 3; dz++) {
       const ex = 2 * dx - 1, ez = 2 * dz - 1; // doubled offsets from the trunk's centre
       const d2 = ex * ex + ez * ez;
       if (d2 > lim) continue;
       if (dy < H && (dx === 0 || dx === 1) && (dz === 0 || dz === 1)) continue;
-      if (d2 > lim - 8 && h(cell(dx, dy, dz)) < 0.3) continue;
+      if (d2 > lim - 8 && h(cell(dx, dy, dz)) < 0.15) continue;
       place(dx, dy, dz, B.REDWOOD_LEAVES, false);
     }
   }
@@ -380,21 +381,24 @@ export function pickFeature(table, r, treeDensity) {
 // ---------- which write wins ----------
 // Decoration resolves overlaps by a fixed order of block ids, so a cell ends up the same
 // whichever feature (or chunk) writes first: a write lands only if its block ranks above
-// the cell's. Air < plants < leaves and caps < logs and stems < everything else (terrain,
-// water, coral, mangrove roots, structure blocks), the last ordered by id with water just
-// above Magma Rock: trees never replace terrain or water, mangrove roots and coral replace
-// water, and well water replaces the sand and clay of a desert.
+// the cell's. Air < plants < leaves and caps < logs, stems and other tree parts < water <
+// mangrove wood and coral < everything else (terrain), the last ordered by id. So trees
+// never replace terrain or water, and mangrove trunks, roots and coral replace only water,
+// air, plants, leaves and logs. Structures are not ranked: they own the cells they claim
+// (see World.structuresOf) and replace whatever was generated there.
 const LEAF_IDS = new Set([B.LEAVES, B.BIRCH_LEAVES, B.PINE_LEAVES, B.REDWOOD_LEAVES, B.ACACIA_LEAVES, B.PALM_LEAVES,
   B.MANGROVE_LEAVES, B.MAPLE_LEAVES, B.GLOWCAP_CAP]);
 const LOG_IDS = new Set([B.LOG, B.BIRCH_LOG, B.PINE_LOG, B.REDWOOD_LOG, B.ACACIA_LOG, B.PALM_LOG, B.MAPLE_LOG,
-  B.GLOWCAP_STEM, B.PETRIFIED_LOG, B.CACTUS]);
+  B.GLOWCAP_STEM, B.PETRIFIED_LOG, B.FOSSIL_STONE, B.CACTUS]);
+const WET_IDS = new Set([B.MANGROVE_LOG, B.CORAL_ROSE, B.CORAL_AZURE, B.CORAL_GOLD]);
 const rank = (tier, key, sub = 0) => ((tier * 65536 + key) * 16) + sub;
 /** The rank of a block for decoration overlaps (see above): higher replaces lower. */
 export function decorRank(id) {
   if (id === B.AIR) return 0;
-  if (isWater(id)) return rank(4, B.MAGMA, 9 - waterLevel(id));
+  if (isWater(id)) return rank(4, 0, 9 - waterLevel(id));
   if (LEAF_IDS.has(id)) return rank(2, id);
   if (LOG_IDS.has(id)) return rank(3, id);
+  if (WET_IDS.has(id)) return rank(5, id);
   if (BLOCKS[id].replaceable) return rank(1, id);
-  return rank(4, id);
+  return rank(6, id);
 }

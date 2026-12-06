@@ -157,12 +157,12 @@ BLOCKS[B.MANGROVE_LEAVES] = leaf('Mangrove Leaves', T.MANGROVE_LEAVES);
 BLOCKS[B.MAPLE_LOG] = log('Amber Maple Log', T.MAPLE_TOP, T.MAPLE_SIDE);
 BLOCKS[B.MAPLE_LEAVES] = leaf('Amber Maple Leaves', T.MAPLE_LEAVES, { tint: 'none' });
 BLOCKS[B.GLOWCAP_STEM] = def('Glowcap Stem', T.GLOWCAP_STEM_TOP, T.GLOWCAP_STEM, T.GLOWCAP_STEM_TOP, { hardness: 1, tool: 'axe', sound: 'wood' });
-BLOCKS[B.GLOWCAP_CAP] = one('Glowcap Cap', T.GLOWCAP_CAP, { hardness: 0.4, tool: 'axe', emit: 9, sound: 'wood' });
+BLOCKS[B.GLOWCAP_CAP] = one('Glowcap Cap', T.GLOWCAP_CAP, { hardness: 0.4, tool: 'axe', emit: 11, sound: 'wood' });
 BLOCKS[B.PETRIFIED_LOG] = def('Petrified Log', T.PETRIFIED_TOP, T.PETRIFIED_SIDE, T.PETRIFIED_TOP, { hardness: 2.5, tool: 'pickaxe', tier: 1, sound: 'stone' });
 BLOCKS[B.FOSSIL_STONE] = rock('Fossil Stone', T.FOSSIL_STONE, 1.5);
 const CRYSTAL = { opaque: false, cutout: true, lightOp: 1, sound: 'glass' };
-BLOCKS[B.SKYGLASS_CRYSTAL] = one('Skyglass Crystal', T.SKYGLASS_CRYSTAL, { ...CRYSTAL, emit: 5, hardness: 3, tool: 'pickaxe', tier: 2, drop: 258 });
-BLOCKS[B.CAVE_CRYSTAL] = one('Cave Crystal', T.CAVE_CRYSTAL, { ...CRYSTAL, emit: 8, hardness: 1, tool: 'pickaxe' });
+BLOCKS[B.SKYGLASS_CRYSTAL] = one('Skyglass Crystal', T.SKYGLASS_CRYSTAL, { ...CRYSTAL, emit: 7, hardness: 3, tool: 'pickaxe', tier: 2, drop: 258 });
+BLOCKS[B.CAVE_CRYSTAL] = one('Cave Crystal', T.CAVE_CRYSTAL, { ...CRYSTAL, emit: 12, hardness: 1, tool: 'pickaxe' });
 BLOCKS[B.CORAL_ROSE] = one('Rose Coral', T.CORAL_ROSE, { hardness: 0.6 });
 BLOCKS[B.CORAL_AZURE] = one('Azure Coral', T.CORAL_AZURE, { hardness: 0.6 });
 BLOCKS[B.CORAL_GOLD] = one('Gold Coral', T.CORAL_GOLD, { hardness: 0.6 });
@@ -176,7 +176,7 @@ BLOCKS[B.FLOWER_VIOLET] = plant('Duskbloom', T.FLOWER_VIOLET);
 BLOCKS[B.FLOWER_ORANGE] = plant('Embercup', T.FLOWER_ORANGE);
 BLOCKS[B.MUSHROOM_TAN] = plant('Tan Mushroom', T.MUSHROOM_TAN);
 BLOCKS[B.MUSHROOM_SPOTTED] = plant('Spotted Mushroom', T.MUSHROOM_SPOTTED);
-BLOCKS[B.GLOWSHROOM] = plant('Glowshroom', T.GLOWSHROOM, { emit: 7 });
+BLOCKS[B.GLOWSHROOM] = plant('Glowshroom', T.GLOWSHROOM, { emit: 11 });
 BLOCKS[B.CAVE_MOSS_TUFT] = plant('Cave Moss', T.CAVE_MOSS_TUFT, { drop: null });
 
 /** The wall torch held up by the block in direction [dx, dz] (one of the four sides). */

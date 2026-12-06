@@ -29,6 +29,17 @@ const CLAY_BANDS = [B.CLAY_ORANGE, B.CLAY_CREAM, B.CLAY_ORANGE, B.CLAY_BROWN, B.
 const POCKET = 0.45;          // pocket noise above this: another rock (stone layer)
 const POCKET_DEEP = 0.56;     // the same in slate and deepstone
 const TUNNEL = 0.011;         // tunnel width (squared noise radius) at caveDensity 1
+const DITHER = 3;             // surface blocks fray this far across biome borders
+
+// The biome whose surface blocks a column takes from a nearby column: that column's biome,
+// except that sky-island columns and water never lend their surface to a column of the
+// other kind (so a beach is not dotted with sea gravel above the water line).
+const WATERY = new Set([BIOME.OCEAN, BIOME.DEEP_OCEAN, BIOME.WARM_REEF, BIOME.FROZEN_OCEAN, BIOME.RIVER]);
+function surfaceBiome(T, x, z, own) {
+  const b = T.biomeAt(x, z);
+  if (b === BIOME.SKYREACH || own === BIOME.SKYREACH) return own;
+  return WATERY.has(b) === WATERY.has(own) ? b : own;
+}
 
 const bil = (a, b, c, d, fx, fz) => { const l0 = a + (b - a) * fx, l1 = c + (d - c) * fx; return l0 + (l1 - l0) * fz; };
 const ICY = new Set([BIOME.FROZEN_OCEAN, BIOME.GLACIER, BIOME.TUNDRA]);
@@ -191,10 +202,16 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
     const a = lat[gj * LW + gi], b = lat[gj * LW + gi + 1], c = lat[(gj + 1) * LW + gi], e = lat[(gj + 1) * LW + gi + 1];
     const biome = biomeOut[ci], river = rivers[ci], island = islands[ci];
     const temp = bil(a.temp, b.temp, c.temp, e.temp, fx, fz);
-    const def = BIOMES[biome];
+    // Surface blocks come from the biome of a column up to DITHER blocks away (by a hash of
+    // the position), so biome borders fray over a few blocks instead of following a line.
+    // Heights, decoration and the column's biome are unchanged.
+    const jx = Math.floor(hash3(wx, 5, wz, seed + 51) * (2 * DITHER + 1)) - DITHER;
+    const jz = Math.floor(hash3(wx, 6, wz, seed + 51) * (2 * DITHER + 1)) - DITHER;
+    const sb = jx === 0 && jz === 0 ? biome : surfaceBiome(T, wx + jx, wz + jz, biome);
+    const def = BIOMES[sb];
     const icy = ICY.has(biome) || temp < -0.6;
     const snowY = snowLine(sea, temp);
-    const ash = biome === BIOME.ASHLANDS;
+    const ash = biome === BIOME.ASHLANDS, ashTop = sb === BIOME.ASHLANDS;
 
     solidCol(lx, lz, H - 1, sol);
     profile(pa, NY, gi, fx, gj, fz, pA);
@@ -217,15 +234,15 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
         else {
           top = def.top; filler = def.filler;
           if ((river > 0.15 || biome === BIOME.RIVER) && y <= sea + 2) { top = filler = temp < -0.3 ? B.GRAVEL : B.SAND; }
-          else if (ash && ashSand(wx, wz)) top = B.BLACK_SAND;
+          else if (ashTop && ashSand(wx, wz)) top = B.BLACK_SAND;
           if (y > snowY + 12) { top = B.SNOW_BLOCK; if (ROCKY.has(biome)) { filler = B.STONE; fillDepth = 1; } }
           else if (y > snowY) { if (SNOWABLE.has(top)) top = B.SNOW; }
           else if (biome === BIOME.MOUNTAINS && y > sea + 100) { top = filler = B.STONE; }
         }
-        if (biome === BIOME.BADLANDS && y >= sea) fillDepth = 14;
+        if (sb === BIOME.BADLANDS && y >= sea) fillDepth = 14;
       }
       if (depth === 0) { d[i] = top; continue; }
-      if (depth <= fillDepth) { d[i] = biome === BIOME.BADLANDS && y >= sea ? CLAY_BANDS[(y + 1000) % 8] : filler; continue; }
+      if (depth <= fillDepth) { d[i] = sb === BIOME.BADLANDS && y >= sea ? CLAY_BANDS[(y + 1000) % 8] : filler; continue; }
       // Rock by depth, its layer boundaries dithered over +-3 blocks.
       let layer;
       if (y < yDeep - 3) layer = 0;
@@ -310,11 +327,11 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
         const u = T.under(wx, y, wz);
         const r = hash3(wx, y, wz, seed + 41);
         if (u === UNDER.CRYSTAL_CAVERNS) {
-          if ((floor || ceil) && r < 0.06) d[i] = B.CAVE_CRYSTAL;
+          if ((floor || ceil) && r < 0.1) d[i] = B.CAVE_CRYSTAL;
         } else if (u === UNDER.MOSSY_HOLLOWS) {
           if (floor) {
             d[below] = B.MOSS;
-            if (r < 0.2) d[i] = B.CAVE_MOSS_TUFT; else if (r < 0.23) d[i] = B.GLOWSHROOM;
+            if (r < 0.07) d[i] = B.GLOWSHROOM; else if (r < 0.27) d[i] = B.CAVE_MOSS_TUFT;
           }
         } else if (u === UNDER.EMBER_DEPTHS) {
           const nb = [below, above];
@@ -372,8 +389,11 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
         pillar(nx, nz, base[nci] + 1, bh, B.SKYGLASS_CRYSTAL);
       }
     } else if (bio === BIOME.ASHLANDS) {
-      if (r < 0.04) pillar(lx, lz, top + 1, 2 + Math.floor(hash3(wx, 2, wz, seed + 31) * 8), B.BASALT);
-      else if (top === preSurf[ci] &&
+      // Basalt columns stand in clusters (where a smooth noise is high), with a few strays.
+      const cl = n.noise2(wx / 20 + 3.3, wz / 20 - 7.1);
+      if (cl > 0.45 ? r < 0.1 : r < 0.002) {
+        pillar(lx, lz, top + 1, 2 + Math.floor(hash3(wx, 2, wz, seed + 31) * 5 + Math.max(0, cl - 0.45) * 14), B.BASALT);
+      } else if (top === preSurf[ci] &&
         top * 4 + 3 <= groundAt(lx - 1, lz) + groundAt(lx + 1, lz) + groundAt(lx, lz - 1) + groundAt(lx, lz + 1)) d[idx(lx, top, lz)] = B.MAGMA;
     }
   }

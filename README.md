@@ -43,6 +43,8 @@ When the launcher starts the game, it passes `--game-dir`, `--player-name`, `--w
 
 Snapshots of 2.5 (`2.5.0-snapshot.N`) have a 512-block-tall world with sea level at 192. Worlds made in 2.4 or earlier are not opened by 2.5 (they stay in storage, greyed out, and play in 2.4). Run the tests with `npm test` (unit) and `npm run test:e2e` (browser).
 
+Snapshot 2 (`2.5.0-snapshot.2`) brings the new world generator: 31 biomes, mountains up to about y 420, rivers, three kinds of cave with layered stone and three underground biomes, sky islands, eight tree species and small structures, biome-tinted grass and leaves, and world types (Standard, Large Biomes, Towering, Archipelago, Flat, Single Biome, Custom) on the Create World screen. A world made in snapshot 1 opens as a Standard world with all of its terrain made by the new generator: only the player's block edits are saved, so they stay where they were and may now float or be buried. `node tools/biome-map.mjs --out map.png` draws a world's biomes and heights.
+
 ## Mods
 
 Since 2.2.0 the desktop game loads mods (mod API **1.0**). Mods can add blocks (with PNG or colour textures, light, tools and drops), items (food and tools), crafting recipes and ore veins. They can do this with a JSON file, with JavaScript, or both. Scripted mods also get events (`ready`, `tick`, `blockBroken`, `blockPlaced`). Mod blocks and items keep stable ids per installation, so saves survive mod changes.

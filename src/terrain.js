@@ -10,6 +10,7 @@ import { normalizeGen } from './gensettings.js';
 const CAP = WH - 16 - 24;   // nothing reported above this
 const SOFT = 400;           // heights above this are eased toward CAP
 const RIVER_CUT = 46;       // deepest a river valley cuts into the land
+const SNOW_MARGIN = 2;      // weather turns to snow this far below the snow line (the ground's 3D detail)
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const smooth = (a, b, x) => {
@@ -26,6 +27,7 @@ const ease = (u) => u / Math.sqrt(1 + u * u);
 const CONT = [[-1.6, -76], [-0.6, -64], [-0.42, -42], [-0.3, -18], [-0.21, -3], [-0.15, 2],
   [0.05, 6], [0.35, 16], [0.7, 32], [1.6, 46]];
 const COAST = -0.18;  // continentalness where land starts
+const LAKE = -0.12;   // water this far inland is a lake, not sea
 function contCurve(c) {
   if (c <= CONT[0][0]) return CONT[0][1];
   for (let i = 1; i < CONT.length; i++) {
@@ -33,6 +35,16 @@ function contCurve(c) {
     if (c <= c1) { const [c0, h0] = CONT[i - 1]; return h0 + (h1 - h0) * (c - c0) / (c1 - c0); }
   }
   return CONT[CONT.length - 1][1];
+}
+
+// Depth of a warm sea floor (for sea level 192) from its depth before: shallow shelves are
+// lifted to 2-6 below the surface, the slope easing from 0.22 back to 1 between depths 20 and
+// 50; deeper than that, the floor is 25 above where it was.
+const W20 = 2.5 + 0.22 * 18, W50 = W20 + 0.22 * 30 + 0.013 * 900;
+function warmDepth(d) {
+  if (d <= 20) return 2.5 + 0.22 * (d - 2);
+  if (d <= 50) { const u = d - 20; return W20 + 0.22 * u + 0.013 * u * u; }
+  return W50 + d - 50;
 }
 
 const B = BIOME;
@@ -96,8 +108,9 @@ export class Terrain {
     this.z = 1 / s.biomeSize;
     this.zt = 1 / Math.max(1, s.biomeSize);
     // Taller worlds get wider mountains and ridges so their slopes stay walkable.
-    this.wide = Math.sqrt(Math.max(1, s.heightScale));
+    this.wide = Math.sqrt(Math.sqrt(Math.max(1, s.heightScale)));
     this.ridgeK = 2.4 / this.wide;
+    this.sharp = 0.7 * clamp(s.heightScale - 1, 0, 1);
     this.seaScale = s.sea / 192;
     // Allowed biomes.
     this.allowed = null;
@@ -148,7 +161,8 @@ export class Terrain {
     const eLow = e2 * 1.75;
     const r = this.nPv.fbm2(x * f / 1300 + 14.1, z * f / 1300 + 70.3, 2);
     const ridge = 1 - Math.min(1, (Math.sqrt(r * r + 0.0016) - 0.04) * this.ridgeK);
-    const peaks = ridge * ridge;
+    // Taller worlds get sharper ridges (deeper valleys between them), not just higher land.
+    const peaks = ridge * ridge * (1 - this.sharp + this.sharp * ridge);
     const det = this.nDet.fbm2(x / 120 + 0.5, z / 120 - 0.5, 3);
 
     // Height from continuous fields.
@@ -198,7 +212,21 @@ export class Terrain {
     let biome, margin = 0, nearWeird = 0;
     if (water) {
       const depth = (sea - h) / this.seaScale;
-      biome = depth > 34 ? B.DEEP_OCEAN : temp < -0.5 ? B.FROZEN_OCEAN : temp > 0.42 ? B.WARM_REEF : B.OCEAN;
+      if (!this.noLand && c > LAKE) {
+        // Well inland, below the sea: an enclosed lake, not an ocean. River-like (sand, clay floor).
+        biome = B.RIVER;
+      } else {
+        // Warm seas are shallow, so coral can be seen from above: most of the reef floor lies
+        // 2-8 below the surface. The depth is remapped by a curve whose slope rises from 0.22
+        // to 1 (so floors never get steeper than they were), and blended in by temperature.
+        let d = depth;
+        const w = smooth(0.4, 0.5, temp);
+        if (w > 0) {
+          d += (warmDepth(depth) - depth) * w;
+          h = sea - d * this.seaScale;
+        }
+        biome = d > 34 ? B.DEEP_OCEAN : temp < -0.5 ? B.FROZEN_OCEAN : temp > 0.42 && d <= 14 ? B.WARM_REEF : B.OCEAN;
+      }
     } else if (river > 0.5 && h < sea) biome = B.RIVER;
     else if (h > sea + 150) biome = B.ALPINE_PEAKS;
     else if (h > sea + 85) biome = B.MOUNTAINS;
@@ -280,6 +308,17 @@ export class Terrain {
     }
     return { grass: pack565(Math.round(gr / 9), Math.round(gg / 9), Math.round(gb / 9)),
       leaf: pack565(Math.round(lr / 9), Math.round(lg / 9), Math.round(lb / 9)) };
+  }
+
+  /**
+   * The weather a column gets when it rains: 'snow', 'rain' or null (dry). Snow wherever the
+   * generator puts snow on the ground (above the snow line), else the biome's own weather.
+   */
+  precipitation(x, z) {
+    const s = this.sample(x, z);
+    if (!s.island && s.height > snowLine(this.sea, s.temp) - SNOW_MARGIN) return 'snow';
+    const p = BIOMES[s.biome].precip;
+    return p === 'none' ? null : p;
   }
 
   /** Underground biome at a cell: by depth (for sea 192, scaled) and the column's humidity. */

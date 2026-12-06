@@ -49,7 +49,7 @@ const DATA = {
   MEADOW: ['Meadow', G, D, 3, S, [150, 200, 86], [130, 200, 80], 'rain', true,
     [['oak', 0.0006], ['flower_r', 0.05], ['flower_y', 0.05], ['flower_b', 0.05], ['flower_w', 0.04], ['flower_v', 0.04], ['flower_o', 0.03], ['grass', 0.15]]],
   REDWOOD_RAINFOREST: ['Redwood Rainforest', G, D, 4, B.MUD, [100, 166, 76], [90, 160, 84], 'rain', true,
-    [['redwood', 0.03], ['fern', 0.15], ['shrub', 0.02], ['mushroom_s', 0.004], ['grass', 0.06]]],
+    [['redwood', 0.04], ['fern', 0.15], ['shrub', 0.02], ['mushroom_s', 0.004], ['grass', 0.06]]],
   SWAMP: ['Swamp', G, B.MUD, 3, B.MUD, [118, 134, 80], [104, 130, 70], 'rain', true,
     [['oak', 0.015], ['mangrove', 0.003], ['reeds', 0.3], ['mushroom_t', 0.01], ['mushroom_s', 0.008], ['fern', 0.02], ['grass', 0.12]]],
   SAVANNA: ['Savanna', G, D, 3, S, [200, 186, 96], [160, 170, 80], 'none', true,

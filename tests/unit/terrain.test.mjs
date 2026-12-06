@@ -302,11 +302,21 @@ test('terrain: neighbouring columns differ by at most 8 in every world type and 
 test('terrain: generation maths uses only exactly specified Math functions', () => {
   // exp, log, pow, trig and friends may differ in the last bit between engines; sqrt,
   // floor, abs, min, max, round, imul, fround, sign and trunc are exact.
-  const banned = /Math\.(exp|expm1|log|log1p|log2|log10|pow|cbrt|hypot|sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|random)\b/;
+  const NAMES = 'exp|expm1|log|log1p|log2|log10|pow|cbrt|hypot|sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|random';
+  const banned = new RegExp(`Math\\s*(\\.\\s*|\\[\\s*['"\`])(${NAMES})\\b`);
+  const bannedName = new RegExp(`^(${NAMES})$`);
   for (const f of ['terrain.js', 'noise.js', 'gen.js', 'features.js']) {
     const src = readFileSync(new URL(`../../src/${f}`, import.meta.url), 'utf8');
     const m = src.match(banned);
     assert.equal(m, null, `${f} calls ${m && m[0]}`);
+    // Destructured (const { pow, floor: f } = Math) and aliased (const M = Math) forms.
+    for (const d of src.matchAll(/\{([^{}]*)\}\s*=\s*Math\b/g)) {
+      for (const part of d[1].split(',')) {
+        const name = part.split(':')[0].trim();
+        assert.ok(!bannedName.test(name), `${f} destructures Math.${name}`);
+      }
+    }
+    assert.ok(!/(const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*Math\s*[;,\n]/.test(src), `${f} aliases Math`);
     assert.ok(!/[^*]\*\*[^*]/.test(src.replace(/\/\*[\s\S]*?\*\//g, '')), `${f} uses the ** operator`);
   }
 });
@@ -323,4 +333,39 @@ test('terrain: findSpawn in a desert world is low dry land, not the highest peak
   const [x, z] = t.findSpawn();
   const s = t.sample(x, z);
   assert.ok(s.height >= 192 + 2 && s.height <= 192 + 40, `spawn height ${s.height}`);
+});
+
+test('terrain: warm reefs are shallow, so coral shows from above', () => {
+  const a = area('standard');
+  let reef = 0, shallow = 0;
+  for (let k = 0; k < a.biome.length; k++) {
+    if (a.biome[k] !== BIOME.WARM_REEF) continue;
+    reef++;
+    const d = 192 - a.height[k];
+    if (d >= 2 && d <= 8) shallow++;
+  }
+  assert.ok(reef > 1000, `${reef} reef samples`);
+  assert.ok(shallow / reef >= 0.6, `${(100 * shallow / reef).toFixed(1)}% of reef floor 2-8 below the surface`);
+});
+
+test('terrain: small water enclosed by land is a lake (River), never Deep Ocean', () => {
+  const t = make({ type: 'standard' });
+  const WATERS = new Set([...OCEANS, BIOME.RIVER]);
+  let enclosed = 0, lakes = 0, deep = 0;
+  for (let z = -HALF; z < HALF; z += 16) for (let x = -HALF; x < HALF; x += 16) {
+    const s = t.sample(x, z);
+    if (!WATERS.has(s.biome) || s.height >= 192 || s.river >= 0.5) continue;
+    let land = 0;
+    for (let a = 0; a < 8; a++) {
+      const o = t.sample(x + Math.round(48 * Math.cos(a * Math.PI / 4)), z + Math.round(48 * Math.sin(a * Math.PI / 4)));
+      if (o.height >= 192) land++;
+    }
+    if (land < 8) continue;
+    enclosed++;
+    if (s.biome === BIOME.RIVER) lakes++;
+    if (s.biome === BIOME.DEEP_OCEAN) deep++;
+  }
+  assert.ok(enclosed > 30, `${enclosed} enclosed water samples`);
+  assert.equal(deep, 0);
+  assert.ok(lakes / enclosed >= 0.8, `${lakes} of ${enclosed} enclosed water samples are lakes`);
 });
