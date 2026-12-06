@@ -211,6 +211,7 @@ try {
     await g.page.keyboard.press('KeyE');
     await g.page.waitForFunction(() => window.game.ui.screen === null, null, { timeout: 10000 });
   } else check('a 3×3 mod recipe with a unique output exists to craft at the table', false);
+
   check('no page errors', g.errors.length === 0, g.errors.slice(0, 4).join(' | '));
 } finally { await g.close(); }
 // A test mod asks api.world.biome() (and chunkGenerated's c.biome()) in Single Biome worlds.
@@ -219,8 +220,10 @@ try {
   fs.mkdirSync(path.join(dir, 'probe'));
   fs.writeFileSync(path.join(dir, 'probe', 'main.js'),
     `export default function (api) {
-  window.__probe = { fromChunk: new Set(), at: (x, z) => api.world.biome(x, z) };
+  window.__probe = { fromChunk: new Set(), at: (x, z) => api.world.biome(x, z), events: [] };
   api.events.on('chunkGenerated', (c) => window.__probe.fromChunk.add(c.biome(c.x0 + 8, c.z0 + 8)));
+  api.events.on('blockPlaced', (e) => window.__probe.events.push(['placed', e.x, e.y, e.z, e.id]));
+  api.events.on('blockBroken', (e) => window.__probe.events.push(['broken', e.x, e.y, e.z, e.id]));
   // An old-style bulk recipe: twelve items, more than a 3×3 grid holds.
   api.recipes.add({ output: ['cave_crystal', 1], inputs: [['dirt', 10], ['stone', 2]] });
 }\n`);
@@ -262,6 +265,43 @@ try {
         const got = await page.evaluate((c) => [c.id, c.dirt, c.stone].map((id) => window.game.inv.countOf(id)), c);
         check('a bulk mod recipe (12 items) is locked in the inventory and crafts from the table\'s book',
           c.locked && JSON.stringify(got) === JSON.stringify([1, 0, 0]), JSON.stringify({ locked: c.locked, got }));
+        // Buckets and mod events: pouring a source sends blockPlaced (as placing water from the
+        // palette does); scooping sends nothing (no fluid is ever broken as a block).
+        await page.keyboard.press('KeyE');
+        await page.waitForFunction(() => window.game.ui.screen === null, null, { timeout: 10000 });
+        const bk = await page.evaluate(async () => {
+          const { B } = await import('/src/blocks.js');
+          const { I } = await import('/src/items.js');
+          const { world, player, inv } = window.game;
+          const p = player.pos.map(Math.floor);
+          const oy = p[1] + 30, ox = p[0] + 20, oz = p[2];
+          for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) for (let y = -2; y <= 3; y++) world.setBlock(ox + x, oy + y, oz + z, y < 0 ? B.STONE : B.AIR);
+          player.flying = true;
+          player.pos = [ox + 0.5, oy + 0.01, oz + 2.5]; player.vel = [0, 0, 0];
+          const sel = window.game.ui.game.getSelected();
+          const ev = window.__probe.events;
+          const out = {};
+          for (const [full, fluid] of [[I.WATER_BUCKET, B.WATER], [I.LAVA_BUCKET, B.LAVA]]) {
+            const q = [ox + (fluid === B.WATER ? -1 : 1), oy - 1, oz];
+            inv.slots[sel] = { id: full, count: 1 };
+            ev.length = 0;
+            const poured = window.game.useHeld({ hit: q, normal: [0, 1, 0], id: B.STONE, point: [q[0] + 0.5, q[1] + 1, q[2] + 0.5] });
+            const placedEvents = ev.map((e) => e.join());
+            // Scoop it back, looking straight at the source.
+            const e = player.eye(), t = [q[0] + 0.5, q[1] + 1.5, q[2] + 0.5], dd = [t[0] - e[0], t[1] - e[1], t[2] - e[2]];
+            player.yaw = Math.atan2(-dd[0], -dd[2]); player.pitch = Math.asin(dd[1] / Math.hypot(...dd));
+            ev.length = 0;
+            const scooped = window.game.useHeld({ hit: q, normal: [0, 1, 0], id: B.STONE, point: [q[0] + 0.5, q[1] + 1, q[2] + 0.5] });
+            out[fluid === B.WATER ? 'water' : 'lava'] = { poured, placedEvents, want: [['placed', q[0], q[1] + 1, q[2], fluid].join()], scooped, scoopEvents: ev.length, back: inv.slots[sel]?.id === full };
+          }
+          player.flying = false;
+          return out;
+        });
+        for (const k of ['water', 'lava']) {
+          const r = bk[k];
+          check(`pouring ${k} from a bucket sends mods one blockPlaced for the source; scooping it back sends nothing`,
+            r.poured && JSON.stringify(r.placedEvents) === JSON.stringify(r.want) && r.scooped && r.back && r.scoopEvents === 0, JSON.stringify(r));
+        }
       }
       check(`Single Biome ${key}: no page errors`, pg.errors.length === 0, pg.errors.slice(0, 3).join(' | '));
     } finally { await pg.close(); }

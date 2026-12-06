@@ -911,6 +911,9 @@ function useBucket(b = raycast(world, player.eye(), player.look(), REACH)) {
   } else {
     const p = pour(world, b, it.pours);
     if (!p) return false;
+    // Mods hear of the poured source as of any placed block (water from the palette sends the same).
+    // Scooping sends nothing: no fluid is ever broken as a block, so mods never get blockBroken for one.
+    emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: it.pours });
     const pos = [p[0] + 0.5, p[1] + 0.5, p[2] + 0.5];
     if (it.pours === B.LAVA) audio.play('place', { mat: 'stone', pos });
     else audio.play('splash', { pos });
