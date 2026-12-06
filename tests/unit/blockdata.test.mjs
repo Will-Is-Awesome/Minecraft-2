@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { World, LIT, GEN_HOOKS } from '../../src/world.js';
 import { BlockData, stepFurnace, smeltOf, MAX_FURNACE_STEP } from '../../src/blockdata.js';
-import { loadStack as loadStackFromScreens } from '../../src/screens.js';
+import * as screens from '../../src/screens.js';
 import { B, BLOCKS, litFurnace } from '../../src/blocks.js';
 import { I, loadStack } from '../../src/items.js';
 
@@ -469,7 +469,7 @@ test('a block output is limited by its stack without building an item definition
 });
 
 test('stack counts from a save become positive integers; bad counts are dropped', () => {
-  assert.equal(loadStackFromScreens, loadStack);
+  assert.equal('loadStack' in screens, false, 'loadStack comes from items.js only');
   assert.deepEqual(loadStack({ id: I.COAL, count: '3' }), { id: I.COAL, count: 3 });
   assert.deepEqual(loadStack({ id: I.COAL, count: 2.7 }), { id: I.COAL, count: 2 });
   assert.deepEqual(loadStack({ id: I.PICK_WOOD, count: 1, dur: 5 }), { id: I.PICK_WOOD, count: 1, dur: 5 });

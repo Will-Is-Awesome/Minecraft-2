@@ -10,8 +10,6 @@ export function makeStack(id, count) {
   return { id, count, ...(tool ? { dur: tool.dur } : {}) };
 }
 const copy = (s) => (s ? { ...s } : null);
-// loadStack lives in items.js; kept here for code that imports it from this module.
-export { loadStack };
 
 /** A crafting grid of w×w cells (2 in the inventory, 3 at a crafting table). */
 export class CraftGrid {
