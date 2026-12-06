@@ -1,7 +1,8 @@
 // Farming played through the page: a hoe tills grass into (wet) farmland, seeds plant only on
 // farmland, a hungry player plants carrots on farmland and eats them elsewhere, a ripe crop drops
-// wheat and seeds, a jump tramples farmland and pops its crop, and stages and farmland survive a
-// save and reload.
+// wheat and seeds, a jump tramples farmland and pops its crop, bread is crafted at a table, a potato
+// bakes, soup eaten with a full inventory leaves its bowl at the feet, and stages and farmland
+// survive a save and reload.
 import fs from 'node:fs';
 import path from 'node:path';
 import { startGame, check, summary } from './lib.mjs';
@@ -16,7 +17,9 @@ const ids = await page.evaluate(async () => {
   const keys = ['AIR', 'GRASS', 'DIRT', 'STONE', 'WATER', 'FARMLAND', 'FARMLAND_WET', 'WHEAT_CROP_0', 'WHEAT_CROP_2', 'WHEAT_CROP_3',
     'CARROT_CROP_0', 'CARROT_CROP_3', 'TOMATO_CROP_3', 'FLAX_CROP_3', 'POTATO_CROP_3', 'PUMPKIN', 'WILD_FLAX'];
   const out = Object.fromEntries(keys.map((k) => [k, B[k]]));
-  for (const k of ['HOE_STONE', 'WHEAT_SEEDS', 'WHEAT', 'CARROT']) out[k] = I[k];
+  for (const k of ['HOE_STONE', 'WHEAT_SEEDS', 'WHEAT', 'CARROT', 'POTATO', 'COAL', 'BREAD', 'BAKED_POTATO', 'ROASTED_CARROT', 'BOWL',
+    'TOMATO_SOUP', 'PUMPKIN_PIE']) out[k] = I[k];
+  out.TABLE = B.CRAFTING_TABLE; out.FURNACE = B.FURNACE;
   return out;
 });
 
@@ -159,12 +162,91 @@ await wait(150);
 await page.keyboard.up('Space');
 await page.waitForFunction((u) => window.game.world.getBlock(...u) !== 0 && window.game.world.getBlock(u[0], u[1] + 1, u[2]) === 0, under, { timeout: 5000 }).catch(() => {});
 await wait(1200);
-const loose = await page.evaluate(() => window.game.entities.items.map((it) => [it.id, it.count]));
-const wheatGot = (await count(ids.WHEAT)) - wheatBefore + has(loose, ids.WHEAT);
-const seedsGot = (await count(ids.WHEAT_SEEDS)) - seedsBefore + has(loose, ids.WHEAT_SEEDS);
+// Loose items and the inventory read together: an item picked up between two reads would count twice.
+const { loose, wheatHeld, seedsHeld } = await page.evaluate((ids) => ({
+  loose: window.game.entities.items.map((it) => [it.id, it.count]),
+  wheatHeld: window.game.inv.countOf(ids.WHEAT), seedsHeld: window.game.inv.countOf(ids.WHEAT_SEEDS),
+}), ids);
+const wheatGot = wheatHeld - wheatBefore + has(loose, ids.WHEAT);
+const seedsGot = seedsHeld - seedsBefore + has(loose, ids.WHEAT_SEEDS);
 check('a jump turns the farmland to dirt', await block(under) === ids.DIRT);
 check('and the crop pops off, dropping what ripe wheat drops once', await block([X, Y, Z]) === ids.AIR && wheatGot === 1
   && seedsGot >= 1 && seedsGot <= 3, `wheat ${wheatGot}, seeds ${seedsGot}`);
+
+// ---------- foods: bread at a table, a baked potato, soup that leaves its bowl ----------
+const shiftClick = async (sel) => { await page.keyboard.down('Shift'); await page.click(sel); await page.keyboard.up('Shift'); };
+const bsSlot = (i) => (i < 9 ? `#bs-hotbar .slot:nth-child(${i + 1})` : `#bs-inv .slot:nth-child(${i - 8})`);
+const openAt = async (p) => {
+  await page.evaluate((p) => window.game.openBlock(...p), p);
+  await page.waitForFunction(() => window.game.state === 'inventory', null, { timeout: 10000 });
+};
+const closeScreen = async () => {
+  await page.keyboard.press('KeyE');
+  await page.waitForFunction(() => window.game.ui.screen === null && window.game.state === 'playing', null, { timeout: 10000 }).catch(() => {});
+  if (await page.evaluate(() => window.game.state !== 'playing')) await play();
+};
+const TABLE = [X - 2, Y, Z + 3], FURN = [X + 1, Y, Z + 3];
+await page.evaluate(([t, f, ids]) => {
+  const { world, inv, entities } = window.game;
+  world.setBlock(...t, ids.TABLE);
+  world.setBlock(...f, ids.FURNACE);
+  entities.items.length = 0;
+  inv.slots.fill(null);
+  inv.add(ids.WHEAT, 3);
+  inv.add(ids.POTATO, 1);
+  inv.add(ids.COAL, 1);
+}, [TABLE, FURN, ids]);
+await openAt(TABLE);
+const breadRow = `#bs-recipes .recipe[data-out="${ids.BREAD}"]`;
+check('Bread is in the table\'s book and can be made', await page.$eval(breadRow, (r) => !r.disabled && r.classList.contains('ok')));
+await page.click(breadRow);
+check('clicking Bread lays three wheat in a row', await page.evaluate((id) => window.game.ui.tableGrid.result()?.out[0] === id, ids.BREAD));
+await page.click('#bs-out .slot');
+await page.click(bsSlot(await page.evaluate(() => window.game.inv.slots.findIndex((s, i) => i >= 9 && !s))));
+check('taking the output gives one Bread for three Wheat', await count(ids.BREAD) === 1 && await count(ids.WHEAT) === 0
+  && await page.evaluate(() => window.game.ui.tableGrid.isEmpty()));
+await closeScreen();
+await openAt(FURN);
+const slotOfId = (id) => page.evaluate((id) => window.game.inv.slots.findIndex((s) => s && s.id === id), id);
+await shiftClick(bsSlot(await slotOfId(ids.COAL)));
+await shiftClick(bsSlot(await slotOfId(ids.POTATO)));
+await closeScreen();
+await page.evaluate(() => window.game.world.tickFurnaces(12));
+const baked = await page.evaluate((p) => { const d = window.game.world.data.get(...p); return d && { input: d.input, output: d.output && [d.output.id, d.output.count] }; }, FURN);
+check('a potato in a furnace bakes into a Baked Potato', !baked.input && JSON.stringify(baked.output) === JSON.stringify([ids.BAKED_POTATO, 1]), JSON.stringify(baked));
+
+// Soup with a full inventory: hunger rises by 7, and the bowl drops at the player's feet.
+await page.evaluate((ids) => {
+  const { inv, player, entities } = window.game;
+  for (let i = 0; i < 36; i++) inv.slots[i] = { id: ids.DIRT, count: 64 };
+  inv.slots[3] = { id: ids.TOMATO_SOUP, count: 2 };
+  player.hunger = 10; player.saturation = 0;
+  entities.items.length = 0;
+}, ids);
+await page.keyboard.press('Digit4');
+await aim(S);
+await rightDown();
+await page.waitForFunction((id) => window.game.inv.countOf(id) < 2, ids.TOMATO_SOUP, { timeout: 20000 }).catch(() => {});
+await rightUp();
+await frames(3);
+const ate = await page.evaluate((ids) => {
+  const { inv, player, entities } = window.game;
+  const bowls = entities.items.filter((it) => it.id === ids.BOWL && Math.hypot(it.body.pos[0] - player.pos[0], it.body.pos[2] - player.pos[2]) < 1.5);
+  return { soup: inv.countOf(ids.TOMATO_SOUP), hunger: player.hunger, bowls: bowls.map((b) => b.count), held: inv.countOf(ids.BOWL) };
+}, ids);
+check('eating Tomato Soup with a full inventory: hunger 10 → 17, one Bowl item at the player', ate.soup === 1 && ate.hunger === 17
+  && JSON.stringify(ate.bowls) === '[1]' && ate.held === 0, JSON.stringify(ate));
+
+// The six new sprites in the hotbar.
+await page.evaluate((ids) => {
+  const { inv, ui } = window.game;
+  inv.slots.fill(null);
+  ['BREAD', 'BAKED_POTATO', 'ROASTED_CARROT', 'BOWL', 'TOMATO_SOUP', 'PUMPKIN_PIE'].forEach((k, i) => { inv.slots[i] = { id: ids[k], count: 1 }; });
+  ui.renderHotbar();
+}, ids);
+await frames(5);
+await page.screenshot({ path: path.join(SHOTS, 'farming-foods.png') });
+console.log(`  screenshot: ${path.join(SHOTS, 'farming-foods.png')}`);
 
 // ---------- textures in the game ----------
 await page.evaluate(([X, Y, Z, ids]) => {
