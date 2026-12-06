@@ -5,14 +5,9 @@
 // changes the world and not the stack; a mod's preventDefault stops a bucket; lava is scooped and
 // poured; a Lava Bucket goes to a furnace's fuel slot by shift-click, smelts and leaves its bucket,
 // which drops once when the furnace is broken; a held Water Bucket survives a save and reload.
-// Screenshots go to $BLOCKHAVEN_SHOTS (default: a temp folder).
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { startGame, check, summary } from './lib.mjs';
+// Screenshots go to $BLOCKHAVEN_SHOTS (none when it is unset).
+import { startGame, check, summary, shot as shotOf } from './lib.mjs';
 
-const SHOTS = process.env.BLOCKHAVEN_SHOTS || path.join(os.tmpdir(), 'blockhaven-shots');
-fs.mkdirSync(SHOTS, { recursive: true });
 const g = await startGame({ query: '?seed=e2e-buckets&mode=survival' });
 const { page } = g;
 const ids = await page.evaluate(async () => {
@@ -30,11 +25,7 @@ const play = async () => {
   await page.click('#play');
   await page.waitForFunction(() => window.game.state === 'playing', null, { timeout: 10000 });
 };
-const shot = async (name) => {
-  const f = path.join(SHOTS, name);
-  await page.screenshot({ path: f });
-  console.log(`  screenshot: ${f}`);
-};
+const shot = (name, note) => shotOf(page, name, note);
 const block = (p) => page.evaluate((p) => window.game.world.getBlock(...p), p);
 const slot = (i) => page.evaluate((i) => window.game.inv.slots[i], i);
 const json = (v) => JSON.stringify(v);

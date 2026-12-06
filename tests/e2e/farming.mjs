@@ -3,12 +3,8 @@
 // wheat and seeds, a jump tramples farmland and pops its crop, bread is crafted at a table, a potato
 // bakes, soup eaten with a full inventory leaves its bowl at the feet, and stages and farmland
 // survive a save and reload.
-import fs from 'node:fs';
-import path from 'node:path';
-import { startGame, check, summary } from './lib.mjs';
+import { startGame, check, summary, shot as shotOf } from './lib.mjs';
 
-const SHOTS = '/tmp/claude-0/s/212804747954/scratchpad/s5';
-fs.mkdirSync(SHOTS, { recursive: true });
 const g = await startGame({ query: '?seed=e2e-farming&mode=survival' });
 const { page, errors } = g;
 const ids = await page.evaluate(async () => {
@@ -106,7 +102,7 @@ check('placeableId: an item that plants gives its stage 0 block, a block itself,
     && placeableId({ id: ids.WHEAT, count: 1 }) === null && placeableId(null) === null;
 }, ids));
 await page.evaluate(() => window.game.ui.renderHotbar());
-await page.screenshot({ path: path.join(SHOTS, 'farming-planted.png') });
+await shotOf(page, 'farming-planted.png');
 
 // ---------- a hungry player with carrots: plants on farmland, eats elsewhere ----------
 await page.keyboard.press('Digit1');
@@ -245,8 +241,7 @@ await page.evaluate((ids) => {
   ui.renderHotbar();
 }, ids);
 await frames(5);
-await page.screenshot({ path: path.join(SHOTS, 'farming-foods.png') });
-console.log(`  screenshot: ${path.join(SHOTS, 'farming-foods.png')}`);
+await shotOf(page, 'farming-foods.png');
 
 // ---------- textures in the game ----------
 await page.evaluate(([X, Y, Z, ids]) => {
@@ -262,8 +257,7 @@ await page.evaluate(([X, Y, Z, ids]) => {
   window.game.setTime(0.1);
 }, [X, Y, Z, ids]);
 await frames(40);
-await page.screenshot({ path: path.join(SHOTS, 'farming-crops.png') });
-console.log(`  screenshot: ${path.join(SHOTS, 'farming-crops.png')}`);
+await shotOf(page, 'farming-crops.png');
 
 // ---------- save and reload ----------
 const plots = [[X - 2, Y - 1, Z - 3], [X - 2, Y, Z - 3], [X + 2, Y - 1, Z - 3], [X + 2, Y, Z - 3], under, F2];

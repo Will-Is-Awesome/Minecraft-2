@@ -1,12 +1,8 @@
 // The crafting table, furnace and chest screens, played through the page: opening them with a
 // right-click, crafting at a table, smelting, storing, saving, breaking, walking away. Every
 // scenario checks that no item is made or lost.
-import fs from 'node:fs';
-import path from 'node:path';
-import { startGame, check, summary } from './lib.mjs';
+import { startGame, check, summary, shot as shotOf } from './lib.mjs';
 
-const SHOTS = '/tmp/claude-0/s/212804747954/scratchpad/s4';
-fs.mkdirSync(SHOTS, { recursive: true });
 const g = await startGame({ query: '?seed=e2e-containers&mode=survival' });
 const { page } = g;
 const ids = await page.evaluate(async () => {
@@ -19,11 +15,7 @@ const ids = await page.evaluate(async () => {
   };
 });
 
-const shot = async (name) => {
-  const f = path.join(SHOTS, name);
-  await page.screenshot({ path: f });
-  console.log(`  screenshot: ${f}`);
-};
+const shot = (name, note) => shotOf(page, name, note);
 const frames = (n = 5) => page.evaluate((n) => new Promise((r) => { let k = 0; const f = () => (++k >= n ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); }), n);
 const play = async () => {
   await page.evaluate(() => { document.getElementById('menu').hidden = false; });

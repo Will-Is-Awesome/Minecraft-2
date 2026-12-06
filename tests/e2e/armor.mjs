@@ -1,12 +1,8 @@
 // Armor, played through the page: putting a set on by shift-click, the shields above the hearts,
 // reduced and unreduced damage, saving and reloading, dying, Creative and back, a piece breaking,
 // and a snapshot 4 save with no armor field.
-import fs from 'node:fs';
-import path from 'node:path';
-import { startGame, check, summary } from './lib.mjs';
+import { startGame, check, summary, shot as shotOf } from './lib.mjs';
 
-const SHOTS = '/tmp/claude-0/s/212804747954/scratchpad/s5';
-fs.mkdirSync(SHOTS, { recursive: true });
 const QUERY = '?seed=e2e-armor&mode=survival';
 const g = await startGame({ query: QUERY });
 const { page } = g;
@@ -18,11 +14,7 @@ const ids = await page.evaluate(async () => {
     SET: [I.HELMET_IRON, I.CHESTPLATE_IRON, I.LEGGINGS_IRON, I.BOOTS_IRON], LEATHER_BOOTS: I.BOOTS_LEATHER,
   };
 });
-const shot = async (name) => {
-  const f = path.join(SHOTS, name);
-  await page.screenshot({ path: f });
-  console.log(`  screenshot: ${f}`);
-};
+const shot = (name, note) => shotOf(page, name, note);
 const frames = (n = 5) => page.evaluate((n) => new Promise((r) => { let k = 0; const f = () => (++k >= n ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); }), n);
 const play = async () => {
   await page.evaluate(() => { document.getElementById('menu').hidden = false; });

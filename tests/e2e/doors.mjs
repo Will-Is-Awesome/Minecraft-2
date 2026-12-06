@@ -5,14 +5,9 @@
 // an open door stays open across a save and reload; the outline is the panel; the crafting book
 // makes three doors from six planks. Ladders placed by right-click up a pillar are climbed by holding
 // W; a trapdoor over a hole holds the player, does not open onto them, and opened drops them through.
-// Screenshots go to $BLOCKHAVEN_SHOTS (default: a temp folder).
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { startGame, check, summary } from './lib.mjs';
+// Screenshots go to $BLOCKHAVEN_SHOTS (none when it is unset).
+import { startGame, check, summary, shot as shotOf } from './lib.mjs';
 
-const SHOTS = process.env.BLOCKHAVEN_SHOTS || path.join(os.tmpdir(), 'blockhaven-shots');
-fs.mkdirSync(SHOTS, { recursive: true });
 const g = await startGame({ query: '?seed=e2e-doors&mode=survival' });
 const { page, errors } = g;
 const ids = await page.evaluate(async () => {
@@ -306,8 +301,7 @@ await frames(3);
   const want = JSON.stringify([[14 / 16, 0, 0], [1, 1, 1]]);
   check('a ladder\'s aim box and outline are the 2 px panel against its wall', o.box === want && o.outline === want, JSON.stringify(o));
 }
-await page.screenshot({ path: path.join(SHOTS, 'ladder-outline-side.png') });
-console.log(`  screenshot: ${path.join(SHOTS, 'ladder-outline-side.png')}`);
+await shotOf(page, 'ladder-outline-side.png');
 // Climb: face east at the foot of the ladder, hold W until on the platform.
 await setPlayer([LX - 0.5, Y + 0.01, LZ + 0.5], -Math.PI / 2, 0);
 await frames(3);
@@ -418,8 +412,7 @@ const look = async (name, pos, q) => {
   await setPlayer(pos);
   const hit = await aimAt(q);
   await frames(30);
-  await page.screenshot({ path: path.join(SHOTS, name) });
-  console.log(`  screenshot: ${path.join(SHOTS, name)} (aimed at ${hit})`);
+  await shotOf(page, name, ` (aimed at ${hit})`);
   return hit;
 };
 await page.evaluate(() => { window.game.ui.toast = () => {}; });
@@ -462,8 +455,7 @@ const shot = async (name, pos, q) => {
   await setPlayer(pos);
   await aimAt(q);
   await frames(30);
-  await page.screenshot({ path: path.join(SHOTS, name) });
-  console.log(`  screenshot: ${path.join(SHOTS, name)}`);
+  await shotOf(page, name);
 };
 await page.evaluate(() => { window.game.ui.toast = () => {}; });
 await shot('doors-south-wide.png', [X + 0.5, Y + 0.01, Z + 5.5], [X + 0.5, Y + 1, Z - 3]);
@@ -484,8 +476,7 @@ await shot('doors-north-pair-closed.png', [X - 1, Y + 0.01, Z - 6], [X - 1, Y + 
 await setPlayer([X - 2.5, Y + 0.01, Z + 0.5]);
 check('aiming at the open door\'s panel for its picture', await aimAt([X - 4 + 0.09, Y + 1.2, Z - 2.5]) === [X - 4, Y + 1, Z - 3].join());
 await frames(30);
-await page.screenshot({ path: path.join(SHOTS, 'doors-outline-open.png') });
-console.log(`  screenshot: ${path.join(SHOTS, 'doors-outline-open.png')}`);
+await shotOf(page, 'doors-outline-open.png');
 // The hotbar with the nine door icons.
 await page.evaluate(async () => {
   const { B } = await import('/src/blocks.js');
