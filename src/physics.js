@@ -1,5 +1,6 @@
 // Shared AABB physics for the player and creatures, plus raycasting helpers.
 import { BLOCKS, B, SOLID, BOXES, isLava, isFluid } from './blocks.js';
+import { toFrame, dirToFrame, dirFromFrame, axisNormal } from './tilt.js';
 
 const SKIN = 0.0005;
 
@@ -196,6 +197,11 @@ export function raycast(world, origin, dir, maxDist) {
       // goes past. The nearest box hit is the one outlined.
       let best = null;
       for (const box of boxes) {
+        if (box[2]) {
+          const h = rayTiltedBox(origin, dir, x, y, z, box);
+          if (h && h.t <= maxDist && (!best || h.t < best.t)) best = { hit: [x, y, z], normal: h.normal, id, t: h.t, box };
+          continue;
+        }
         const min = [x + box[0][0], y + box[0][1], z + box[0][2]], max = [x + box[1][0], y + box[1][1], z + box[1][2]];
         const bt = rayBox(origin, dir, min, max);
         if (bt !== null && bt <= maxDist && (!best || bt < best.t)) best = { hit: [x, y, z], normal: boxNormal(origin, dir, bt, min, max), id, t: bt, box };
@@ -223,6 +229,20 @@ function boxNormal(o, d, t, min, max) {
   const n = [0, 0, 0];
   n[best] = sign;
   return n;
+}
+
+// Ray vs a tilted box (tilt.js) of the block at (x, y, z): the ray is taken into the box's frame,
+// where the box is upright (turning keeps lengths, so t is the same). Returns { t, normal } or
+// null; the normal is the axis-aligned one nearest the face entered, so placing against it works.
+// The part of the box outside the block's cell (a wall torch's foot, inside the wall) is not hit.
+function rayTiltedBox(origin, dir, x, y, z, box) {
+  const tilt = box[2];
+  const o = toFrame(tilt, [origin[0] - x, origin[1] - y, origin[2] - z]), d = dirToFrame(tilt, dir);
+  const t = rayBox(o, d, box[0], box[1]);
+  if (t === null) return null;
+  const p = at(origin, dir, t), e = 1e-6;
+  if (p[0] < x - e || p[0] > x + 1 + e || p[1] < y - e || p[1] > y + 1 + e || p[2] < z - e || p[2] > z + 1 + e) return null;
+  return { t, normal: axisNormal(dirFromFrame(tilt, boxNormal(o, d, t, box[0], box[1]))) };
 }
 
 // Ray vs axis-aligned box; returns entry distance or null.

@@ -87,17 +87,30 @@ const plant = (name, tile, opts = {}) => def(name, tile, tile, tile, {
 export const BLOCKS = new Array(BLOCK_ID_LIMIT).fill(AIR_DEF);
 
 // The box you aim at and see outlined, for blocks smaller than a full cube:
-// [[minX, minY, minZ], [maxX, maxY, maxZ]] within the block, or null for the whole cube.
+// [[minX, minY, minZ], [maxX, maxY, maxZ]] within the block, or null for the whole cube. A box
+// that leans (a wall torch) carries a tilt as a third element, [[min], [max], tilt], with min and
+// max in its own frame: see tilt.js. A tilt is for aiming, the outline and the crack overlay only;
+// collision reads the boxes of solid blocks, which never lean.
 const px = (n) => n / 16;
-const TORCH_BOX = [[px(6), 0, px(6)], [px(10), px(10.5), px(10)]];
+const TORCH_BOX = [[px(6.5), 0, px(6.5)], [px(9.5), px(10.5), px(9.5)]]; // the 2 x 10 px stick plus half a pixel
 const PLANT_BOX = [[0.15, 0, 0.15], [0.85, 0.85, 0.85]];
-const wallTorchBox = ([dx, dz]) => {
-  // Against the wall, 6 px deep, 5 px wide, from 3 to 13 px up (it leans out from the wall).
-  const lo = 0, hi = px(6), a = px(5.5), b = px(10.5);
-  const span = (d) => (d > 0 ? [1 - hi, 1 - lo] : d < 0 ? [lo, hi] : [a, b]);
-  const [x0, x1] = span(dx), [z0, z1] = span(dz);
-  return [[x0, px(3), z0], [x1, px(13), z1]];
-};
+// A wall torch is the standing torch (stick 7..9 px across, 0..10 px tall) leaning TORCH_LEAN
+// radians away from the block holding it, the centre of its foot WALL_TORCH_FOOT_DEPTH behind the
+// wall plane (so its far edge sits just inside the wall) and WALL_TORCH_FOOT_Y up. The mesh
+// (mesher.js) and the box both come from wallTorchTilt.
+export const TORCH_LEAN = 0.4;
+export const WALL_TORCH_FOOT_DEPTH = px(1);
+export const WALL_TORCH_FOOT_Y = px(3.5);
+/** The tilt (tilt.js) taking a standing torch to a wall torch; attach = [dx, dz] points to the wall. */
+export function wallTorchTilt([dx, dz]) {
+  const s = -0.5 - WALL_TORCH_FOOT_DEPTH; // the foot from the cell centre, away from the wall
+  return {
+    axis: dx ? 'z' : 'x', angle: dx ? dx * TORCH_LEAN : -dz * TORCH_LEAN,
+    pivot: [0.5, 0, 0.5], at: [0.5 - dx * s, WALL_TORCH_FOOT_Y, 0.5 - dz * s],
+  };
+}
+// The stick plus half a pixel all round (its foot end lies inside the wall, which hides it).
+const wallTorchBox = (attach) => [[px(6.5), px(-0.5), px(6.5)], [px(9.5), px(10.5), px(9.5)], wallTorchTilt(attach)];
 /** The one box of a torch or plant (what you aim at), or null for any other block. */
 export function blockBox(id) {
   const def = BLOCKS[id];
