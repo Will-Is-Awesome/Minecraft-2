@@ -370,10 +370,11 @@ test('the creative palette has at least 210 blocks, and the registry at least 23
 
 test('the ore table is as planned', () => {
   assert.deepEqual(ORES.map((o) => [o.key, o.y[0], o.y[1], o.tier, o.drop, o.veins, o.size]), [
-    ['COAL', 8, 330, 1, 'COAL', 14, 10], ['COPPER', 120, 200, 2, 'RAW_COPPER', 9, 8], ['TIN', 110, 190, 2, 'RAW_TIN', 7, 7],
-    ['IRON', 40, 150, 3, 'RAW_IRON', 8, 7], ['SILVER', 30, 110, 4, 'RAW_SILVER', 3, 5], ['GOLD', 10, 70, 4, 'RAW_GOLD', 3, 6],
-    ['RUBY', 8, 60, 5, 'RUBY', 2, 4], ['SAPPHIRE', 8, 60, 5, 'SAPPHIRE', 2, 4], ['TOPAZ', 8, 60, 5, 'TOPAZ', 2, 4],
-    ['SKYGLASS', 5, 40, 5, 'SHARD', 2, 5], ['EMBERSTONE', 4, 24, 6, 'RAW_EMBERSTONE', 3, 5],
+    // Counts tuned by play in task 6 (tools/ore-census.mjs --tunnels): the bands are the plan's.
+    ['COAL', 8, 330, 1, 'COAL', 11, 10], ['COPPER', 120, 200, 2, 'RAW_COPPER', 11, 8], ['TIN', 110, 190, 2, 'RAW_TIN', 8, 7],
+    ['IRON', 40, 150, 3, 'RAW_IRON', 7, 7], ['SILVER', 30, 110, 4, 'RAW_SILVER', 5, 5], ['GOLD', 10, 70, 4, 'RAW_GOLD', 3, 6],
+    ['RUBY', 8, 60, 5, 'RUBY', 3, 4], ['SAPPHIRE', 8, 60, 5, 'SAPPHIRE', 3, 4], ['TOPAZ', 8, 60, 5, 'TOPAZ', 4, 4],
+    ['SKYGLASS', 5, 40, 5, 'SHARD', 2, 5], ['EMBERSTONE', 4, 24, 6, 'RAW_EMBERSTONE', 20, 6],
   ]);
   assert.equal(ORES.find((o) => o.key === 'COAL').block, 'COAL_ORE');
   assert.equal(ORES.find((o) => o.key === 'SKYGLASS').block, 'ORE');

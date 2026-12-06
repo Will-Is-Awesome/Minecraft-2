@@ -455,6 +455,11 @@ test('near spawn, lava lies only under Ember Depths and Emberstone ore still for
   }
   assert.ok(lava > 0, `${lava} lava cells near spawn`);
   assert.ok(ember > 0, `${ember} Emberstone ore cells near spawn`);
+  // Enough to find: 4-8 blocks per chunk, in most chunks (all 64 have Ember Depths below).
+  const per = area().map((c) => c.cells.subarray(0, 64 * 256).reduce((n, b) => n + (b === B.EMBERSTONE_ORE), 0));
+  const mean = per.reduce((a, b) => a + b, 0) / per.length, found = per.filter((n) => n > 0).length / per.length;
+  assert.ok(mean >= 4 && mean <= 9, `${mean.toFixed(2)} Emberstone ore per chunk`);
+  assert.ok(found >= 0.7, `Emberstone in ${Math.round(found * 100)}% of chunks`);
 });
 
 test('generated lava is at rest: a lit chunk queues no fluid updates and ticking changes nothing', () => {
