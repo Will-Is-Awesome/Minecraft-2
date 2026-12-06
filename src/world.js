@@ -61,6 +61,7 @@ export class Chunk {
     this.blocks = new ColumnStore('block');    // block ids (see blocks.js)
     this.lights = new ColumnStore('light', 0); // sky << 4 | block
     this.surf = new Int16Array(CS * CS);       // generated surface height
+    this.land = new Int16Array(CS * CS);       // generated ground height under any sky island
     this.ground = new Uint16Array(CS * CS);    // generated surface block
     this.biome = new Uint8Array(CS * CS);
     this.grassTint = new Uint16Array(CS * CS); // per column, RGB565
@@ -239,7 +240,7 @@ export class World {
       if (this.chunks.has(key) || !this.wanted(cx, cz)) return;
       const t0 = performance.now();
       this.addColumn(cx, cz, {
-        blocks: ColumnStore.fromTransfer(r.blocks), surf: r.surf, ground: r.ground, biome: r.biome, grassTint: r.grassTint, leafTint: r.leafTint,
+        blocks: ColumnStore.fromTransfer(r.blocks), surf: r.surf, land: r.land, ground: r.ground, biome: r.biome, grassTint: r.grassTint, leafTint: r.leafTint,
       });
       if (this.onWork) this.onWork(t0, performance.now());
     }, (e) => {
@@ -262,6 +263,7 @@ export class World {
     const c = new Chunk(cx, cz);
     c.blocks = col.blocks;
     c.surf = col.surf;
+    c.land = col.land;
     c.ground = col.ground;
     c.biome = col.biome;
     c.grassTint = col.grassTint;

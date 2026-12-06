@@ -70,7 +70,7 @@ function sameColumn(a, b, label) {
     assert.deepEqual(sa, sb, `${label}: section ${s}`);
   }
   assert.equal(a.blocks.top, b.blocks.top);
-  for (const k of ['surf', 'ground', 'biome', 'grassTint', 'leafTint']) assert.deepEqual(a[k], b[k], `${label}: ${k}`);
+  for (const k of ['surf', 'land', 'ground', 'biome', 'grassTint', 'leafTint']) assert.deepEqual(a[k], b[k], `${label}: ${k}`);
 }
 
 test('scaleY and oreY', () => {
@@ -547,6 +547,30 @@ test('sky islands are whole, also where the column is sampled directly', () => {
     }
   }
   assert.ok(cols > 100, `${cols} island columns`);
+});
+
+test('land is the ground under sky islands and the surface everywhere else', () => {
+  const T = new Terrain(SEED, STD);
+  const [ax, az] = [ISLE_AREA[0] >> 4, ISLE_AREA[1] >> 4];
+  let under = 0;
+  for (const [cx, cz] of [[ax, az], [ax + 1, az], [ISLE[0] >> 4, ISLE[1] >> 4], [AX, AZ]]) {
+    const k = gen(cx, cz);
+    assert.ok(k.land instanceof Int16Array && k.land.length === 256);
+    for (let i = 0; i < 256; i++) {
+      const isl = T.sample(cx * 16 + (i & 15), cz * 16 + (i >> 4)).island;
+      if (!isl || k.surf[i] < isl.base) { assert.equal(k.land[i], k.surf[i], `${cx},${cz} #${i}: land of a column without an island`); continue; }
+      under++;
+      // Down from the island's top through its body, then the land is the first ground below.
+      const solid = (y) => { const c = k.cells[y * 256 + i]; return c !== B.AIR && !isWater(c); };
+      let bottom = k.surf[i];
+      while (bottom > 1 && solid(bottom - 1)) bottom--;
+      const y = k.land[i];
+      assert.ok(y < bottom && y <= isl.base, `${cx},${cz} #${i}: land ${y} under the island (bottom ${bottom}, base ${isl.base})`);
+      assert.ok(solid(y), `${cx},${cz} #${i}: land ${y} is ground`);
+      for (let a = y + 1; a < bottom; a++) assert.ok(!solid(a), `${cx},${cz} #${i}: ground at ${a} above land ${y}`);
+    }
+  }
+  assert.ok(under > 100, `${under} columns under an island`);
 });
 
 test('a column generated in the worker equals the same column generated inline', async () => {

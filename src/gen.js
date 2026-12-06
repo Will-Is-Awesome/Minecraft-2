@@ -106,7 +106,7 @@ function flatColumn(sea, T, x0, z0) {
   const biome = new Uint8Array(CS * CS);
   for (let i = 0; i < 256; i++) biome[i] = T.sample(x0 + (i & 15), z0 + (i >> 4)).biome;
   return {
-    blocks: finish(d, H), surf: new Int16Array(CS * CS).fill(sea), ground: new Uint16Array(CS * CS).fill(B.GRASS),
+    blocks: finish(d, H), surf: new Int16Array(CS * CS).fill(sea), land: new Int16Array(CS * CS).fill(sea), ground: new Uint16Array(CS * CS).fill(B.GRASS),
     biome, ...tints(T, x0, z0),
   };
 }
@@ -470,11 +470,18 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
   }
 
   // ---- Bedrock, and the final surface ----
+  // land: the top of the ground under a sky island (the surface where there is none).
   d.fill(B.BEDROCK, 0, 256);
+  const landOut = new Int16Array(CS * CS);
   for (let ci = 0; ci < 256; ci++) {
-    const lx = ci & 15, lz = ci >> 4, top = topOf(lx, lz);
+    const lx = ci & 15, lz = ci >> 4, top = topOf(lx, lz), isl = islands[ci];
     surfOut[ci] = top;
     groundOut[ci] = d[idx(lx, top, lz)];
+    let low = top;
+    if (isl) {
+      for (low = Math.min(isl.base, top) - 1; low > 0; low--) { const b = d[idx(lx, low, lz)]; if (b !== B.AIR && !isWater(b)) break; }
+    }
+    landOut[ci] = low;
   }
-  return { blocks: finish(d, H), surf: surfOut, ground: groundOut, biome: biomeOut, ...tints(T, x0, z0) };
+  return { blocks: finish(d, H), surf: surfOut, land: landOut, ground: groundOut, biome: biomeOut, ...tints(T, x0, z0) };
 }

@@ -18,10 +18,10 @@ export function runJob(init, msg) {
   if (msg.type === 'gen') {
     const col = generateColumn(init.seed, msg.cx, msg.cz, init.extraOres, init.settings);
     const blocks = col.blocks.toTransfer();
-    const { surf, ground, biome, grassTint, leafTint } = col;
+    const { surf, land, ground, biome, grassTint, leafTint } = col;
     return {
-      reply: { blocks, surf, ground, biome, grassTint, leafTint },
-      transfer: [...ColumnStore.buffers(blocks), surf.buffer, ground.buffer, biome.buffer, grassTint.buffer, leafTint.buffer],
+      reply: { blocks, surf, land, ground, biome, grassTint, leafTint },
+      transfer: [...ColumnStore.buffers(blocks), surf.buffer, land.buffer, ground.buffer, biome.buffer, grassTint.buffer, leafTint.buffer],
     };
   }
   if (msg.type === 'mesh') {

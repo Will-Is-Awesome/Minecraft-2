@@ -159,6 +159,36 @@ export function viewMatrix(yaw, pitch, eye) {
 
 const SECTION_H = 16;      // height of a chunk section
 const CAVE_DIST = 8;       // chunks; beyond this, sections with no sky light are not drawn
+export const FLUSH_MAX = 8; // chunks uploaded a frame, besides edited ones
+
+// The lowest section of a far chunk drawn whether or not it sees the sky: the one below the
+// lowest ground of the chunk (`land`, the generated ground height under any sky island), so
+// the ground, everything above it and a sky island's underside always count as seen.
+export function farKeepSection(land) {
+  let low = Infinity;
+  for (let i = 0; i < land.length; i++) if (land[i] < low) low = land[i];
+  return Math.floor((low - 1) / SECTION_H);
+}
+
+// Where each section of a chunk goes in its two buffers (top down; offsets in bytes), the
+// chunk's height range, and the part drawn far away: down to its lowest section that is lit
+// or at keepSy or above (litY), that part's vertex counts (litSolid, litWater).
+export function chunkLayout(ms, keepSy) {
+  const B = PACKED_BYTES;
+  const L = { so: new Array(ms.length), wo: new Array(ms.length), sb: 0, wb: 0, maxY: 0, minY: 0, litY: 0, litSolid: 0, litWater: 0 };
+  let first = true;
+  for (let sy = ms.length - 1; sy >= 0; sy--) {
+    const m = ms[sy];
+    if (!m) continue;
+    L.so[sy] = L.sb; L.wo[sy] = L.wb;
+    L.sb += (m.solid ? m.solid.count : 0) * B;
+    L.wb += (m.water ? m.water.count : 0) * B;
+    if (first) { L.maxY = (sy + 1) * SECTION_H; first = false; }
+    L.minY = sy * SECTION_H;
+    if (m.lit || sy >= keepSy) { L.litY = L.minY; L.litSolid = L.sb / B; L.litWater = L.wb / B; }
+  }
+  return L;
+}
 const STRIDE = 12 * 4;     // world meshes: x y z u v shade sky block anim r g b
 const DYN_STRIDE = 9 * 4;  // mining cracks: the same without the tint
 
@@ -315,9 +345,16 @@ export class Renderer {
 
   // Uploads the chunks whose sections changed. A chunk with sections still in the
   // worker pool waits a moment, so a new chunk is uploaded once, not once a section.
+  // At most FLUSH_MAX chunks go up a frame, the rest on later frames; a chunk with an
+  // edit (urgent) never waits and does not count.
   flush(now) {
+    let n = 0;
     for (const c of this.pendingChunks) {
-      if (c.meshJobs && !c.gpuUrgent && now - c.gpuDirty < 150) continue;
+      if (!c.gpuUrgent) {
+        if (c.meshJobs && now - c.gpuDirty < 150) continue;
+        if (n >= FLUSH_MAX) continue;
+        n++;
+      }
       this.rebuildChunk(c);
       this.pendingChunks.delete(c);
       c.gpuDirty = 0;
@@ -329,22 +366,8 @@ export class Renderer {
   // unchanged sections are copied from the old buffers on the GPU.
   rebuildChunk(c) {
     const gl = this.gl, B = PACKED_BYTES, old = c.gpu, ms = c.meshes;
-    let minSurf = Infinity;
-    for (let i = 0; i < c.surf.length; i++) if (c.surf[i] < minSurf) minSurf = c.surf[i];
-    const keepSy = Math.floor((minSurf - 1) / SECTION_H); // the surface and above always count as seen
-    const g = { solid: null, water: null, maxY: 0, minY: 0, litY: 0, litSolid: 0, litWater: 0 };
-    const so = new Array(ms.length), wo = new Array(ms.length);
-    let sb = 0, wb = 0, first = true;
-    for (let sy = ms.length - 1; sy >= 0; sy--) {
-      const m = ms[sy];
-      if (!m) continue;
-      so[sy] = sb; wo[sy] = wb;
-      sb += (m.solid ? m.solid.count : 0) * B;
-      wb += (m.water ? m.water.count : 0) * B;
-      if (first) { g.maxY = (sy + 1) * SECTION_H; first = false; }
-      g.minY = sy * SECTION_H;
-      if (m.lit || sy >= keepSy) { g.litY = g.minY; g.litSolid = sb / B; g.litWater = wb / B; }
-    }
+    const { so, wo, sb, wb, maxY, minY, litY, litSolid, litWater } = chunkLayout(ms, farKeepSection(c.land));
+    const g = { solid: null, water: null, maxY, minY, litY, litSolid, litWater };
     for (const pass of ['solid', 'water']) {
       const off = pass === 'solid' ? so : wo, key = pass === 'solid' ? 'so' : 'wo';
       const part = this.makeChunkPart(pass === 'solid' ? sb : wb);

@@ -9,7 +9,7 @@ import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, isFluid, blockDrops, DEFAULT
 import { facingFromLook } from './shapes.js';
 import { ITEMS, Inventory, itemDef, isFood, I, canHarvest as canHarvestWith } from './items.js';
 import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
-import { Player } from './player.js';
+import { Player, safeFromLava } from './player.js';
 import { raycast } from './physics.js';
 import { EntityManager } from './entities.js';
 import { Weather, precipitationMesh } from './weather.js';
@@ -133,6 +133,11 @@ if (save?.player) {
   player.health = p.health ?? 20; player.hunger = p.hunger ?? 20;
   player.saturation = p.saturation ?? 5; player.air = p.air ?? 10;
   world.ensure(Math.floor(p.x) >> 4, Math.floor(p.z) >> 4, LIT);
+  // Terrain is regenerated from the seed, so newer generation can put lava where the player
+  // was saved: lift them onto the first floor above it, or else to the spawn.
+  const safe = safeFromLava((x, y, z) => world.getBlock(x, y, z), player.pos, player.half, player.height, WH);
+  if (!safe) placeAtSpawn();
+  else if (safe !== player.pos) { player.pos = safe; player.vel = [0, 0, 0]; }
 } else placeAtSpawn();
 
 let saving = true; // off once this world is deleted

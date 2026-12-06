@@ -67,7 +67,7 @@ test('the pool sends the generation settings to its workers and re-runs a gen jo
     SilentWorker.all.at(-1).fail();
     const r = await job;
     const want = generateColumn(9, 1, -1, [], settings);
-    for (const k of ['surf', 'ground', 'biome', 'grassTint', 'leafTint']) assert.deepEqual(r[k], want[k], k);
+    for (const k of ['surf', 'land', 'ground', 'biome', 'grassTint', 'leafTint']) assert.deepEqual(r[k], want[k], k);
     assert.notDeepEqual(r.surf, generateColumn(9, 1, -1, [], { type: 'standard' }).surf);
     pool.dispose();
   } finally {

@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { World, LIT } from '../../src/world.js';
+import { safeFromLava } from '../../src/player.js';
 import { B, BLOCKS, EMIT, isLava, isWater, isFluid, lavaLevel, lavaFlowId, waterLevel } from '../../src/blocks.js';
 
 // Flat world: grass at y 192, cleared of plants in the lit chunks. Things stand on the grass at Y.
@@ -340,4 +341,29 @@ test('dropped items touching lava are removed; creatures in it take damage', asy
   em.update(0.05, { day: 1, peaceful: true });
   assert.equal(em.items.length, 1, 'the item in lava burnt up');
   assert.equal(m.health, hp - 4);
+});
+
+test('a player loaded inside lava is lifted to the first floor above, or left for the spawn', () => {
+  // A column of stone with a cave at 50..53 holding lava at 50..51, a pocket at 60..61, the
+  // surface at 70. x 0, z 0; everything else is air.
+  const col = new Map();
+  for (let y = 1; y <= 70; y++) col.set(y, B.STONE);
+  for (let y = 50; y <= 53; y++) col.set(y, y <= 51 ? B.LAVA : B.AIR);
+  col.set(60, B.AIR); col.set(61, B.AIR);
+  const get = (x, y, z) => (x === 0 && z === 0 ? col.get(y) ?? B.AIR : B.AIR);
+  const P = (y) => [0.5, y, 0.5];
+  // Clear of lava: unchanged.
+  assert.deepEqual(safeFromLava(get, P(52), 0.3, 1.8, 256), P(52));
+  assert.deepEqual(safeFromLava(get, P(71.01), 0.3, 1.8, 256), P(71.01));
+  // Feet or head in lava: onto the floor of the pocket above.
+  assert.deepEqual(safeFromLava(get, P(50.2), 0.3, 1.8, 256), [0.5, 60.01, 0.5]);
+  assert.deepEqual(safeFromLava(get, P(50.2 - 1.5), 0.3, 1.8, 256), [0.5, 60.01, 0.5]);
+  // Off the middle of the cell: centred in the column.
+  assert.deepEqual(safeFromLava(get, [0.95, 51, 0.1], 0.3, 1.8, 256), [0.5, 60.01, 0.5]);
+  // Lava beside, under the edge of the body.
+  const beside = (x, y, z) => (x === 1 && y === 40 ? B.LAVA : y <= 39 ? B.STONE : B.AIR);
+  assert.deepEqual(safeFromLava(beside, [0.85, 40, 0.5], 0.3, 1.8, 256), [0.5, 40.01, 0.5]);
+  // No floor above: null (the caller places the player at the spawn).
+  const sea = (x, y, z) => (y === 10 ? B.LAVA : y < 10 ? B.STONE : B.WATER);
+  assert.equal(safeFromLava(sea, P(10), 0.3, 1.8, 64), null);
 });

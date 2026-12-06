@@ -1,11 +1,34 @@
 // First-person player: movement, swimming, flying and survival stats.
-import { BLOCKS, B, isWater, isLava } from './blocks.js';
+import { BLOCKS, B, SOLID, isWater, isLava, isFluid } from './blocks.js';
 import { Body } from './physics.js';
 
 // Lava: damage every LAVA_EVERY seconds while the body touches it.
 export const LAVA_DAMAGE = 4, LAVA_EVERY = 0.5;
 
 export const EYE = 1.62;
+
+/**
+ * Where a body loaded at pos ([x, y, z], feet) can safely be: pos itself unless the body
+ * (half width `half`, height `height`) touches lava; then, centred in its column, the first
+ * floor at or above its feet with two free cells (not solid, no water or lava) on it; null
+ * when there is none below `top` (the caller then uses the spawn). getBlock(x, y, z) gives ids.
+ */
+export function safeFromLava(getBlock, pos, half, height, top) {
+  const [px, py, pz] = pos;
+  let hot = false;
+  for (let y = Math.floor(py); y <= Math.floor(py + height - 1e-7) && !hot; y++) {
+    for (let z = Math.floor(pz - half); z <= Math.floor(pz + half - 1e-7) && !hot; z++) {
+      for (let x = Math.floor(px - half); x <= Math.floor(px + half - 1e-7); x++) if (isLava(getBlock(x, y, z))) { hot = true; break; }
+    }
+  }
+  if (!hot) return pos;
+  const x = Math.floor(px), z = Math.floor(pz);
+  const free = (y) => { const b = getBlock(x, y, z); return !SOLID[b] && !isFluid(b); };
+  for (let y = Math.max(1, Math.floor(py)); y + 1 < top; y++) {
+    if (SOLID[getBlock(x, y - 1, z)] && free(y) && free(y + 1)) return [x + 0.5, y + 0.01, z + 0.5];
+  }
+  return null;
+}
 
 export class Player extends Body {
   constructor(world) {
