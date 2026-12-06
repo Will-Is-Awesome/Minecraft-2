@@ -52,11 +52,16 @@ let nextItemTile = ADDED_ITEM_TILES.first;
  */
 export function addItem(key, name, extra = {}) {
   if (key in I) throw new Error(`Item ${key} already exists`);
+  if (typeof name !== 'string' || !name) throw new Error(`Item ${key} needs a name`);
+  if (!extra || typeof extra !== 'object') throw new Error(`Item ${key}: extra must be an object`);
   if (nextItem > VANILLA_ITEM_LAST) throw new Error('No item ids left for the game');
   if (nextItemTile > ADDED_ITEM_TILES.last) throw new Error('No item sprite tiles left');
-  const id = nextItem++;
+  // Build the definition first: a definition that throws takes no id and no tile.
+  const id = nextItem;
+  item(id, name, { ...(extra.tool ? { stack: 1 } : {}), ...extra, tile: nextItemTile });
+  nextItem++;
+  nextItemTile++;
   I[key] = id;
-  item(id, name, { ...(extra.tool ? { stack: 1 } : {}), ...extra, tile: nextItemTile++ });
   return id;
 }
 

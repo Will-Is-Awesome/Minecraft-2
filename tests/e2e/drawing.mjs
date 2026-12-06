@@ -14,12 +14,30 @@ try {
     g.weather.type = 'clear'; g.weather.amount = 0;
     document.querySelectorAll('.overlay').forEach((e) => { e.hidden = true; });
   });
-  await page.waitForFunction(() => {
+  // Settled: every chunk within render distance is loaded and meshed with nothing dirty,
+  // no chunk has mesh jobs in the pool and no buffer waits to be rebuilt, at two checks
+  // 500 ms apart (an edge chunk can still be loading when the nearer ones are done).
+  const settled = await page.evaluate(async () => {
     const g = window.game;
-    let n = 0;
-    for (const c of g.world.chunks.values()) if (c.meshed) n++;
-    return n >= 300 && g.renderer.pendingChunks.size === 0;
-  }, null, { timeout: 420000 });
+    const ok = () => {
+      const pcx = Math.floor(g.player.pos[0]) >> 4, pcz = Math.floor(g.player.pos[2]) >> 4, r = g.settings.renderDist;
+      for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+        if (Math.hypot(dx, dz) > r) continue;
+        const c = g.world.getChunk(pcx + dx, pcz + dz);
+        if (!c || !c.meshed || c.dirty || c.meshJobs) return false;
+      }
+      for (const c of g.world.chunks.values()) if (c.meshJobs) return false;
+      return g.renderer.pendingChunks.size === 0;
+    };
+    const t0 = performance.now();
+    for (let streak = 0; performance.now() - t0 < 420000;) {
+      await new Promise((res) => setTimeout(res, 500));
+      streak = ok() ? streak + 1 : 0;
+      if (streak >= 2) return true;
+    }
+    return false;
+  });
+  check('every chunk within render distance settles', settled);
 
   const look = async (yaw, pitch, name) => {
     await page.evaluate(([y, p]) => { window.game.player.yaw = y; window.game.player.pitch = p; }, [yaw, pitch]);
