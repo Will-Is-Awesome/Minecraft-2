@@ -7,7 +7,7 @@ import { World, LIT } from '../../src/world.js';
 import { B, BLOCKS, BOXES, blockDrops, withState, isWater } from '../../src/blocks.js';
 import { WH } from '../../src/consts.js';
 import { Body } from '../../src/physics.js';
-import { doorPlacement, toggleAt, trapdoorPlacement } from '../../src/doors.js';
+import { doorPlacement, toggleAt, trapdoorPlacement, isOtherHalf } from '../../src/doors.js';
 import { PANEL } from '../../src/shapes.js';
 
 // Flat world: grass at y 192 (G), plants cleared above it, chunks -1..1 loaded.
@@ -131,6 +131,16 @@ test('one door drops however it goes', () => {
     for (let i = 0; i < 5; i++) w.tick(0.05);
     assert.equal(doors(out.flatMap(([, , , id]) => blockDrops(id))) + doors(own), want, `${name}: still ${want}`);
   }
+});
+
+test('isOtherHalf: the same kind of door in the other half, any facing or state', () => {
+  const lower = BLOCKS[B.OAK_DOOR_LNLC];
+  assert.ok(isOtherHalf(B.OAK_DOOR_UNLC, lower));
+  assert.ok(isOtherHalf(B.OAK_DOOR_UERO, lower), 'states need not match');
+  assert.ok(!isOtherHalf(B.OAK_DOOR_LNLC, lower), 'same half');
+  assert.ok(!isOtherHalf(B.BIRCH_DOOR_UNLC, lower), 'another kind');
+  assert.ok(!isOtherHalf(B.AIR, lower));
+  assert.ok(isOtherHalf(B.OAK_DOOR_LSRO, BLOCKS[B.OAK_DOOR_UNLC]));
 });
 
 test('a door stays while it is whole', () => {

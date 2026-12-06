@@ -36,6 +36,9 @@ export function doorStands(world, x, y, z, id = world.getBlock(x, y, z)) {
 /** The cell of a door half's other half: [x, y, z]. */
 export const otherHalf = (def, x, y, z) => [x, def.state.half === 'upper' ? y - 1 : y + 1, z];
 
+/** Is `id` the other half of the door half `def`: the same kind of door, in the other half? */
+export const isOtherHalf = (id, def) => sameDoor(id, def, def.state.half === 'upper' ? 'lower' : 'upper');
+
 /**
  * Where door item `id` goes when placed against `hit` (a raycast result: { hit, normal, id, point })
  * by a player looking along `look` ([x, y, z] or { x, z }): { lower: { p, id }, upper: { p, id } },
@@ -88,7 +91,7 @@ export function toggleAt(world, x, y, z, blocked) {
   const cells = [[x, y, z, withState(id, { open })]];
   if (def.door) {
     const [ox, oy, oz] = otherHalf(def, x, y, z), oid = world.getBlock(ox, oy, oz);
-    if (sameDoor(oid, def, def.state.half === 'upper' ? 'lower' : 'upper')) cells.push([ox, oy, oz, withState(oid, { open })]);
+    if (isOtherHalf(oid, def)) cells.push([ox, oy, oz, withState(oid, { open })]);
   }
   for (const [cx, cy, cz, nid] of cells) if (blocked && blocked([cx, cy, cz], BOXES[nid])) return null;
   for (const [cx, cy, cz, nid] of cells) world.setBlock(cx, cy, cz, nid);

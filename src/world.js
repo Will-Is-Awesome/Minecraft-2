@@ -5,7 +5,7 @@ import {
   B, BLOCKS, SOLID, REPLACEABLE, isWater, waterLevel, flowId, isLava, lavaLevel, lavaFlowId, solidFace, faceOf, isFluid, hangsFrom,
   SAPLING_BLOCKS,
 } from './blocks.js';
-import { doorStands, otherHalf } from './doors.js';
+import { doorStands, otherHalf, isOtherHalf } from './doors.js';
 import { isFarmland } from './farming.js'; // also sets the farmland and crop blocks' onRandomTick
 import { WOODS } from './content.js';
 import { ColumnStore } from './sections.js';
@@ -748,8 +748,7 @@ export class World {
       this.setBlock(x, y, z, B.AIR);
       if (this.onBlockBroken) this.onBlockBroken(x, y, z, id);
       const [ox, oy, oz] = otherHalf(def, x, y, z), oid = this.getBlock(ox, oy, oz);
-      const o = BLOCKS[oid];
-      if (o.door && o.variants === def.variants && o.state.half !== def.state.half) {
+      if (isOtherHalf(oid, def)) {
         this.setBlock(ox, oy, oz, B.AIR);
         if (this.onBlockBroken) this.onBlockBroken(ox, oy, oz, oid);
       }
