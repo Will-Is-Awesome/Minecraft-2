@@ -311,6 +311,97 @@ check('walking 7 blocks away closes the chest; the cursor goes back, the chest k
   same(await total(), before) && await count(ids.DIRT) === 9 && await page.evaluate((p) => window.game.world.data.get(...p).slots[0]?.count === 3, C2));
 await resume();
 
+// ---------- Death, save and quit, and reload with a table or chest screen open ----------
+// The inventory is full, so what is in the grid and on the cursor cannot all go back: nothing may
+// vanish all the same, across the event and across the world being opened again.
+const T2 = [X + 2, Y, Z + 1], C3 = [X - 2, Y, Z + 1];
+await page.evaluate(([t, c, ids]) => {
+  window.game.world.setBlock(...t, ids.TABLE);
+  window.game.world.setBlock(...c, ids.CHEST);
+}, [T2, C3, ids]);
+const home = () => page.evaluate(([x, y, z]) => {
+  const { player, entities, ui } = window.game;
+  player.pos = [x + 0.5, y + 0.01, z + 0.5];
+  player.vel = [0, 0, 0];
+  entities.items.length = 0;
+  ui.grid.cells.fill(null); // what an earlier reload put back in the inventory's grid
+}, base);
+// Opens the table with 10 cobblestone and 5 sticks: 3 cobblestone and 2 sticks go in the grid by
+// hand, 7 cobblestone stay on the cursor, then the inventory's free slots fill up with dirt.
+const tableSetup = async () => {
+  await home();
+  await page.evaluate((ids) => {
+    const { inv } = window.game;
+    for (let i = 0; i < 36; i++) inv.slots[i] = { id: ids.DIRT, count: 64 };
+    inv.slots[9] = { id: ids.STICK, count: 5 };
+    inv.slots[10] = { id: ids.COBBLE, count: 10 };
+  }, ids);
+  await open(T2);
+  await page.click(invSlot(9));
+  for (const n of [4, 6]) await page.click(`#bs-grid .slot:nth-child(${n})`, { button: 'right' });
+  await page.click(invSlot(9));
+  await page.click(invSlot(10));
+  for (const n of [1, 2, 3]) await page.click(`#bs-grid .slot:nth-child(${n})`, { button: 'right' });
+  await page.evaluate((ids) => {
+    const { inv } = window.game;
+    for (let i = 0; i < 36; i++) if (!inv.slots[i]) inv.slots[i] = { id: ids.DIRT, count: 64 };
+  }, ids);
+  return page.evaluate(() => ({ grid: window.game.ui.tableGrid.cells.filter(Boolean).length, cursor: window.game.ui.cursor?.count }));
+};
+// Opens the chest (holding 12 cobblestone and 30 planks) and picks the planks up on the cursor,
+// with a full inventory.
+const chestSetup = async () => {
+  await home();
+  await page.evaluate(([p, ids]) => {
+    const { inv, world } = window.game;
+    for (let i = 0; i < 36; i++) inv.slots[i] = { id: ids.DIRT, count: 64 };
+    const d = world.dataAt(...p);
+    d.slots.fill(null);
+    d.slots[0] = { id: ids.COBBLE, count: 12 };
+    d.slots[4] = { id: ids.PLANKS, count: 30 };
+  }, [C3, ids]);
+  await open(C3);
+  await page.click('#bs-chest .slot:nth-child(5)');
+  return page.evaluate(() => ({ cursor: window.game.ui.cursor?.count }));
+};
+const reopen = async () => {
+  await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
+};
+const events = {
+  async death() {
+    await page.evaluate(() => window.game.player.onDeath());
+    await page.waitForFunction(() => !document.getElementById('death').hidden, null, { timeout: 10000 });
+    const closed = await page.evaluate(() => window.game.ui.screen === null && !window.game.ui.cursor && window.game.ui.tableGrid.isEmpty());
+    const t = await total();
+    await page.evaluate(() => { document.getElementById('death').hidden = true; });
+    return { closed, t };
+  },
+  async quit() {
+    await page.evaluate(() => document.getElementById('save-quit').click());
+    await page.waitForSelector('#t-single:not([disabled])', { timeout: 60000 });
+    await page.goto(g.base + '?seed=e2e-containers&mode=survival');
+    await reopen();
+    return { closed: await page.evaluate(() => window.game.ui.screen === null), t: await total() };
+  },
+  async reload() {
+    await page.reload();
+    await reopen();
+    return { closed: await page.evaluate(() => window.game.ui.screen === null), t: await total() };
+  },
+};
+for (const [what, setup] of [['table', tableSetup], ['chest', chestSetup]]) {
+  for (const ev of ['reload', 'quit', 'death']) {
+    const held = await setup();
+    const ready = what === 'table' ? held.grid === 5 && held.cursor === 7 : held.cursor === 30;
+    const was = await total();
+    const { closed, t } = await events[ev]();
+    check(`${ev} with the ${what} screen open (grid and cursor items, full inventory) keeps every item`,
+      ready && closed && same(t, was), JSON.stringify({ held, was, t }));
+    if (ev !== 'death') await play();
+    else { await page.evaluate(() => document.getElementById('respawn').click()); await resume(); }
+  }
+}
+
 // ---------- A lit furnace in a dark room ----------
 await page.evaluate(async (ids) => {
   const { BLOCKS } = await import('/src/blocks.js');

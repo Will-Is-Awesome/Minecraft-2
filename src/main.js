@@ -564,8 +564,9 @@ function lock() {
 $('play').addEventListener('click', () => { if (ready) lock(); });
 
 // Save and quit to the title screen: save, then start the page afresh (boot.js shows the title).
+// Grid and cursor items go back where they fit; the rest is saved where it is (save.grid,
+// save.cursor, save.spill), not dropped: loose items are not saved. The open screen goes with the page.
 $('save-quit').addEventListener('click', () => {
-  if (ui.screen) ui.closeScreen();
   ui.stow();
   writeSave();
   saving = false;
