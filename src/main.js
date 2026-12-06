@@ -2,6 +2,7 @@
 import { World, CS, WH, LIT, BIOME_NAMES, EXTRA_ORES, keepDistance } from './world.js';
 import { WorkerPool } from './workers.js';
 import { packSection, buildSectionMesh, blockDefsForMesher } from './mesher.js';
+import { packSectionMesh } from './meshpack.js';
 import { SH, NS } from './consts.js';
 import { Renderer, perspective, viewMatrix } from './renderer.js';
 import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isTorch, isBlockId } from './blocks.js';
@@ -198,8 +199,8 @@ let streaming = true;      // off once quitting
 
 function buildSection(c, sy) {
   const packed = packSection(world, c.cx, sy, c.cz);
-  const mesh = packed && buildSectionMesh(packed.P, packed.L, c.cx * CS, sy * SH, c.cz * CS, meshDefs, packed.G, packed.F);
-  renderer.setSectionMesh(c, sy, mesh);
+  const mesh = packed && packSectionMesh(buildSectionMesh(packed.P, packed.L, c.cx * CS, sy * SH, c.cz * CS, meshDefs, packed.G, packed.F));
+  renderer.setSectionMesh(c, sy, mesh, true);
 }
 
 // Sends a dirty section to the pool. Its result counts only if the section was

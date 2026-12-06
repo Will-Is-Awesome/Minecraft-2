@@ -48,7 +48,9 @@ export class Chunk {
     this.grassTint = new Uint16Array(CS * CS); // per column, RGB565
     this.leafTint = new Uint16Array(CS * CS);
     this.state = GENERATED;
-    this.meshes = new Array(NS).fill(null); // per section: renderer parts, or null
+    this.meshes = new Array(NS).fill(null); // per section: the renderer's record of its mesh, or null
+    this.gpu = null;                         // the renderer's buffers for the whole chunk
+    this.gpuDirty = 0;                       // when a section mesh last changed and awaits upload, or 0
     this.dirty = ALL_SECTIONS;               // bit s set: section s needs a rebuild
     this.versions = new Uint32Array(NS);     // per section: bumped whenever it is dirtied
     this.edited = 0;                         // dirty bits caused by block edits (meshed first)

@@ -1,4 +1,5 @@
 // WebGL2 renderer: lit chunk meshes, entities, particles, weather, sky and UI overlays.
+import { PACKED_BYTES } from './meshpack.js';
 
 const WORLD_VS = `#version 300 es
 layout(location=0) in vec3 aPos;
@@ -111,6 +112,32 @@ function outlineLines(box) {
   return new Float32Array(E.flatMap((i) => C[i]));
 }
 
+// The six clip planes of proj * view (both column-major), each as [a, b, c, d]
+// with a*x + b*y + c*z + d >= 0 inside.
+export function frustumPlanes(proj, view) {
+  const m = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    let v = 0;
+    for (let k = 0; k < 4; k++) v += proj[k * 4 + r] * view[c * 4 + k];
+    m[c * 4 + r] = v;
+  }
+  const row = (i) => [m[i], m[4 + i], m[8 + i], m[12 + i]];
+  const w = row(3), planes = [];
+  for (let i = 0; i < 3; i++) {
+    const r = row(i);
+    planes.push(w.map((v, k) => v + r[k]), w.map((v, k) => v - r[k]));
+  }
+  return planes;
+}
+
+// False when the box lies wholly outside one of the planes.
+export function boxVisible(planes, x0, y0, z0, x1, y1, z1) {
+  for (const [a, b, c, d] of planes) {
+    if (a * (a > 0 ? x1 : x0) + b * (b > 0 ? y1 : y0) + c * (c > 0 ? z1 : z0) + d < 0) return false;
+  }
+  return true;
+}
+
 export function perspective(fovy, aspect, near, far) {
   const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
   return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
@@ -130,6 +157,8 @@ export function viewMatrix(yaw, pitch, eye) {
   ]);
 }
 
+const SECTION_H = 16;      // height of a chunk section
+const CAVE_DIST = 8;       // chunks; beyond this, sections with no sky light are not drawn
 const STRIDE = 12 * 4;     // world meshes: x y z u v shade sky block anim r g b
 const DYN_STRIDE = 9 * 4;  // mining cracks: the same without the tint
 
@@ -154,6 +183,8 @@ export class Renderer {
     this.bolt = this.makeFlat(new Float32Array(0));
     this.dyn = this.makePart(new Float32Array(0), gl.DYNAMIC_DRAW, true); // entities, items, particles (tinted)
     this.crack = this.makePart(new Float32Array(0), gl.DYNAMIC_DRAW);
+    this.pendingChunks = new Set(); // chunks whose buffers need rebuilding
+    this.stats = { draws: 0, verts: 0, chunks: 0, culled: 0 }; // chunk drawing, last frame
     this.scale = 1;        // resolution scale, 0.4..1
     this.brightness = 0.5;
     this.waving = true;
@@ -237,17 +268,101 @@ export class Renderer {
     this.gl.deleteVertexArray(part.vao);
   }
 
-  // Replaces the mesh of section sy; null (or empty arrays) leaves it with none.
-  setSectionMesh(chunk, sy, meshData) {
-    const old = chunk.meshes[sy];
-    if (old) { this.freePart(old.solid); this.freePart(old.water); }
-    const solid = meshData ? this.makePart(meshData.solid) : null;
-    const water = meshData ? this.makePart(meshData.water) : null;
-    chunk.meshes[sy] = solid || water ? { solid, water } : null;
+  // Chunk meshes. A chunk has one buffer for solid faces and one for water, with its
+  // sections stored top to bottom, so a chunk is one draw call a pass and a distant
+  // chunk can stop at its lowest section that sees the sky.
+  //
+  // Replaces the mesh of section sy with a packed mesh (meshpack.js), or none. The
+  // buffers are rebuilt on the next frame; `urgent` skips the wait for the chunk's
+  // other sections still being meshed.
+  setSectionMesh(chunk, sy, mesh, urgent = false) {
+    const sn = mesh ? mesh.solid.length / PACKED_BYTES : 0, wn = mesh ? mesh.water.length / PACKED_BYTES : 0;
+    if (!chunk.meshes[sy] && !sn && !wn) return;
+    chunk.meshes[sy] = sn || wn
+      ? { solid: sn ? { count: sn } : null, water: wn ? { count: wn } : null, lit: mesh.lit, data: mesh, so: 0, wo: 0 }
+      : null;
+    if (!chunk.gpuDirty) { chunk.gpuDirty = performance.now(); this.pendingChunks.add(chunk); }
+    if (urgent) chunk.gpuUrgent = true;
   }
 
   freeChunk(chunk) {
-    for (let sy = 0; sy < chunk.meshes.length; sy++) if (chunk.meshes[sy]) this.setSectionMesh(chunk, sy, null);
+    if (chunk.gpu) { this.freePart(chunk.gpu.solid); this.freePart(chunk.gpu.water); chunk.gpu = null; }
+    chunk.meshes.fill(null);
+    chunk.gpuDirty = 0;
+    this.pendingChunks.delete(chunk);
+  }
+
+  makeChunkPart(bytes) {
+    if (!bytes) return null;
+    const gl = this.gl;
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const vbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.STATIC_DRAW);
+    const B = PACKED_BYTES;
+    for (let i = 0; i <= 6; i++) gl.enableVertexAttribArray(i);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, B, 0);
+    gl.vertexAttribPointer(1, 2, gl.UNSIGNED_SHORT, true, B, 12);
+    gl.vertexAttribPointer(2, 1, gl.UNSIGNED_BYTE, true, B, 16);
+    gl.vertexAttribPointer(3, 1, gl.UNSIGNED_BYTE, true, B, 17);
+    gl.vertexAttribPointer(4, 1, gl.UNSIGNED_BYTE, true, B, 18);
+    gl.vertexAttribPointer(5, 1, gl.UNSIGNED_BYTE, false, B, 19);
+    gl.vertexAttribPointer(6, 3, gl.UNSIGNED_BYTE, true, B, 20);
+    gl.bindVertexArray(null);
+    return { vao, vbo, count: bytes / B };
+  }
+
+  // Uploads the chunks whose sections changed. A chunk with sections still in the
+  // worker pool waits a moment, so a new chunk is uploaded once, not once a section.
+  flush(now) {
+    for (const c of this.pendingChunks) {
+      if (c.meshJobs && !c.gpuUrgent && now - c.gpuDirty < 150) continue;
+      this.rebuildChunk(c);
+      this.pendingChunks.delete(c);
+      c.gpuDirty = 0;
+      c.gpuUrgent = false;
+    }
+  }
+
+  // Builds a chunk's two buffers from its section records: new data is uploaded,
+  // unchanged sections are copied from the old buffers on the GPU.
+  rebuildChunk(c) {
+    const gl = this.gl, B = PACKED_BYTES, old = c.gpu, ms = c.meshes;
+    let minSurf = Infinity;
+    for (let i = 0; i < c.surf.length; i++) if (c.surf[i] < minSurf) minSurf = c.surf[i];
+    const keepSy = Math.floor((minSurf - 1) / SECTION_H); // the surface and above always count as seen
+    const g = { solid: null, water: null, maxY: 0, minY: 0, litY: 0, litSolid: 0, litWater: 0 };
+    const so = new Array(ms.length), wo = new Array(ms.length);
+    let sb = 0, wb = 0, first = true;
+    for (let sy = ms.length - 1; sy >= 0; sy--) {
+      const m = ms[sy];
+      if (!m) continue;
+      so[sy] = sb; wo[sy] = wb;
+      sb += (m.solid ? m.solid.count : 0) * B;
+      wb += (m.water ? m.water.count : 0) * B;
+      if (first) { g.maxY = (sy + 1) * SECTION_H; first = false; }
+      g.minY = sy * SECTION_H;
+      if (m.lit || sy >= keepSy) { g.litY = g.minY; g.litSolid = sb / B; g.litWater = wb / B; }
+    }
+    for (const pass of ['solid', 'water']) {
+      const off = pass === 'solid' ? so : wo, key = pass === 'solid' ? 'so' : 'wo';
+      const part = this.makeChunkPart(pass === 'solid' ? sb : wb);
+      g[pass] = part;
+      if (!part) continue;
+      gl.bindBuffer(gl.ARRAY_BUFFER, part.vbo);
+      if (old && old[pass]) gl.bindBuffer(gl.COPY_READ_BUFFER, old[pass].vbo);
+      for (let sy = ms.length - 1; sy >= 0; sy--) {
+        const m = ms[sy];
+        if (!m || !m[pass]) continue;
+        if (m.data) gl.bufferSubData(gl.ARRAY_BUFFER, off[sy], m.data[pass]);
+        else gl.copyBufferSubData(gl.COPY_READ_BUFFER, gl.ARRAY_BUFFER, m[key], off[sy], m[pass].count * B);
+      }
+    }
+    gl.bindBuffer(gl.COPY_READ_BUFFER, null);
+    for (let sy = 0; sy < ms.length; sy++) if (ms[sy]) { ms[sy].so = so[sy]; ms[sy].wo = wo[sy]; ms[sy].data = null; }
+    if (old) { this.freePart(old.solid); this.freePart(old.water); }
+    c.gpu = g.solid || g.water ? g : null;
   }
 
   resize() {
@@ -297,20 +412,31 @@ export class Renderer {
     gl.uniform1i(W.u.uTex, 0);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    this.flush(performance.now());
     const waters = [];
+    const planes = frustumPlanes(s.proj, s.view);
+    const ecx = Math.floor(s.eye[0]) >> 4, ecz = Math.floor(s.eye[2]) >> 4;
+    const st = this.stats;
+    st.draws = 0; st.verts = 0; st.chunks = 0; st.culled = 0;
     for (const c of s.chunks) {
-      const meshes = c.meshes;
-      for (let sy = 0; sy < meshes.length; sy++) {
-        const m = meshes[sy];
-        if (!m) continue;
-        if (m.solid) {
-          gl.bindVertexArray(m.solid.vao);
-          gl.drawArrays(gl.TRIANGLES, 0, m.solid.count);
-        }
-        if (m.water) {
-          const dx = c.cx * 16 + 8 - s.eye[0], dy = sy * 16 + 8 - s.eye[1], dz = c.cz * 16 + 8 - s.eye[2];
-          waters.push([dx * dx + dy * dy + dz * dz, m.water]);
-        }
+      const g = c.gpu;
+      if (!g) continue;
+      st.chunks++;
+      // Far chunks stop at their lowest section that sees the sky: caves below it
+      // could only show through an opening too small to make out at that distance.
+      const far = Math.max(Math.abs(c.cx - ecx), Math.abs(c.cz - ecz)) > CAVE_DIST;
+      const ns = !g.solid ? 0 : far ? g.litSolid : g.solid.count;
+      const nw = !g.water ? 0 : far ? g.litWater : g.water.count;
+      const x0 = c.cx * 16, z0 = c.cz * 16;
+      if ((!ns && !nw) || !boxVisible(planes, x0 - 1, (far ? g.litY : g.minY) - 1, z0 - 1, x0 + 17, g.maxY + 1, z0 + 17)) { st.culled++; continue; }
+      if (ns) {
+        gl.bindVertexArray(g.solid.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, ns);
+        st.draws++; st.verts += ns;
+      }
+      if (nw) {
+        const dx = x0 + 8 - s.eye[0], dz = z0 + 8 - s.eye[2];
+        waters.push([dx * dx + dz * dz, g.water, nw]);
       }
     }
 
@@ -368,9 +494,10 @@ export class Renderer {
     gl.uniform1f(W.u.uAlpha, 0.74);
     gl.depthMask(false);
     waters.sort((a, b) => b[0] - a[0]);
-    for (const [, part] of waters) {
+    for (const [, part, n] of waters) {
       gl.bindVertexArray(part.vao);
-      gl.drawArrays(gl.TRIANGLES, 0, part.count);
+      gl.drawArrays(gl.TRIANGLES, 0, n);
+      st.draws++; st.verts += n;
     }
 
     if (s.rainData && s.rainData.length) {
