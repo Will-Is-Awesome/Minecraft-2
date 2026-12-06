@@ -2499,12 +2499,12 @@ export function buildAtlas() {
       }
       for (const rx of [5, 15, 16, 26]) put(rx, sy, grain(ramp(MP.iron, 0.9), 3));
     }
-    // The spy-holes: 4 x 4, each in a dark rim.
+    // The spy-holes: 4 x 4, each framed by a rim one pixel wide, darkened all round.
     for (const hx of [9, 19]) {
       for (let y = 13; y <= 18; y++) for (let x = hx - 1; x <= hx + 4; x++) {
         const inner = x >= hx && x <= hx + 3 && y >= 14 && y <= 17;
         if (inner) set(x, y, [0, 0, 0], 0);
-        else scale(x, y, y === 18 ? 1.12 : 0.62);
+        else scale(x, y, 0.62);
       }
     }
   };
