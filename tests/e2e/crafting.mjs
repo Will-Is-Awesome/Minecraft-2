@@ -182,6 +182,34 @@ const back = await page.evaluate((ids) => {
 }, ids);
 check('a world closed with items in the grid and on the cursor keeps them', back.stone === 3 && back.log === 2 && back.seenLog, JSON.stringify(back));
 
+// A world saved by snapshot 3: no tiles, seen or grid. It opens, and the book shows the stick
+// recipe, since discovery is seeded from what the inventory holds.
+await page.goto(g.base + '?seed=e2e-oldworld&mode=survival');
+await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
+await page.evaluate(() => document.getElementById('save-quit').click());
+await page.waitForSelector('#t-single:not([disabled])', { timeout: 60000 });
+const oldKeys = await page.evaluate(async (ids) => {
+  const worlds = await import('/src/worlds.js');
+  const id = worlds.currentWorldId();
+  const save = worlds.readSave(id);
+  for (const k of ['tiles', 'seen', 'grid', 'cursor', 'spill']) delete save[k];
+  save.inv = new Array(36).fill(null);
+  save.inv[0] = { id: ids.PLANKS, count: 8 };
+  worlds.writeSave(id, save);
+  return Object.keys(worlds.readSave(id)).sort();
+}, ids);
+const errorsBefore = g.errors.length;
+await page.goto(g.base + '?seed=e2e-oldworld&mode=survival');
+await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
+await play();
+await openInv();
+const oldBook = await rows();
+check('a snapshot 3 world (no tiles, seen or grid) opens and its book shows the stick recipe',
+  !oldKeys.some((k) => ['tiles', 'seen', 'grid'].includes(k)) && await page.evaluate((id) => window.game.inv.countOf(id), ids.PLANKS) === 8
+  && oldBook.some((r) => r.out === ids.STICK && !r.disabled) && g.errors.length === errorsBefore,
+  JSON.stringify({ oldKeys, rows: oldBook.length, errors: g.errors.slice(errorsBefore, errorsBefore + 3) }));
+await closeInv();
+
 check('no page errors', g.errors.length === 0, g.errors.slice(0, 3).join(' | '));
 await g.close();
 summary();
