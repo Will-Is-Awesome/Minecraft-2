@@ -332,6 +332,11 @@ function closeOverRecipes(have) {
       if (have.has(s.out[0]) || !ids(s.in).some((id) => have.has(id))) continue;
       have.add(s.out[0]); grew = true;
     }
+    // An empty bucket fills from the water and lava in the world: it gives every full bucket.
+    for (const it of Object.values(ITEMS)) {
+      if (!it.scoops || !have.has(it.id)) continue;
+      for (const full of Object.values(ITEMS)) if (full.pours !== undefined && !have.has(full.id)) { have.add(full.id); grew = true; }
+    }
     any ||= grew;
   }
   return any;
@@ -589,6 +594,11 @@ test('every survival thing is still obtainable', () => {
   // and leather armor can be made.
   // Pumpkin Seeds come from a wild Pumpkin, crafted (a vine only gives back the seeds it grew from).
   assert.deepEqual(missing, ['B.WATER', 'B.EMBERGLASS']);
+  // An Iron Bucket is crafted from iron ingots and fills with water or lava.
+  for (const k of ['BUCKET', 'WATER_BUCKET', 'LAVA_BUCKET']) assert.ok(have.has(I[k]), k);
+  const justBucket = new Set([I.BUCKET]);
+  closeOverRecipes(justBucket);
+  assert.ok(justBucket.has(I.WATER_BUCKET) && justBucket.has(I.LAVA_BUCKET), 'an Iron Bucket gives both full buckets');
   for (const k of ['LEATHER', 'HELMET_LEATHER', 'BOOTS_COPPER', 'CHESTPLATE_SKY', 'LEGGINGS_EMBER']) assert.ok(have.has(I[k]), k);
   assert.equal(I.HELMET_LEATHER, 339);
   assert.equal(I.BOOTS_EMBER, 362);
@@ -645,7 +655,7 @@ test('foods: six items follow the Pumpkin Seeds, in order, with their food value
 test('armor: the creative palette gains exactly the 24 pieces, under Tools, after the foods', async () => {
   const { ARMOR_SETS, ARMOR_PIECES } = await import('../../src/content.js');
   const vanilla = creativeItems().filter((e) => !(BLOCKS[e.id]?.mod || ITEMS[e.id]?.mod));
-  const added = vanilla.filter((e) => ITEMS[e.id] && e.id > I.PUMPKIN_PIE);
+  const added = vanilla.filter((e) => ITEMS[e.id] && e.id > I.PUMPKIN_PIE && e.id <= I.BOOTS_EMBER);
   const want = ARMOR_SETS.flatMap((s) => ARMOR_PIECES.map((p) => I[`${p}_${s.key}`]));
   assert.deepEqual(added.map((e) => e.id), want);
   assert.equal(want.length, 24);
@@ -659,4 +669,10 @@ test('armor: the creative palette gains exactly the 24 pieces, under Tools, afte
     ['EMBER', 'Emberforged', 'EMBERSTEEL_INGOT', '4,7,6,3', 520],
   ]);
   assert.deepEqual(ARMOR_PIECES, ['HELMET', 'CHESTPLATE', 'LEGGINGS', 'BOOTS']);
+});
+
+test('buckets: the creative palette gains the three buckets under Tools, after the armor, with sprites from 856', () => {
+  const added = creativeItems().filter((e) => ITEMS[e.id] && !ITEMS[e.id].mod && e.id > I.BOOTS_EMBER);
+  assert.deepEqual(added.map((e) => [e.id, e.category]), [[I.BUCKET, 'tools'], [I.WATER_BUCKET, 'tools'], [I.LAVA_BUCKET, 'tools']]);
+  assert.deepEqual([I.BUCKET, I.WATER_BUCKET, I.LAVA_BUCKET].map((id) => ITEMS[id].tile), [856, 857, 858]);
 });

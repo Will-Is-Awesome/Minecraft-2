@@ -14,6 +14,7 @@ import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
 import { Player, safeFromLava } from './player.js';
 import { Armor } from './armor.js';
 import { raycast } from './physics.js';
+import { scoop, pour } from './buckets.js';
 import { fromFrame } from './tilt.js';
 import { EntityManager } from './entities.js';
 import { Weather, precipitationMesh } from './weather.js';
@@ -727,6 +728,8 @@ canvas.addEventListener('mousedown', (e) => {
       if (h && opensScreen(h.block)) openBlock(...h.block.hit);
       // A press on a door is spent on it: holding on does not go on to build (or eat) behind it.
       else if (h && toggles(h.block)) { toggleBlock(h.block); mouse.useBlocked = true; }
+      // A bucket acts once per press: holding on neither pours what it scooped nor scoops what it poured.
+      else if (heldBucket()) { useBucket(); mouse.useBlocked = true; }
     }
   }
   if (e.button === 1) { e.preventDefault(); pickBlock(); }
@@ -876,6 +879,47 @@ function useOn(b) {
   const id = placeableId(inv.slots[selected]);
   if (id === null || !placeBlock(b, id)) return false;
   if (player.survival) { inv.takeOne(selected); ui.renderHotbar(); }
+  return true;
+}
+
+// The held stack's item when it is a bucket (empty: `scoops`; full: `pours`), else null.
+function heldBucket() {
+  const s = inv.slots[selected];
+  const it = s && !isBlockId(s.id) ? ITEMS[s.id] : null;
+  return it && (it.scoops || it.pours !== undefined) ? it : null;
+}
+// One right-click press with a bucket. An empty one scoops the first source in reach (flowing
+// fluid is passed over): the stack loses one, and the full bucket goes into that slot if it is now
+// empty, else into the inventory, else to the player's feet. A full one pours a source where a
+// block would be placed and the slot becomes an Iron Bucket. In Creative only the world changes.
+// b: the block to pour against (a raycast result); default: the block in reach where the player
+// looks. Returns whether it did something.
+function useBucket(b = raycast(world, player.eye(), player.look(), REACH)) {
+  const it = heldBucket();
+  if (!it) return false;
+  if (it.scoops) {
+    const got = scoop(world, player.eye(), player.look(), REACH);
+    if (!got) return false;
+    const pos = [got.x + 0.5, got.y + 0.5, got.z + 0.5];
+    if (got.filled === I.LAVA_BUCKET) audio.play('place', { mat: 'stone', pos });
+    else audio.play('splash', { pos });
+    if (player.survival) {
+      inv.takeOne(selected);
+      if (!inv.slots[selected]) { inv.slots[selected] = { id: got.filled, count: 1 }; inv.seen.add(got.filled); }
+      else if (inv.add(got.filled, 1) > 0) dropAtFeet(got.filled, 1);
+    }
+  } else {
+    const p = pour(world, b, it.pours);
+    if (!p) return false;
+    const pos = [p[0] + 0.5, p[1] + 0.5, p[2] + 0.5];
+    if (it.pours === B.LAVA) audio.play('place', { mat: 'stone', pos });
+    else audio.play('splash', { pos });
+    if (player.survival) {
+      const left = inv.useUp(selected);
+      if (left) dropAtFeet(left.id, left.count);
+    }
+  }
+  ui.renderHotbar();
   return true;
 }
 
@@ -1292,13 +1336,14 @@ window.game = {
   breakBlock, placeAtSpawn, spawnAt, placeBlock, pickBlock, lookHit, placeableId,
   openBlock: (x, y, z) => openBlock(x, y, z),
   // One right-click press on a look hit (lookHit()'s result, or a raycast result; default: where the
-  // player looks): mods' useItem first, then open a block's screen, open or close a door, till, place
-  // or plant. For tests.
+  // player looks): mods' useItem first, then open a block's screen, open or close a door, scoop or
+  // pour with a bucket (scooping always aims where the player looks), till, place or plant. For tests.
   useHeld: (hit = lookHit()) => {
     const b = hit && (hit.block || (Array.isArray(hit.hit) ? hit : null));
     if (fireUseItem()) return false;
     if (b && opensScreen(b)) return openBlock(...b.hit);
     if (b && toggles(b)) return toggleBlock(b);
+    if (heldBucket()) return useBucket(b);
     return useOn(b);
   },
 };

@@ -2367,6 +2367,37 @@ export function buildAtlas() {
     return null;
   });
 
+  // Buckets (section 5, task 6): an iron pail seen from a little above, its handle arched over the
+  // rim, two ribs round its tapering side. fill: the contents' ramp in the opening, or null (empty:
+  // the dark inside); glow: brighter flecks in the fill (lava).
+  const bucket = (fill, glow) => (px, py, u, v, s) => {
+    const cx = 16, rim = 11, rx = 11, ry = 3.6, bottom = 28;
+    const dx = (px - cx) / rx, dt = (py - rim) / ry, q = dx * dx + dt * dt;
+    // The handle: a thin arch over the opening, behind it at the ends.
+    const hx = (px - cx) / 11.6, hy = (py - rim) / 9.5, hq = Math.sqrt(hx * hx + hy * hy);
+    if (q <= 1) {
+      if (q > 0.6) return ramp(MP.iron, clamp(0.78 - dt * 0.2 - dx * 0.12 + rnd() * 0.04));
+      if (fill) {
+        const fleck = glow && vnoise(px, py, 5, 5, s) > 0.72 ? 0.35 : 0;
+        return ramp(fill, clamp(0.5 - dt * 0.25 - dx * 0.15 + fleck + (Math.hypot(px - 12.5, py - 10) < 1.5 ? 0.35 : 0) + rnd() * 0.05));
+      }
+      return ramp([[34, 32, 30], [52, 50, 47], [74, 71, 67], [96, 92, 88]], clamp(0.25 + dt * 0.3 + dx * 0.1 + rnd() * 0.05));
+    }
+    if (py < rim && hq > 0.93 && hq < 1.07) return ramp(MP.iron, clamp(0.5 - hx * 0.25 + rnd() * 0.04));
+    // The side: from the rim down to a narrower base, its bottom edge curved.
+    if (py > rim && py < bottom + 2.2) {
+      const t = (py - rim) / (bottom - rim), half = rx - t * 3;
+      const ex = (px - cx) / half;
+      if (Math.abs(ex) > 1) return null;
+      if (py > bottom && ((py - bottom) / 2.2) ** 2 + ex * ex > 1) return null;
+      const rib = Math.abs(py - 16) < 0.9 || Math.abs(py - 23) < 0.9 ? 0.16 : 0;
+      return ramp(MP.iron, clamp(0.62 - ex * 0.3 - ex * ex * 0.12 - t * 0.1 + rib + rnd() * 0.04));
+    }
+    return null;
+  };
+  sprite(I.BUCKET, bucket(null));
+  sprite(I.WATER_BUCKET, bucket([[20, 52, 116], [32, 80, 164], [50, 116, 204], [94, 158, 228], [170, 210, 246]]));
+  sprite(I.LAVA_BUCKET, bucket([[132, 30, 8], [190, 62, 12], [232, 112, 22], [250, 172, 52], [255, 232, 140]], true));
 
   // ---------- doors (section 5, task 4) ----------
   // Each door is two tiles, upper over lower, that meet at a lock rail across the middle. The art is

@@ -215,6 +215,34 @@ export function raycast(world, origin, dir, maxDist) {
   return null;
 }
 
+/**
+ * The first water or lava source on the ray before any block the ordinary ray cast would hit, as
+ * { x, y, z, id }, or null. Flowing water and lava are passed through.
+ */
+export function raycastSource(world, origin, dir, maxDist) {
+  const h = raycast(world, origin, dir, maxDist);
+  const stop = h ? h.t : maxDist;
+  let x = Math.floor(origin[0]), y = Math.floor(origin[1]), z = Math.floor(origin[2]);
+  const sx = Math.sign(dir[0]), sy = Math.sign(dir[1]), sz = Math.sign(dir[2]);
+  const tdx = sx ? Math.abs(1 / dir[0]) : Infinity;
+  const tdy = sy ? Math.abs(1 / dir[1]) : Infinity;
+  const tdz = sz ? Math.abs(1 / dir[2]) : Infinity;
+  let tmx = sx ? (sx > 0 ? x + 1 - origin[0] : origin[0] - x) * tdx : Infinity;
+  let tmy = sy ? (sy > 0 ? y + 1 - origin[1] : origin[1] - y) * tdy : Infinity;
+  let tmz = sz ? (sz > 0 ? z + 1 - origin[2] : origin[2] - z) * tdz : Infinity;
+  let t = 0;
+  while (t <= stop) {
+    // The cell of the block hit ends the search (a fluid never shares a cell with it).
+    if (h && x === h.hit[0] && y === h.hit[1] && z === h.hit[2]) return null;
+    const id = world.getBlock(x, y, z);
+    if (id === B.WATER || id === B.LAVA) return { x, y, z, id };
+    if (tmx < tmy && tmx < tmz) { x += sx; t = tmx; tmx += tdx; }
+    else if (tmy < tmz) { y += sy; t = tmy; tmy += tdy; }
+    else { z += sz; t = tmz; tmz += tdz; }
+  }
+  return null;
+}
+
 const at = (o, d, t) => [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
 
 // Which face of the box a ray entering at distance t comes through.

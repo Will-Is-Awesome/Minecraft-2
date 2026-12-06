@@ -4,8 +4,8 @@ import { B } from '../../src/blocks.js';
 import { I } from '../../src/items.js';
 import { TIERS, GOLD_TOOLS, TOOL_TYPES, toolKey } from '../../src/content.js';
 import {
-  RECIPES, recipeSize, needsTable, isBulk, matchGrid, SMELTS, smeltResult, FUELS, fuelTime, SMELT_SECONDS,
-  ingredientsOf, discovered,
+  RECIPES, recipeSize, needsTable, isBulk, matchGrid, SMELTS, smeltResult, FUELS, fuelTime, fuelReturn, SMELT_SECONDS,
+  ingredientsOf, discovered, recipeMatches,
 } from '../../src/recipes.js';
 
 const find = (id) => RECIPES.find((r) => r.out[0] === id);
@@ -335,4 +335,30 @@ test('trapdoors: two rows of three of one species\' planks make two; sticks in a
   assert.equal(matchGrid(cells, 3), ladder);
   assert.deepEqual(RECIPES.filter((x) => x !== ladder && recipeMatches(x, cells, 3)).map((x) => x.out[0]), []);
   assert.equal(matchGrid(grid(3, [S, _, S], [S, S, S], [S, _, _]), 3), null);
+});
+
+test('buckets: three iron ingots in a V make one; the Bowl keeps its planks; a lava bucket is the longest fuel and leaves its bucket', async () => {
+  const { stackLimit } = await import('../../src/items.js');
+  const N = I.IRON_INGOT;
+  const r = find(I.BUCKET);
+  assert.deepEqual(r.out, [I.BUCKET, 1]);
+  assert.deepEqual(r.pattern, ['I I', ' I ']);
+  for (const cells of [grid(3, [N, _, N], [_, N, _]), grid(3, [_, _, _], [N, _, N], [_, N, _])]) {
+    assert.equal(matchGrid(cells, 3), r);
+    assert.deepEqual(RECIPES.filter((x) => x !== r && recipeMatches(x, cells, 3)).map((x) => x.out[0]), []);
+  }
+  assert.equal(needsTable(r), true);
+  const bowlCells = grid(3, [P, _, P], [_, P, _]);
+  assert.deepEqual(RECIPES.filter((x) => recipeMatches(x, bowlCells, 3)).map((x) => x.out[0]), [I.BOWL]);
+  assert.equal(matchGrid(grid(3, [N, _, P], [_, N, _]), 3), null, 'ingots and planks mixed make nothing');
+  assert.equal(fuelTime(I.LAVA_BUCKET), 800);
+  assert.equal(Math.max(...FUELS.values()), 800);
+  assert.deepEqual([...FUELS].filter(([, t]) => t === 800).map(([id]) => id), [I.LAVA_BUCKET]);
+  assert.equal(fuelTime(I.BUCKET), 0);
+  assert.equal(fuelTime(I.WATER_BUCKET), 0);
+  assert.equal(fuelReturn(I.LAVA_BUCKET), I.BUCKET);
+  assert.equal(fuelReturn(I.COAL), null);
+  assert.equal(fuelReturn(B.COAL_BLOCK), null);
+  assert.deepEqual([I.BUCKET, I.WATER_BUCKET, I.LAVA_BUCKET].map(stackLimit), [16, 1, 1]);
+  assert.deepEqual([I.BUCKET, I.WATER_BUCKET, I.LAVA_BUCKET], [363, 364, 365]);
 });

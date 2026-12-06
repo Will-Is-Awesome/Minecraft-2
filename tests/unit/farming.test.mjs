@@ -6,6 +6,7 @@ import { World, LIT } from '../../src/world.js';
 import { B, BLOCKS, blockDrops, flowId } from '../../src/blocks.js';
 import { I } from '../../src/items.js';
 import { CROPS } from '../../src/content.js';
+import { scoop, pour } from '../../src/buckets.js';
 import {
   WET_RANGE, CROP_LIGHT, CROP_CHANCE_WET, CROP_CHANCE_DRY, TRAMPLE_FALL, isFarmland, isWet, tillAt, tickFarmland, tickCrop, trample,
 } from '../../src/farming.js';
@@ -292,4 +293,20 @@ test('stages survive a save', () => {
   v.ensure(0, 0, LIT);
   assert.equal(v.getBlock(X, G, Z), B.FARMLAND_WET);
   assert.equal(v.getBlock(X, Y, Z), B.WHEAT_CROP_2);
+});
+
+test('bucket water wets farmland', () => {
+  const w = flatWorld();
+  assert.ok(tillAt(w, X, G, Z));
+  assert.equal(w.getBlock(X, G, Z), B.FARMLAND);
+  // A source poured on the grass 4 blocks away.
+  assert.deepEqual(pour(w, { hit: [X + 4, G, Z], normal: [0, 1, 0], id: B.GRASS }, B.WATER), [X + 4, Y, Z]);
+  tickFarmland(w, X, G, Z);
+  assert.equal(w.getBlock(X, G, Z), B.FARMLAND_WET);
+  // Scooped up again, its flow drains away, and the farmland dries.
+  ticks(w, 40);
+  assert.deepEqual(scoop(w, [X + 4.5, Y + 3, Z + 0.5], [0, -1, 0], 6), { x: X + 4, y: Y, z: Z, filled: I.WATER_BUCKET });
+  for (let i = 0; i < 1200 && (w.waterQueue.size || w.lavaQueue.size); i++) w.tick(0.05);
+  tickFarmland(w, X, G, Z);
+  assert.equal(w.getBlock(X, G, Z), B.FARMLAND);
 });

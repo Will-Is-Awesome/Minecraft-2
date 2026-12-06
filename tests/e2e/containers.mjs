@@ -15,7 +15,7 @@ const ids = await page.evaluate(async () => {
   return {
     AIR: B.AIR, STONE: B.STONE, COBBLE: B.COBBLE, DIRT: B.DIRT, PLANKS: B.PLANKS, TABLE: B.CRAFTING_TABLE, FURNACE: B.FURNACE,
     FURNACE_LIT: B.FURNACE_LIT, CHEST: B.CHEST, STICK: I.STICK, PICK: I.PICK_WOOD, COAL: I.COAL, RAW_IRON: I.RAW_IRON, INGOT: I.IRON_INGOT,
-    SAND: B.SAND, HELMET: I.HELMET_IRON, BOOTS: I.BOOTS_LEATHER,
+    SAND: B.SAND, HELMET: I.HELMET_IRON, BOOTS: I.BOOTS_LEATHER, BUCKET: I.BUCKET, WATER_BUCKET: I.WATER_BUCKET, LAVA_BUCKET: I.LAVA_BUCKET,
   };
 });
 
@@ -362,6 +362,9 @@ const tableSetup = async () => {
     for (let i = 0; i < 36; i++) inv.slots[i] = { id: ids.DIRT, count: 64 };
     inv.slots[9] = { id: ids.STICK, count: 5 };
     inv.slots[10] = { id: ids.COBBLE, count: 10 };
+    // Buckets, empty and full, are counted with everything else.
+    inv.slots[11] = { id: ids.WATER_BUCKET, count: 1 };
+    inv.slots[12] = { id: ids.BUCKET, count: 3 };
   }, ids);
   await open(T2);
   await page.click(invSlot(9));
@@ -386,6 +389,8 @@ const chestSetup = async () => {
     d.slots.fill(null);
     d.slots[0] = { id: ids.COBBLE, count: 12 };
     d.slots[4] = { id: ids.PLANKS, count: 30 };
+    d.slots[8] = { id: ids.LAVA_BUCKET, count: 1 };
+    inv.slots[11] = { id: ids.WATER_BUCKET, count: 1 };
   }, [C3, ids]);
   await open(C3);
   await page.click('#bs-chest .slot:nth-child(5)');
@@ -419,11 +424,12 @@ const events = {
 for (const [what, setup] of [['table', tableSetup], ['chest', chestSetup]]) {
   for (const ev of ['reload', 'quit', 'death']) {
     const held = await setup();
-    const ready = what === 'table' ? held.grid === 5 && held.cursor === 7 : held.cursor === 30;
     const was = await total(), wornBefore = await worn();
+    const buckets = was[ids.WATER_BUCKET] === 1 && (what === 'table' ? was[ids.BUCKET] === 3 : was[ids.LAVA_BUCKET] === 1);
+    const ready = buckets && (what === 'table' ? held.grid === 5 && held.cursor === 7 : held.cursor === 30);
     const { closed, t } = await events[ev]();
     const wornAfter = await worn();
-    check(`${ev} with the ${what} screen open (grid and cursor items, full inventory) keeps every item`,
+    check(`${ev} with the ${what} screen open (grid and cursor items, buckets, full inventory) keeps every item`,
       ready && closed && same(t, was), JSON.stringify({ held, was, t }));
     check(`${ev} with the ${what} screen open keeps the worn armor, with its durability`,
       wornAfter === wornBefore && wornBefore.includes('"dur":123') && wornBefore.includes('"dur":7'), `${wornBefore} / ${wornAfter}`);

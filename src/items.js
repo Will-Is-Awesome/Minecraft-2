@@ -172,6 +172,12 @@ for (const set of ARMOR_SETS) {
   }
 }
 
+// Buckets (section 5, task 6). An empty bucket `scoops` a water or lava source; a full one `pours`
+// its fluid and `returns` the empty bucket.
+addItem('BUCKET', 'Iron Bucket', { stack: 16, scoops: true, category: 'tools' });
+addItem('WATER_BUCKET', 'Water Bucket', { stack: 1, returns: I.BUCKET, pours: B.WATER, category: 'tools' });
+addItem('LAVA_BUCKET', 'Lava Bucket', { stack: 1, returns: I.BUCKET, pours: B.LAVA, category: 'tools' });
+
 // ---------- Crafting ----------
 // Recipes live in recipes.js (which imports this module). A recipe input is
 // [itemId or { any: [ids], label }, count].

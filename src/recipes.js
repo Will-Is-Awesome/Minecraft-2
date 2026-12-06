@@ -1,7 +1,7 @@
 // Crafting recipes as grid patterns, the grid matcher, smelting and fuels.
 // Loaded after items.js (it imports from it); items.js does not import this module.
 import { B, BLOCKS, BLOCK_KEYS } from './blocks.js';
-import { I, matches } from './items.js';
+import { I, ITEMS, matches } from './items.js';
 import { STONES, WOODS, COLOURS, STORAGE, SMELTING, TIERS, GOLD_TOOLS, TOOL_TYPES, ARMOR_SETS, toolKey, planksKey, armorKey } from './content.js';
 
 // ---------- ingredients ----------
@@ -121,6 +121,8 @@ export const RECIPES = [
   // Trapdoors and the ladder (section 5, task 5).
   ...WOODS.map((w) => shaped([B[`${w.key}_TRAPDOOR`], 2], ['PPP', 'PPP'], { P: B[planksKey(w)] })),
   shaped([B.LADDER, 3], ['S S', 'SSS', 'S S'], { S: I.STICK }),
+  // The bucket (section 5, task 6): the Bowl's shape in iron ingots.
+  shaped([I.BUCKET, 1], ['I I', ' I '], { I: I.IRON_INGOT }),
 ];
 
 // ---------- sizes ----------
@@ -242,5 +244,9 @@ for (const w of WOODS) {
   FUELS.set(B[`${w.key}_SAPLING`], 2);
 }
 FUELS.set(I.STICK, 2);
+// A Lava Bucket burns longest of all (a Block of Coal is 576) and leaves its bucket in the fuel slot.
+FUELS.set(I.LAVA_BUCKET, 800);
 /** Seconds an item burns for; 0 when it is not a fuel. */
 export const fuelTime = (id) => FUELS.get(id) || 0;
+/** What a fuel leaves behind in the fuel slot once lit (the item's `returns`: a Lava Bucket's bucket), or null. */
+export const fuelReturn = (id) => ITEMS[id]?.returns ?? null;
