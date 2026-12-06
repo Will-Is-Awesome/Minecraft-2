@@ -970,7 +970,7 @@ function placement(b, id) {
     const d = trapdoorPlacement(world, b, id, player.look());
     return d && { p: d.p, id: d.id, def: BLOCKS[d.id] };
   }
-  if (def.climb) {
+  if (def.shape === 'ladder') {
     const d = ladderPlacement(world, b, id);
     return d && { p: d.p, id: d.id, def: BLOCKS[d.id] };
   }

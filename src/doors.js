@@ -122,7 +122,7 @@ export function trapdoorPlacement(world, hit, id, look) {
  */
 export function ladderPlacement(world, hit, id) {
   const def = BLOCKS[id];
-  if (!def.climb || !def.facings) return null;
+  if (def.shape !== 'ladder' || !def.facings) return null;
   const [nx, ny, nz] = hit.normal;
   if (ny !== 0 || (nx === 0 && nz === 0)) return null;
   if (!solidFace(world.getBlock(...hit.hit), faceOf(hit.normal))) return null;
