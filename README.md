@@ -47,6 +47,8 @@ Snapshot 2 (`2.5.0-snapshot.2`) brings the new world generator: 31 biomes, mount
 
 Snapshot 3 (`2.5.0-snapshot.3`) brings blocks, items and ores: 246 blocks in the creative palette (371 registered) and 68 items. Slabs and stairs come in every stone, brick and plank; nine stone families (Stone, Slate, Deepstone, Granite, Limestone, Basalt, Marble, Sandstone, Red Sandstone) each have polished and brick forms; all eight woods have planks, slabs, stairs and a sapling; twelve colours of stained glass and terracotta, lanterns and more plants. Stained glass is opaque with a tinted pattern for now. Eleven ores (coal, copper, tin, iron, silver, gold, ruby, sapphire, topaz, skyglass and Emberstone, the last only in the basalt of Ember Depths) feed a seven-tier tool ladder: wood, stone, copper, bronze, iron, skyglass and emberforged, with raw metal smelted with coal in the crafting list for now. Lava lies at rest deep in Ember Depths, spreads 3 blocks when disturbed, burns away plants, and hardens to Basalt or Emberglass where it meets water. Saplings grow into their tree after about five minutes in light on soil (a redwood sapling grows a single trunk). Crafting is still the recipe list until snapshot 4. Worlds from snapshot 1 or 2 open, but terrain is regenerated from the seed and only your edits are saved, so ores move, new plants appear and lava appears in ground you already explored. Rendering got a large speed-up since snapshot 2, and it is in this snapshot: one draw call per chunk, chunks outside the view skipped, and caves far from you not drawn. From inside a cave longer than 128 blocks the far end of the cave is not drawn. `node tools/ore-census.mjs` counts a world's ores (with `--tunnels N`, what a tunnel at each ore's height meets).
 
+Snapshot 4 (`2.5.0-snapshot.4`) brings crafting and smelting. The inventory has a 2×2 crafting grid and the Crafting Table (four planks) a 3×3 one: lay out a recipe's pattern and its output appears. The recipe book beside the grid lists the recipes you have discovered (any recipe with an ingredient you have held), the ones you can make first, with a search box: click a recipe to lay it out, or shift-click it to craft as many as you can. Recipes too big for the 2×2 grid say "needs a crafting table". When two recipes share a layout, the one you picked from the book wins. The Furnace (eight cobblestone) smelts one item every 8 seconds with any fuel: coal and charcoal burn for 64 s, a block of coal 576 s, logs 12 s, planks 6 s, plank slabs 3 s, sticks and saplings 2 s. It turns raw metals into ingots (Emberstone now smelts with any fuel, not only coal), sand into glass, cobblestone, cobbled slate and cobbled deepstone back into their stone, clay balls into bricks, logs into charcoal, venison into roast venison and sandstone into polished sandstone, and it glows while it burns. The Chest (eight planks) holds 27 stacks. What furnaces and chests hold is saved with the world and drops when the block is broken or replaced, and whatever is left in a grid or on the cursor when a screen closes goes back to your inventory, or drops at your feet if it is full. The old recipes that used coal as a stand-in for heat (ingots, glass, stone, bricks, roast venison) are gone, and so is charcoal from two logs: those are smelted now. Mods' recipes keep working: each one shows in the book, and old mod recipes of more than nine items craft straight from the book at a crafting table. Worlds from earlier snapshots open, and their recipe book starts from what the inventory holds.
+
 ## Mods
 
 Since 2.2.0 the desktop game loads mods (mod API **1.0**). Mods can add blocks (with PNG or colour textures, light, tools and drops), items (food and tools), crafting recipes and ore veins. They can do this with a JSON file, with JavaScript, or both. Scripted mods also get events (`ready`, `tick`, `blockBroken`, `blockPlaced`). Mod blocks and items keep stable ids per installation, so saves survive mod changes.
@@ -115,7 +117,7 @@ New worlds start you on dry ground, never on a sky island. If there is no land n
 **Survival mode**
 - Health, hunger, fall damage, drowning, lava and cactus damage
 - Mining takes time and depends on the right tool; blocks drop items you pick up
-- 36-slot inventory with stacking and a recipe-book crafting screen (no grid to memorize): tools in seven tiers, smelted metals, torches, glass, bricks, cooked food and more
+- 36-slot inventory with stacking, a 2×2 crafting grid and a recipe book of the recipes you have discovered; a crafting table for 3×3 recipes, a furnace that smelts with any fuel and chests that keep their contents: tools in seven tiers, smelted metals, torches, glass, bricks, cooked food and more
 - Tools wear out; eat by holding right-click
 - Keep-inventory on death
 
@@ -148,7 +150,8 @@ Default keys; all except the mouse, 1–9 and Esc can be changed in Settings →
 | Ctrl or R | Sprint |
 | Shift | Sneak (fly down while flying) |
 | Left click | Mine / attack |
-| Right click | Place block / eat (hold) |
+| Right click | Place block / open a crafting table, furnace or chest / eat (hold) |
+| Shift + right click | Place a block against a crafting table, furnace or chest |
 | E | Inventory and crafting |
 | Q / Ctrl+Q | Drop one / drop stack |
 | 1–9, mouse wheel | Select hotbar slot |
@@ -173,10 +176,13 @@ Default keys; all except the mouse, 1–9 and Esc can be changed in Settings →
 | `src/physics.js` | AABB collision, raycasts |
 | `src/player.js` | Player movement and survival stats |
 | `src/entities.js` | Creatures and their AI, dropped items, particles |
-| `src/items.js` | Items, tools, food, recipes and the inventory |
+| `src/items.js` | Items, tools, food and the inventory |
+| `src/recipes.js` | Crafting recipes, the grid matcher, smelting and fuels |
+| `src/screens.js` | Crafting grids and slot rules for the inventory, table, furnace and chest screens |
+| `src/blockdata.js` | Furnace and chest contents and smelting |
 | `src/weather.js` | Weather cycle, lightning, rain and snow |
 | `src/audio.js` | Synthesized sound effects and music |
-| `src/ui.js` | HUD and inventory/crafting screen |
+| `src/ui.js` | HUD, the inventory and recipe book, and the table, furnace and chest screens |
 | `src/textures.js` | Procedural 32px texture atlas with mipmaps, item sprites and HUD icons |
 | `src/blocks.js` | Block and texture registry |
 | `src/consts.js` | Shared world constants |
