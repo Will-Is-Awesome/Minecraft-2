@@ -429,6 +429,28 @@ for (const s of STORAGE) {
 /** The saplings of WOODS, in order. */
 export const SAPLING_BLOCKS = SAPLINGS;
 
+// 7. Lava: a source (level 4) and three flowing levels, drawn glowing in the solid pass; and
+// Emberglass, what a lava source turns into where it meets water.
+{
+  const t = newTile('LAVA');
+  const lava = def('Lava', t, t, t, {
+    shape: 'fluid', opaque: false, solid: false, emit: 15, lightOp: 15, hardness: -1, replaceable: true, drop: null,
+    creative: false, category: 'natural',
+  });
+  addBlock('LAVA', lava);
+  for (let l = 1; l <= 3; l++) addBlock(`LAVA_FLOW_${l}`, { ...lava });
+}
+addBlock('EMBERGLASS', tiledDef('EMBERGLASS', 'Emberglass', { hardness: 12, tool: 'pickaxe', tier: 5, sound: 'glass', category: 'natural' }));
+const LAVA_ID = B.LAVA;
+/** Lava: the source or a flowing level (LAVA_FLOW_n is LAVA + n). */
+export const isLava = (id) => id >= LAVA_ID && id <= LAVA_ID + 3;
+/** A lava block's level: 4 for the source, 3..1 flowing, else 0. */
+export const lavaLevel = (id) => (id === LAVA_ID ? 4 : id > LAVA_ID && id <= LAVA_ID + 3 ? id - LAVA_ID : 0);
+/** The flowing lava block of a level 1..3. */
+export const lavaFlowId = (level) => LAVA_ID + level;
+/** Water or lava. */
+export const isFluid = (id) => isWater(id) || isLava(id);
+
 refreshBlockTables();
 
 // Template for new cube blocks (used by mods).

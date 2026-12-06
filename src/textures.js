@@ -1874,6 +1874,28 @@ export function buildAtlas() {
     }
   }
 
+  // Lava: molten orange churning around darker crusted patches, with bright seams.
+  tile(T.LAVA, (s) => {
+    const LAVA_PAL = [[120, 26, 6], [186, 56, 10], [232, 104, 18], [252, 160, 40], [255, 222, 120]];
+    each((x, y, px, py) => {
+      const qx = px + (fbm(px, py, 4, 2, s) - 0.5) * 6, qy = py + (fbm(px, py, 4, 2, s + 1) - 0.5) * 6;
+      const f = fbm(qx, qy, 4, 3, s + 2);
+      const seam = 1 - Math.min(1, Math.abs(f - 0.5) * 9);
+      const crust = f < 0.34 ? (0.34 - f) * 2.2 : 0;
+      set(x, y, grain(ramp(LAVA_PAL, clamp(0.45 + (f - 0.5) * 0.9 + seam * 0.45 - crust + rnd() * 0.06)), 4));
+    });
+  });
+  // Emberglass: near-black volcanic glass with smooth violet sheen and a few ember glints.
+  tile(T.EMBERGLASS, (s) => {
+    const GLASS_PAL = [[14, 10, 20], [26, 18, 36], [42, 28, 58], [66, 44, 86], [104, 74, 124]];
+    each((x, y, px, py) => {
+      const f = fbm(px, py, 3, 2, s) * 0.6 + fbm(px, py, 8, 2, s + 1) * 0.25;
+      const sheen = Math.max(0, 1 - Math.abs(px - py + (f - 0.5) * 14 - 4) / 3) * 0.35;
+      set(x, y, grain(ramp(GLASS_PAL, clamp(f * 0.7 + sheen + rnd() * 0.04)), 3));
+    });
+    for (let k = 0; k < 6; k++) { const x = ri(N), y = ri(N); set(x, y, [255, 128, 40]); tint(x + 1, y, [200, 70, 20], 0.5); }
+  });
+
 
   // Tiles supplied by mods: 32x32 RGBA pixel arrays keyed by tile index.
   for (const [i, px] of EXTRA_TILES) {

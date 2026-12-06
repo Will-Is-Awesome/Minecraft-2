@@ -2,7 +2,7 @@
 // lighting hooks, flowing water, falling blocks and player edits.
 import { Noise, hash3 } from './noise.js';
 import {
-  B, BLOCKS, SOLID, REPLACEABLE, isWater, waterLevel, flowId, solidFace, faceOf,
+  B, BLOCKS, SOLID, REPLACEABLE, isWater, waterLevel, flowId, isLava, lavaLevel, lavaFlowId, solidFace, faceOf,
 } from './blocks.js';
 import { ColumnStore } from './sections.js';
 import { CS, WH, SEA, NS, ALL_SECTIONS, idx, ckey, GENERATED, POPULATED, LIT } from './consts.js';
@@ -33,6 +33,7 @@ const COMPACT_EVERY = 10000; // ms between compactions of one edited chunk
 // CLAIM_UP above it: only the structure writes there (see structuresOf).
 const FOUNDATION = 8, CLAIM_UP = 14;
 // What a structure's foundation stops on: solid ground, not plants, leaves, logs or water.
+const NEIGHBORS6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const isGround = (id) => SOLID[id] === 1 && !REPLACEABLE[id] && !BLOCKS[id].cutout && !isWater(id);
 
 export class Chunk {
@@ -78,6 +79,8 @@ export class World {
     this.waterQueue = new Set();
     this.fallQueue = new Set();
     this.waterTimer = 0;
+    this.lavaQueue = new Set();
+    this.lavaTimer = 0;
     this.fallTimer = 0;
     this.onBlockBroken = null; // (x,y,z,id) for drops when the simulation breaks blocks
     this.pool = null;          // WorkerPool for generation; none: generate inline
@@ -180,6 +183,10 @@ export class World {
     this.waterQueue.add(k(x + 1, y, z)); this.waterQueue.add(k(x - 1, y, z));
     this.waterQueue.add(k(x, y, z + 1)); this.waterQueue.add(k(x, y, z - 1));
     this.waterQueue.add(k(x, y + 1, z)); this.waterQueue.add(k(x, y - 1, z));
+    this.lavaQueue.add(k(x, y, z));
+    this.lavaQueue.add(k(x + 1, y, z)); this.lavaQueue.add(k(x - 1, y, z));
+    this.lavaQueue.add(k(x, y, z + 1)); this.lavaQueue.add(k(x, y, z - 1));
+    this.lavaQueue.add(k(x, y + 1, z)); this.lavaQueue.add(k(x, y - 1, z));
     this.fallQueue.add(k(x, y, z));
     this.fallQueue.add(k(x, y + 1, z));
     // Wall torches beside it may have lost their wall.
@@ -508,7 +515,7 @@ export class World {
     return 0;
   }
 
-  // ---------- Simulation: flowing water, falling blocks, unsupported plants ----------
+  // ---------- Simulation: flowing water and lava, falling blocks, unsupported plants ----------
   tick(dt) {
     this.fallTimer += dt;
     if (this.fallTimer >= 0.05) {
@@ -528,6 +535,16 @@ export class World {
       for (const k of q) {
         const [x, y, z] = k.split(',').map(Number);
         this.updateWater(x, y, z);
+      }
+    }
+    this.lavaTimer += dt;
+    if (this.lavaTimer >= 0.75) {
+      this.lavaTimer = 0;
+      const q = [...this.lavaQueue];
+      this.lavaQueue.clear();
+      for (const k of q) {
+        const [x, y, z] = k.split(',').map(Number);
+        this.updateLava(x, y, z);
       }
     }
   }
@@ -570,6 +587,7 @@ export class World {
     const c = this.getChunk(x >> 4, z >> 4);
     if (!c || c.state < LIT) return;
     const id = this.getBlock(x, y, z);
+    if (isLava(id)) { this.hardenLava(x, y, z, id); return; } // water never flows into lava
     if (id === B.WATER) {
       for (const [dx, dy, dz] of [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]) {
         const n = this.getBlock(x + dx, y + dy, z + dz);
@@ -584,5 +602,53 @@ export class World {
     if (want === 0 && !cur) return;
     if (!cur && id !== B.AIR && this.onBlockBroken) this.onBlockBroken(x, y, z, id); // washed away
     this.setBlock(x, y, z, want ? flowId(want) : B.AIR);
+  }
+
+  // Lava touching water hardens: flowing lava into Basalt, a source into Emberglass; the water
+  // stays. Checked whenever either queue updates the lava cell, so the result depends only on
+  // the blocks present. Returns true if it hardened.
+  hardenLava(x, y, z, id) {
+    for (const [dx, dy, dz] of NEIGHBORS6) {
+      if (!isWater(this.getBlock(x + dx, y + dy, z + dz))) continue;
+      this.setBlock(x, y, z, id === B.LAVA ? B.EMBERGLASS : B.BASALT);
+      return true;
+    }
+    return false;
+  }
+
+  // Lava level this cell should have from its neighbours (0 = none): as water, but a source is
+  // level 4, so lava reaches 3 blocks on flat ground.
+  lavaFlowLevel(x, y, z) {
+    if (isLava(this.getBlock(x, y + 1, z))) return 3;
+    let best = 0;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const l = lavaLevel(this.getBlock(x + dx, y, z + dz));
+      if (!l) continue;
+      if (l < 4 && !SOLID[this.getBlock(x + dx, y - 1, z + dz)]) continue; // falling lava doesn't spread sideways
+      best = Math.max(best, l - 1);
+    }
+    return best;
+  }
+
+  updateLava(x, y, z) {
+    if (y <= 0 || y >= WH) return;
+    const c = this.getChunk(x >> 4, z >> 4);
+    if (!c || c.state < LIT) return;
+    const id = this.getBlock(x, y, z);
+    if (isLava(id) && this.hardenLava(x, y, z, id)) return;
+    if (id === B.LAVA) {
+      for (const [dx, dy, dz] of [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]) {
+        const n = this.getBlock(x + dx, y + dy, z + dz);
+        if (REPLACEABLE[n] && !isWater(n) && !isLava(n)) this.lavaQueue.add((x + dx) + ',' + (y + dy) + ',' + (z + dz));
+      }
+      return;
+    }
+    const cur = lavaLevel(id);
+    if (!cur && (!REPLACEABLE[id] || isWater(id))) return; // lava never flows into water
+    const want = this.lavaFlowLevel(x, y, z);
+    if (want === cur) return;
+    if (want === 0 && !cur) return;
+    // Plants in its way burn: no drops.
+    this.setBlock(x, y, z, want ? lavaFlowId(want) : B.AIR);
   }
 }

@@ -1,8 +1,8 @@
 // Terrain generation as a pure function of (seed, settings, column): the terrain
 // sampler's heights with 3D detail, biome surfaces, layered stone with pockets, three
-// kinds of cave, underground biomes, sky islands, spires, bedrock and ore veins. No
-// player edits and no decoration. Imports nothing that touches the DOM or the World,
-// so it runs in a Web Worker and under Node.
+// kinds of cave, underground biomes (with lava deep in Ember Depths), sky islands, spires,
+// bedrock and ore veins. No player edits and no decoration. Imports nothing that touches
+// the DOM or the World, so it runs in a Web Worker and under Node.
 //
 // Only exactly specified arithmetic is used (no exp, log, pow or trig), so a column is
 // the same block for block on every machine.
@@ -321,7 +321,7 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
     }
 
     // ---- Pass 3: underground biomes and chamber floors dress the caves ----
-    const yUnder = scaleY(150, sea);
+    const yUnder = scaleY(150, sea), yLava = scaleY(14, sea);
     const rock = (i) => STONE_FAMILY[d[i]] === 1;
     for (let lz = 0; lz < CS; lz++) for (let lx = 0; lx < CS; lx++) {
       const wx = x0 + lx, wz = z0 + lz;
@@ -348,6 +348,8 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
             if (!rock(j)) continue;
             d[j] = hash3(wx, y, wz, seed + 43 + q) < 0.1 ? B.MAGMA : B.BASALT;
           }
+          // Deep in Ember Depths the cave air is lava (sources, at rest), the basalt and magma around it.
+          if (y <= yLava) d[i] = B.LAVA;
         } else if (y < yCav0 && floor && r < 0.3) d[below] = B.MAGMA;
       }
     }

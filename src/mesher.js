@@ -7,7 +7,7 @@
 // arguments, so a worker can run it with a structured clone of the block defs.
 import { CS, SH, WH, idx } from './consts.js';
 import { tileU, tileV } from './textures.js';
-import { BLOCKS, B, OPAQUE, OCCLUDES, LIGHT_OP, EMIT, BLOCK_ID_LIMIT, waterLevel } from './blocks.js';
+import { BLOCKS, B, OPAQUE, OCCLUDES, LIGHT_OP, EMIT, BLOCK_ID_LIMIT, waterLevel, lavaLevel } from './blocks.js';
 import { shapeBoxes, shapeFaces, coverMask, OPPOSITE } from './shapes.js';
 
 const ZERO_EMIT = new Uint8Array(BLOCK_ID_LIMIT);
@@ -130,7 +130,7 @@ export function blockDefsForMesher() {
     shape: new Uint8Array(n), top: new Uint16Array(n), side: new Uint16Array(n), bottom: new Uint16Array(n),
     opaque: new Uint8Array(n), occludes: new Uint8Array(n), lightOp: new Uint8Array(n), cutout: new Uint8Array(n),
     attachX: new Int8Array(n), attachZ: new Int8Array(n), level: new Uint8Array(n), tint: new Uint8Array(n),
-    emit: new Uint8Array(n),
+    emit: new Uint8Array(n), lava: new Uint8Array(n), // lava level (4 source, 3..1 flowing), else 0
     // Slabs and stairs: shapeSet[id] - 1 indexes shapes, a face list from shapeFaces();
     // cover[id] has bit fi when the block covers its side fi completely; hides[id] when that
     // side hides a neighbour's face (the shape's material is opaque).
@@ -149,6 +149,7 @@ export function blockDefsForMesher() {
     d.cutout[id] = b.cutout ? 1 : 0;
     if (b.attach) { d.attachX[id] = b.attach[0]; d.attachZ[id] = b.attach[1]; }
     d.level[id] = waterLevel(id);
+    d.lava[id] = lavaLevel(id);
     d.tint[id] = b.tint === 'grass' ? 1 : b.tint === 'leaf' ? 2 : 0;
     d.emit[id] = EMIT[id];
     const boxes = shapeBoxes(b);
@@ -233,6 +234,7 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
   const { shape: SHP, opaque: OPQ, occludes: OCC, lightOp: LOP, cutout: CUT, level: LVL } = defs;
   // A glowing block's own faces are lit at least by its own light, whatever lies beside them.
   const EMT = defs.emit || ZERO_EMIT;
+  const LAV = defs.lava || ZERO_EMIT;
   const SET = defs.shapeSet || ZERO_SET, SHAPES = defs.shapes || [], COV = defs.cover || ZERO_EMIT, HID = defs.hides || ZERO_EMIT;
   // The light a slab or stair cell's faces get: the brightest of its neighbours in the padded grid.
   const partLight = (q) => {
@@ -282,6 +284,35 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
       const sk = (l >> 4) / 15;
       const attach = shape === WALL_TORCH ? [defs.attachX[id], defs.attachZ[id]] : null;
       torch(solid, defs.side[id], wx, wy, wz, sk, attach);
+      continue;
+    }
+
+    if (shape === FLUID && LAV[id]) {
+      // Lava: opaque and glowing, in the solid pass at full brightness (anim 5). A source's surface
+      // is 2/16 below the top, flowing levels lower, and lava under lava fills its cell.
+      const lavaTop = (q) => (LAV[P[q + DY]] ? 1 : (LAV[P[q]] / 4) * 0.875);
+      const hTop = lavaTop(p);
+      const t = defs.top[id];
+      for (let fi = 0; fi < 6; fi++) {
+        const f = FACES[fi];
+        const nb = P[p + f.nd];
+        // Beside lower lava, a side shows from the neighbour's surface up to this one's.
+        let y0 = 0;
+        if (LAV[nb]) {
+          if (fi === 2 || fi === 3) continue;
+          y0 = lavaTop(p + f.nd);
+          if (y0 >= hTop) continue;
+        } else if (OPQ[nb] && !(fi === 2 && hTop < 1)) continue;
+        const nl = L[p + f.nd];
+        const sk = (nl >> 4) / 15;
+        for (const k of QUAD) {
+          const c = f.c[k];
+          const vy = c[1] ? hTop : y0;
+          // Side faces show the part of the tile their height covers.
+          const v = fi === 2 || fi === 3 ? (c[4] ? 16 - EPS : EPS) : Math.min(16 - EPS, Math.max(EPS, 16 - vy * 16));
+          vert(solid, wx + c[0], wy + vy, wz + c[2], uvx(t, c[3] ? 16 - EPS : EPS), uvy(t, v), f.s, sk, 1, 5);
+        }
+      }
       continue;
     }
 
@@ -350,6 +381,7 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
       const f = FACES[fi];
       const nb = P[p + f.nd];
       if (OPQ[nb] || (nb === id && !cutout) || (HID[nb] && (COV[nb] >> OPPOSITE[fi]) & 1)) continue;
+      if (fi === 2 && LAV[nb] && OPQ[id]) continue; // under lava, which hides it completely
       const tile = fi === 2 ? defs.top[id] : fi === 3 ? defs.bottom[id] : defs.side[id];
       const pn = p + f.nd;
       const tinted = TA && (tk === 2 || fi === 2); // grass: the top face only

@@ -4,7 +4,7 @@ import { generateColumn, oreY, scaleY } from '../../src/gen.js';
 import { runJob, WorkerPool } from '../../src/workers.js';
 import { Terrain, snowLine } from '../../src/terrain.js';
 import { BIOME, UNDER } from '../../src/biomes.js';
-import { B, EMIT, isWater, STONE_FAMILY } from '../../src/blocks.js';
+import { B, EMIT, isWater, isLava, STONE_FAMILY } from '../../src/blocks.js';
 import { World, LIT } from '../../src/world.js';
 import { idx, NS, WH } from '../../src/consts.js';
 import { ColumnStore } from '../../src/sections.js';
@@ -402,6 +402,70 @@ test('Ember Depths turn the rock around their caves to basalt and magma', () => 
   assert.ok(stat.in[0] > 200 && stat.out[0] > 200, `rock cells beside caves: ${stat.in[0]} in, ${stat.out[0]} out`);
   assert.ok(fin > 0.9, `basalt or magma beside Ember Depths caves ${fin.toFixed(3)}`);
   assert.ok(fout < 0.5, `basalt or magma beside other caves at that depth ${fout.toFixed(3)}`);
+});
+
+test('lava fills Ember Depths cave air at or below the scaled level, and nowhere else', () => {
+  for (const [settings, sea] of [[STD, 192], [custom({ sea: 64 }), 64], [custom({ sea: 320 }), 320]]) {
+    const T = new Terrain(SEED, normalizeGen(settings, SURFACE_BIOME_KEYS));
+    const yLava = scaleY(14, sea);
+    let lava = 0, emberAir = 0;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const [cx, cz] = [MAGMA_AT[0] + dx, MAGMA_AT[1] + dz];
+      const c = gen(cx, cz, settings), d = c.cells;
+      for (let y = 1; y < WH; y++) for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
+        const b = d[idx(lx, y, lz)];
+        if (b === B.LAVA) {
+          lava++;
+          assert.ok(y <= yLava, `sea ${sea}: lava at y ${y} above ${yLava}`);
+          assert.equal(T.under(cx * 16 + lx, y, cz * 16 + lz), UNDER.EMBER_DEPTHS, `sea ${sea}: lava outside Ember Depths`);
+        } else assert.ok(!isLava(b), `sea ${sea}: flowing lava generated`);
+        if (b === B.AIR && y <= yLava && y < c.surf[lz * 16 + lx] - 8 && T.under(cx * 16 + lx, y, cz * 16 + lz) === UNDER.EMBER_DEPTHS) emberAir++;
+      }
+    }
+    assert.ok(lava > 100, `sea ${sea}: ${lava} lava cells`);
+    assert.equal(emberAir, 0, `sea ${sea}: air left in Ember Depths caves below the lava level`);
+  }
+});
+
+test('near spawn, lava lies only under Ember Depths and Emberstone ore still forms there', () => {
+  // The 8 x 8 area around spawn: lava only under Ember Depths; Emberstone ore sits in basalt and
+  // magma there, never where lava is (ore veins only replace rock).
+  let lava = 0, ember = 0;
+  const T = new Terrain(SEED, STD), yLava = scaleY(14, 192);
+  for (const c of area()) {
+    for (let y = 1; y < 64; y++) for (let i = 0; i < 256; i++) {
+      const b = c.cells[y * 256 + i];
+      if (b === B.LAVA) {
+        lava++;
+        assert.equal(T.under(c.cx * 16 + (i & 15), y, c.cz * 16 + (i >> 4)), UNDER.EMBER_DEPTHS);
+      }
+      if (b === B.EMBERSTONE_ORE) ember++;
+    }
+  }
+  assert.ok(lava > 0, `${lava} lava cells near spawn`);
+  assert.ok(ember > 0, `${ember} Emberstone ore cells near spawn`);
+});
+
+test('generated lava is at rest: a lit chunk queues no fluid updates and ticking changes nothing', () => {
+  const w = new World(SEED, {}, STD);
+  const c = w.ensure(MAGMA_AT[0], MAGMA_AT[1], LIT);
+  let lava = 0;
+  for (let y = 1; y < 40; y++) for (let i = 0; i < 256; i++) if (c.blocks.get(y * 256 + i) === B.LAVA) lava++;
+  assert.ok(lava > 0, 'the chunk has lava');
+  assert.equal(w.lavaQueue.size, 0);
+  assert.equal(w.waterQueue.size, 0);
+  const before = Uint16Array.from({ length: 40 * 256 }, (_, i) => c.blocks.get(i));
+  for (let i = 0; i < 40; i++) w.tick(0.25);
+  const after = Uint16Array.from({ length: 40 * 256 }, (_, i) => c.blocks.get(i));
+  assert.ok(Buffer.from(before.buffer).equals(Buffer.from(after.buffer)));
+  // Lava lights the cave air above it when the chunk is first lit.
+  let lit = 0;
+  for (let y = 2; y < 40; y++) for (let i = 0; i < 256; i++) {
+    if (c.blocks.get(y * 256 + i) !== B.LAVA || c.blocks.get((y + 1) * 256 + i) !== B.AIR) continue;
+    assert.equal(c.lights.get((y + 1) * 256 + i) & 15, 14);
+    lit++;
+  }
+  assert.ok(lit > 0);
 });
 
 // A sky island: Standard seed 12345 has one over column (-5526, 5088), whose sample's island

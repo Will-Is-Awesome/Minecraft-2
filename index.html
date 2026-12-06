@@ -9,6 +9,7 @@
 <body>
   <canvas id="game"></canvas>
   <div id="water-overlay"></div>
+  <div id="lava-overlay"></div>
   <div id="hurt-overlay"></div>
   <div id="crosshair"></div>
   <div id="block-name"></div>
@@ -161,7 +162,7 @@
 
   <div id="death" class="overlay" hidden>
     <div class="panel">
-      <h1 class="red">You fell</h1>
+      <h1 id="death-title" class="red">You fell</h1>
       <p class="tag">Your belongings are safe. Rise again when ready.</p>
       <button id="respawn" class="primary">Respawn</button>
     </div>

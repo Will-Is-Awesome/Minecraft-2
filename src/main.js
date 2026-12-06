@@ -5,7 +5,7 @@ import { packSection, buildSectionMesh, blockDefsForMesher } from './mesher.js';
 import { packSectionMesh } from './meshpack.js';
 import { SH, NS } from './consts.js';
 import { Renderer, perspective, viewMatrix } from './renderer.js';
-import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isTorch, isBlockId, blockBoxes, solidFace, faceOf } from './blocks.js';
+import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, isFluid, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isTorch, isBlockId, blockBoxes, solidFace, faceOf } from './blocks.js';
 import { facingFromLook } from './shapes.js';
 import { ITEMS, Inventory, itemDef, isFood, I, canHarvest as canHarvestWith } from './items.js';
 import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
@@ -328,6 +328,7 @@ player.onHurt = () => {
 player.onDeath = () => {
   state = 'dead';
   document.exitPointerLock();
+  $('death-title').textContent = player.deathCause === 'lava' ? 'You burned' : 'You fell';
   $('death').hidden = false;
 };
 player.onLand = (fall) => {
@@ -772,7 +773,7 @@ function placement(b, id) {
     return { p: b.hit, id: def.base, def: BLOCKS[def.base], merge: true };
   }
   let p = b.hit.map((v, i) => v + b.normal[i]);
-  if (REPLACEABLE[b.id] && !isWater(b.id)) p = b.hit;
+  if (REPLACEABLE[b.id] && !isFluid(b.id)) p = b.hit;
   const cur = world.getBlock(...p);
   let placeId = id;
   if (def.shape === 'slab') {
@@ -1005,6 +1006,7 @@ function frame(now) {
   // HUD
   ui.renderStats();
   $('water-overlay').classList.toggle('on', player.headInWater);
+  $('lava-overlay').classList.toggle('on', player.headInLava);
 
   // Render
   renderer.resize();
@@ -1014,6 +1016,9 @@ function frame(now) {
   if (player.headInWater) {
     sky = mix(sky, [0.05, 0.18, 0.45], 0.85).map((v) => v * (0.3 + 0.7 * sk.skyMul));
     fog = [1, 26];
+  } else if (player.headInLava) {
+    sky = [0.85, 0.3, 0.05];
+    fog = [0.2, 5];
   }
   heightCacheAge += dt;
   if (heightCacheAge > 1) { heightCache = new Map(); heightCacheAge = 0; }

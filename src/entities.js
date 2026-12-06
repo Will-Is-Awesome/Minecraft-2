@@ -1,6 +1,6 @@
 // Creatures (Bramblebuck, Hollow), dropped items and block particles.
 import { Body, rayBox } from './physics.js';
-import { B, BLOCKS, T, SOLID, BOXES, isWater, isBlockId } from './blocks.js';
+import { B, BLOCKS, T, SOLID, BOXES, isFluid, isBlockId } from './blocks.js';
 import { tileU, tileV, ICON_TINT } from './textures.js';
 import { I, ITEMS } from './items.js';
 import { FACES } from './mesher.js';
@@ -66,6 +66,7 @@ export class Mob extends Body {
     this.walk = 0;
     this.hurtTime = 0;
     this.attackCd = 0;
+    this.lavaTimer = 0; // seconds to the next lava damage while touching lava
     this.think = 0;
     this.dir = [0, 0];
     this.fleeTime = 0;
@@ -171,6 +172,17 @@ export class EntityManager {
         continue;
       }
       m.updateWater();
+      // Lava burns creatures as it burns the player: 4 every half second while touching it.
+      if (m.touchingLava()) {
+        m.lavaTimer -= dt;
+        if (m.lavaTimer <= 1e-6) {
+          m.lavaTimer = 0.5;
+          m.health -= 4;
+          m.hurtTime = 0.35;
+          m.fleeTime = 5;
+          if (m.health <= 0) { this.killMob(m); continue; }
+        }
+      } else m.lavaTimer = 0;
       m.hurtTime = Math.max(0, m.hurtTime - dt);
       m.attackCd = Math.max(0, m.attackCd - dt);
       m.fleeTime = Math.max(0, m.fleeTime - dt);
@@ -198,10 +210,12 @@ export class EntityManager {
         [mx, mz] = m.dir;
         speed *= 0.5;
       }
+      if (m.inLava) speed *= 0.5; // wading through lava
       const k = Math.min(1, dt * (m.onGround ? 10 : 2));
       m.vel[0] += (mx * speed - m.vel[0]) * k;
       m.vel[2] += (mz * speed - m.vel[2]) * k;
-      if (m.inWater) { m.vel[1] = Math.min(m.vel[1] + 24 * dt, 2.5); }
+      if (m.inLava) m.vel[1] = Math.min(m.vel[1] + 12 * dt, 1.25);
+      else if (m.inWater) { m.vel[1] = Math.min(m.vel[1] + 24 * dt, 2.5); }
       else m.vel[1] -= 28 * dt;
       if (m.hitWall && m.onGround && (mx || mz)) m.vel[1] = 7.8;
       m.move(dt);
@@ -236,6 +250,7 @@ export class EntityManager {
       it.age += dt;
       const b = it.body;
       b.updateWater();
+      if (b.touchingLava()) { this.items.splice(i, 1); continue; } // burnt up
       if (b.inWater) b.vel[1] = Math.min(b.vel[1] + 20 * dt, 1.5);
       else b.vel[1] -= 20 * dt;
       const fr = b.onGround ? Math.max(0, 1 - 8 * dt) : 1;
@@ -298,7 +313,7 @@ export class EntityManager {
         const y = Math.floor(p.pos[1]) + Math.floor(Math.random() * 24) - 12;
         let sy = -1;
         for (let k = y; k > y - 12 && k > 1; k--) {
-          if (SOLID[w.getBlock(x, k - 1, z)] && !SOLID[w.getBlock(x, k, z)] && !SOLID[w.getBlock(x, k + 1, z)] && !isWater(w.getBlock(x, k, z))) { sy = k; break; }
+          if (SOLID[w.getBlock(x, k - 1, z)] && !SOLID[w.getBlock(x, k, z)] && !SOLID[w.getBlock(x, k + 1, z)] && !isFluid(w.getBlock(x, k, z))) { sy = k; break; }
         }
         if (sy < 0) continue;
         const l = w.getLight(x, sy, z);

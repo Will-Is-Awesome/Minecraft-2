@@ -24,6 +24,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-f
 
 #water-overlay { position: fixed; inset: 0; pointer-events: none; background: rgba(18, 48, 90, .38); opacity: 0; transition: opacity .2s; }
 #water-overlay.on { opacity: 1; }
+#lava-overlay { position: fixed; inset: 0; pointer-events: none; background: rgba(230, 92, 12, .55); opacity: 0; transition: opacity .2s; }
+#lava-overlay.on { opacity: 1; }
 #hurt-overlay { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 50%, rgba(140, 20, 16, .45)); opacity: 0; transition: opacity .4s; }
 #hurt-overlay.on { opacity: 1; transition: none; }
 

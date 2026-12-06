@@ -1,5 +1,5 @@
 // Shared AABB physics for the player and creatures, plus raycasting helpers.
-import { BLOCKS, B, SOLID, BOXES, isWater } from './blocks.js';
+import { BLOCKS, B, SOLID, BOXES, isLava, isFluid } from './blocks.js';
 
 const SKIN = 0.0005;
 
@@ -12,7 +12,8 @@ export class Body {
     this.vel = [0, 0, 0];
     this.onGround = false;
     this.hitWall = false;
-    this.inWater = false;
+    this.inWater = false; // in water or lava: swims
+    this.inLava = false;
     this.fallDist = 0;
     this.landedFall = 0;
     this.stepHeight = 0; // how high a step it walks up without jumping (player and creatures: 0.5)
@@ -55,10 +56,26 @@ export class Body {
 
   // Which blocks the body is touching (for cactus damage etc).
   touching(id) {
+    return this.touches((b) => b === id);
+  }
+
+  // Is the body touching a block for which test(id) is true?
+  touches(test) {
     const [px, py, pz] = this.pos, h = this.half + 0.02;
     for (let y = Math.floor(py - 0.02); y <= Math.floor(py + this.height); y++) {
       for (let z = Math.floor(pz - h); z <= Math.floor(pz + h); z++) {
-        for (let x = Math.floor(px - h); x <= Math.floor(px + h); x++) if (this.world.getBlock(x, y, z) === id) return true;
+        for (let x = Math.floor(px - h); x <= Math.floor(px + h); x++) if (test(this.world.getBlock(x, y, z))) return true;
+      }
+    }
+    return false;
+  }
+
+  // Does the body's box overlap a lava cell (contact damage)?
+  touchingLava() {
+    const [px, py, pz] = this.pos, h = this.half;
+    for (let y = Math.floor(py); y <= Math.floor(py + this.height - 1e-7); y++) {
+      for (let z = Math.floor(pz - h); z <= Math.floor(pz + h - 1e-7); z++) {
+        for (let x = Math.floor(px - h); x <= Math.floor(px + h - 1e-7); x++) if (isLava(this.world.getBlock(x, y, z))) return true;
       }
     }
     return false;
@@ -124,7 +141,9 @@ export class Body {
 
   updateWater() {
     const [px, py, pz] = this.pos;
-    this.inWater = isWater(this.world.getBlock(Math.floor(px), Math.floor(py + 0.4), Math.floor(pz)));
+    const id = this.world.getBlock(Math.floor(px), Math.floor(py + 0.4), Math.floor(pz));
+    this.inWater = isFluid(id);
+    this.inLava = isLava(id);
   }
 
   groundBlock() {
@@ -154,7 +173,7 @@ export class Body {
   }
 }
 
-// Voxel DDA raycast against targetable blocks (anything but air and water). Returns
+// Voxel DDA raycast against targetable blocks (anything but air, water and lava). Returns
 // { hit: [x, y, z], normal, id, t, point } (point: where the ray meets the block), plus `box`
 // for a block smaller than a cube (the box hit), or null.
 export function raycast(world, origin, dir, maxDist) {
@@ -170,7 +189,7 @@ export function raycast(world, origin, dir, maxDist) {
   let t = 0;
   while (t <= maxDist) {
     const id = world.getBlock(x, y, z);
-    if (id !== B.AIR && !isWater(id) && BLOCKS[id].hardness !== undefined) {
+    if (id !== B.AIR && !isFluid(id) && BLOCKS[id].hardness !== undefined) {
       const boxes = BOXES[id];
       if (!boxes) return { hit: [x, y, z], normal, id, t, point: at(origin, dir, t) };
       // A smaller block (slab, stairs, torch, plant): the ray has to hit one of its boxes, else it
