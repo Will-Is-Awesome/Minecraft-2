@@ -85,6 +85,7 @@ export class EntityManager {
     this.spawnTimer = 0;
     this.onPickup = null;   // (id, count, dur) -> leftover
     this.onPlayerHit = null;
+    this.onMobKilled = null; // (type): a creature the player killed (through hurtMob)
   }
 
   spawnItem(id, count, x, y, z, dur) {
@@ -139,10 +140,11 @@ export class EntityManager {
     m.vel[1] = 5;
     m.fleeTime = 5;
     this.audio.play(m.def.hostile ? 'hollowHurt' : 'buckHurt', { pos: m.pos });
-    if (m.health <= 0) this.killMob(m);
+    if (m.health <= 0) this.killMob(m, true);
   }
 
-  killMob(m) {
+  /** Remove a creature with its drops; byPlayer: it died of hurtMob (onMobKilled hears of it). */
+  killMob(m, byPlayer = false) {
     this.mobs.splice(this.mobs.indexOf(m), 1);
     const [x, y, z] = m.pos;
     if (m.type === 'buck') {
@@ -154,6 +156,7 @@ export class EntityManager {
       if (Math.random() < 0.3) this.spawnItem(I.COAL, 1, x, y + 0.8, z);
     }
     for (let i = 0; i < 3; i++) this.spawnParticles(m.type === 'buck' ? B.DIRT : B.COAL_ORE, x - 0.5, y + i * 0.5, z - 0.5, 6);
+    if (byPlayer && this.onMobKilled) this.onMobKilled(m.type);
   }
 
   update(dt, ctx) {

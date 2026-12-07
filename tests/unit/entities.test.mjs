@@ -53,3 +53,22 @@ test('a Bramblebuck drops 1 or 2 Hide as well as its meat', async () => {
   assert.deepEqual([...seen].sort(), [1, 2]);
   assert.equal(em.mobs.length, 0);
 });
+
+test('onMobKilled: hurtMob that kills reports the type once; killMob alone does not', () => {
+  const world = { getLight: () => ({ sky: 15, block: 0 }), getBlock: () => B.AIR };
+  const em = new EntityManager(world, null, { play() {} });
+  const got = [];
+  em.onMobKilled = (type) => got.push(type);
+  const mk = () => ({ type: 'hollow', def: { hostile: true }, pos: [0, 70, 0], vel: [0, 0, 0], health: 5 });
+  const m = mk();
+  em.mobs.push(m);
+  em.hurtMob(m, 3, [1, 70, 0]);
+  assert.deepEqual(got, []);
+  em.hurtMob(m, 3, [1, 70, 0]);
+  assert.deepEqual(got, ['hollow']);
+  const m2 = mk();
+  em.mobs.push(m2);
+  em.killMob(m2);
+  assert.deepEqual(got, ['hollow']);
+  assert.equal(em.mobs.length, 0);
+});

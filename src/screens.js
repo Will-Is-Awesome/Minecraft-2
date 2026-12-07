@@ -19,6 +19,8 @@ export class CraftGrid {
     // The recipe last laid out from the recipe book. It wins while the cells still match it, so a
     // mod recipe that shares a layout with an earlier recipe can still be made.
     this.chosen = null;
+    /** Called by take() with each output stack crafted (achievements). */
+    this.onCraft = null;
   }
 
   /** The recipe the cells make now and its output [id, count], or null. */
@@ -39,7 +41,9 @@ export class CraftGrid {
       if (c.count <= 0) this.cells[i] = null;
     });
     if (this.isEmpty()) this.chosen = null;
-    return makeStack(res.out[0], res.out[1]);
+    const out = makeStack(res.out[0], res.out[1]);
+    if (this.onCraft) this.onCraft(out);
+    return out;
   }
 
   /** Craft while the cells make the same recipe and its output fits in inv; returns how many times. */
@@ -263,16 +267,26 @@ export const chestSlots = (c) => slotRefs(c.slots);
 
 /**
  * A furnace's slots as refs: the input takes anything (a different item starts the cooking
- * over), the fuel only fuels, and the output only gives.
+ * over), the fuel only fuels, and the output only gives. onTake(id, taken) hears of every take
+ * from the output: the id it held and how many went.
  */
-export function furnaceSlots(f) {
+export function furnaceSlots(f, onTake = null) {
   return {
     input: {
       get: () => f.input,
       set: (s) => { if (!s || !f.input || s.id !== f.input.id) f.cook = 0; f.input = s; },
     },
     fuel: { get: () => f.fuel, set: (s) => { f.fuel = s; }, accepts: (s) => fuelTime(s.id) > 0 },
-    output: { takeOnly: true, get: () => f.output, set: (s) => { f.output = s; } },
+    output: {
+      takeOnly: true,
+      get: () => f.output,
+      set: (s) => {
+        const had = f.output;
+        f.output = s;
+        const taken = had ? had.count - (s ? s.count : 0) : 0;
+        if (onTake && taken > 0) onTake(had.id, taken);
+      },
+    },
   };
 }
 

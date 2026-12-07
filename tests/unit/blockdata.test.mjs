@@ -594,3 +594,35 @@ test('a lava bucket whose container is not a real item burns like any fuel', () 
     ITEMS[I.LAVA_BUCKET].returns = was;
   }
 });
+
+test('furnaceSlots(f, onTake): taking from the output reports the id and how many were taken', () => {
+  const calls = [];
+  const f = furnace({ output: { id: I.IRON_INGOT, count: 5 } });
+  const slots = screens.furnaceSlots(f, (id, n) => calls.push([id, n]));
+  let cur = screens.clickSlot(slots.output, null, false);
+  assert.deepEqual(cur, { id: I.IRON_INGOT, count: 5 });
+  assert.deepEqual(calls, [[I.IRON_INGOT, 5]]);
+  calls.length = 0;
+  // A right-click takes the whole output too (it only gives whole stacks); any take that leaves
+  // some behind reports what went.
+  f.output = { id: I.IRON_INGOT, count: 5 };
+  cur = screens.clickSlot(slots.output, null, true);
+  assert.deepEqual(cur, { id: I.IRON_INGOT, count: 5 });
+  assert.deepEqual(calls, [[I.IRON_INGOT, 5]]);
+  calls.length = 0;
+  f.output = { id: I.IRON_INGOT, count: 5 };
+  slots.output.set({ id: I.IRON_INGOT, count: 2 });
+  assert.deepEqual(calls, [[I.IRON_INGOT, 3]]);
+  calls.length = 0;
+  slots.output.set({ id: I.IRON_INGOT, count: 4 }); // the furnace adding to it is not a take
+  assert.deepEqual(calls, []);
+  // Putting something in: the output only gives.
+  f.output = null;
+  screens.clickSlot(slots.output, { id: I.IRON_INGOT, count: 2 }, false);
+  screens.clickSlot(slots.output, { id: I.IRON_INGOT, count: 2 }, true);
+  assert.equal(f.output, null);
+  assert.deepEqual(calls, []);
+  // Without onTake nothing is called and taking still works.
+  f.output = { id: I.IRON_INGOT, count: 1 };
+  assert.deepEqual(screens.clickSlot(screens.furnaceSlots(f).output, null, false), { id: I.IRON_INGOT, count: 1 });
+});
