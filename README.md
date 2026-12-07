@@ -51,6 +51,8 @@ Snapshot 4 (`2.5.0-snapshot.4`) brings crafting and smelting. The inventory has 
 
 Snapshot 5 (`2.5.0-snapshot.5`) brings farming, armor, doors and buckets. Hoes (in every tool tier) turn grass or dirt into farmland: right-click it, or aim at tall grass, a flower or a wild crop on top and the hoe clears it first. Farmland is wet within 4 blocks of water (at its level or one above), and a crop needs light 9 to grow: on wet farmland a crop is ripe in about 6 minutes, on dry farmland in about 17. Jumping on farmland, or landing on it from a fall, turns it back to dirt, and a crop whose farmland goes pops off. Six crops show their stages as they grow: Wheat, Carrot, Potato, Tomato, Flax and Pumpkin. Their wild forms grow in the world, wheat in plains, meadows, savannas and highland steppes, carrots in forests, birch forests and taiga, potatoes in tundra, mountains, shrubland and highland steppes, tomatoes in savannas, shrubland and rainforests, flax in plains, birch forests and meadows, and pumpkins in plains, forests and Amber Woods; tall grass now and then drops Wheat Seeds. A ripe crop gives its harvest and seeds back. Bread (three wheat at a crafting table), Baked Potato and Roasted Carrot (smelted), Tomato Soup (in a bowl you get back) and Pumpkin Pie are the new foods. Bramblebucks drop Hide, which crafts into Leather. Armor comes in six sets, Leather (leather stitched with Flax Fibre), Copper, Bronze, Iron, Skyglass and Emberforged, worn in four slots beside the inventory, with shields shown above the hearts. Each point takes 4% off hits from mobs, falls, lava and cactus, from 24% for a full leather set to 80% for a full emberforged one; it does nothing against drowning, starving, the void or damage from mods. Pieces wear with each hit they soften and break when worn out. Doors in the eight woods and iron are two blocks tall: right-click to open or close one (the hinge is set by where you place it, and two side by side make a pair); a door, or a trapdoor, never closes on you. Trapdoors in the eight woods sit in the top or bottom half of a block and open against their side. Ladders hang on a wall: you climb them, hold still on them while sneaking and slide down without fall damage. An open trapdoor straight above a ladder is climbed too, so a roof hatch over a ladder takes you onto the roof. The Iron Bucket (three ingots) picks up a water or lava source and pours it back somewhere else, and bucket water wets farmland like any other. A Lava Bucket is the longest-burning fuel, 800 s, and the furnace hands the empty bucket back. Saplings now keep how far they have grown when the world is saved. Worlds from snapshots 1 to 4 open, and terrain regenerated from the seed gains wild crops. The mod API is still 1.2: mods' `useItem` handlers run first and `preventDefault()` stops tilling, planting, doors and buckets, and pouring a bucket sends `blockPlaced`.
 
+Snapshot 6 (`2.5.0-snapshot.6`) brings achievements: 50 of them in six groups (Getting Started, Mining and Smelting, Exploring, Building, Farming and Cooking, Survival), earned by breaking and placing blocks, crafting, taking things out of a furnace, harvesting ripe crops, wearing armor, defeating creatures, visiting biomes, climbing high or going deep, and travelling a long way. Three are hidden until you earn them. They are earned per world and only in Survival; what a world earned stays earned if you switch it to Creative, and items you took in Creative count once you are back in Survival. Each one shows a toast at the top of the screen with a short chime. Press J, or choose **Achievements** in the pause menu, to see this world's progress and the hints for the rest; one earned in another world is tagged "earned elsewhere". The title screen's **Achievements** shows the installation's record: everything earned in any world, with the world and the date it was first earned, and the total. The record survives deleting a world. The desktop app keeps it in `achievements.json` in its data folder; a browser keeps it in its storage. Worlds from snapshots 1 to 5 open, and what they carry and wear counts when they are first opened. Five fixes from the snapshot 5 review: a ladder is climbed only from its own column, sneaking on a ladder at floor level no longer slides you off an edge, a fuel whose container is not a real item burns without leaving a bad item behind, a bucket press that does nothing is not spent, and a hoe tills through a mod's plants. The mod API is still 1.2; achievements for mods arrive with API 1.3.
+
 ## Mods
 
 Since 2.2.0 the desktop game loads mods (mod API **1.0**). Mods can add blocks (with PNG or colour textures, light, tools and drops), items (food and tools), crafting recipes and ore veins. They can do this with a JSON file, with JavaScript, or both. Scripted mods also get events (`ready`, `tick`, `blockBroken`, `blockPlaced`). Mod blocks and items keep stable ids per installation, so saves survive mod changes.
@@ -125,6 +127,7 @@ New worlds start you on dry ground, never on a sky island. If there is no land n
 - 36-slot inventory with stacking, a 2×2 crafting grid and a recipe book of the recipes you have discovered; a crafting table for 3×3 recipes, a furnace that smelts with any fuel and chests that keep their contents: tools in seven tiers, smelted metals, torches, glass, bricks, cooked food and more
 - Tools wear out; eat by holding right-click
 - Keep-inventory on death
+- 50 achievements in six groups, earned per world in Survival, with a toast and a chime, a screen in the pause menu (J) and the installation's record on the title screen
 
 **Creatures**
 - Bramblebuck: a passive antlered grazer that wanders, flees when hit and drops venison and hide
@@ -141,7 +144,7 @@ New worlds start you on dry ground, never on a sky island. If there is no land n
   - **Interface**: UI scale (auto or 75–200%), FPS and coordinates display, crosshair, damage flash
   - **Game**: name, game mode and difficulty of the current world
 - Sprint FOV boost, view bobbing, sneaking that stops you walking off edges
-- A title screen with **Singleplayer**, **Settings** and (in the desktop app) **Quit game**. Singleplayer lists your saved worlds, each with its own name: play, rename or delete them, or create a new one. **Save and quit to title** in the pause menu goes back there
+- A title screen with **Singleplayer**, **Achievements**, **Settings** and (in the desktop app) **Quit game**. Singleplayer lists your saved worlds, each with its own name: play, rename or delete them, or create a new one. **Save and quit to title** in the pause menu goes back there
 - Automatic saving (world edits, inventory, stats, time and weather). The desktop app keeps each world in its own file in its data folder (`worlds/`); a browser keeps them in its storage, which holds a few MB per site
 
 ## Controls
@@ -158,13 +161,14 @@ Default keys; all except the mouse, 1–9 and Esc can be changed in Settings →
 | Right click | Place block / plant seeds / till with a hoe / open a crafting table, furnace or chest / open or close a door or trapdoor / fill or empty a bucket / eat (hold) |
 | Shift + right click | Place a block against a crafting table, furnace, chest, door or trapdoor |
 | E | Inventory and crafting |
+| J | Achievements (this world's progress) |
 | Q / Ctrl+Q | Drop one / drop stack |
 | 1–9, mouse wheel | Select hotbar slot |
 | Middle click | Pick block |
 | F or Space ×2 | Toggle flying (creative) |
 | F1 | Hide the HUD |
 | F3 | Debug info |
-| Esc | Pause menu (Resume, Settings, Save and quit) |
+| Esc | Pause menu (Resume, Settings, Achievements, Save and quit) |
 
 ## Code layout
 
@@ -189,6 +193,9 @@ Default keys; all except the mouse, 1–9 and Esc can be changed in Settings →
 | `src/armor.js` | Armor points, how much of a hit armor takes, and wear |
 | `src/doors.js` | Door, trapdoor and ladder placement, opening and closing, and whether a door stands |
 | `src/buckets.js` | Scooping and pouring water and lava with buckets |
+| `src/achievements.js` | The 50 achievements, the rules that earn them, a world's progress and the rows the screens show |
+| `src/achievement-record.js` | The installation's record of achievements earned in any world |
+| `src/achievements-ui.js` | The Achievements screens in the pause menu and on the title screen |
 | `src/weather.js` | Weather cycle, lightning, rain and snow |
 | `src/audio.js` | Synthesized sound effects and music |
 | `src/ui.js` | HUD, the inventory and recipe book, and the table, furnace and chest screens |
@@ -198,6 +205,7 @@ Default keys; all except the mouse, 1–9 and Esc can be changed in Settings →
 | `src/noise.js` | Seeded RNG, hashing and simplex noise |
 | `desktop/main.js` | Electron entry point for the desktop app; serves mod files |
 | `desktop/launch-args.js` | Parses the launcher's arguments and mod list |
+| `desktop/achievements-file.js` | Reads and writes `achievements.json` in the desktop app's data folder |
 | `desktop/preload.js` | Exposes launcher info to the game (`window.blockhavenHost`) |
 | `desktop/launcher-release.mjs` | Publishes desktop builds as launcher versions (`releases/`) |
 | `releases/` | The launcher's version list (builds are on GitHub Releases) |

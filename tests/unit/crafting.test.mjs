@@ -435,3 +435,58 @@ test('a crafted or added armor piece comes at full durability; a worn one keeps 
   inv.add(I.HELMET_SKY, 1, 5);
   assert.deepEqual(inv.slots.filter(Boolean)[2], { id: I.HELMET_SKY, count: 1, dur: 5 });
 });
+
+// ---------- achievement hooks (section 6, task 4) ----------
+
+test('onCraft: called with the output stack by take(), once per set by takeAll, never for no match', () => {
+  const g = new CraftGrid(2);
+  const got = [];
+  g.onCraft = (s) => got.push(s);
+  g.cells[0] = { id: P, count: 1 };
+  g.cells[2] = { id: P, count: 1 };
+  const s = g.take();
+  assert.deepEqual(got, [s]);
+  assert.deepEqual(s, { id: S, count: 4 });
+  got.length = 0;
+  g.cells[0] = { id: P, count: 3 };
+  g.cells[2] = { id: P, count: 3 };
+  assert.equal(g.takeAll(new Inventory()), 3);
+  assert.equal(got.length, 3);
+  assert.ok(got.every((x) => x.id === S && x.count === 4));
+  got.length = 0;
+  g.cells[0] = { id: I.STICK, count: 1 };
+  assert.equal(g.take(), null);
+  assert.equal(g.takeAll(new Inventory()), 0);
+  assert.deepEqual(got, []);
+});
+
+test('onHeld: add when something went in, not when nothing fitted; useUp with the bowl; noteHeld for each held id', () => {
+  const inv = new Inventory();
+  const got = [];
+  inv.onHeld = (id) => got.push(id);
+  inv.add(B.DIRT, 3);
+  assert.deepEqual(got, [B.DIRT]);
+  got.length = 0;
+  const full = new Inventory();
+  fillWith(full, B.STONE);
+  full.onHeld = (id) => got.push(id);
+  assert.equal(full.add(B.DIRT, 1), 1);
+  assert.deepEqual(got, []);
+  inv.slots[5] = { id: I.TOMATO_SOUP, count: 1 };
+  inv.useUp(5);
+  assert.deepEqual(got, [I.BOWL]);
+  got.length = 0;
+  inv.slots[6] = { id: I.TOMATO_SOUP, count: 2 };
+  inv.useUp(6);
+  assert.deepEqual(got, [I.BOWL]);
+  got.length = 0;
+  inv.noteHeld();
+  assert.deepEqual(new Set(got), new Set([B.DIRT, I.BOWL, I.TOMATO_SOUP]));
+  assert.equal(got.length, inv.slots.filter(Boolean).length);
+});
+
+test('onHeld is not set while the constructor notes what a save held', () => {
+  const inv = new Inventory([{ id: B.DIRT, count: 1 }]);
+  assert.equal(inv.onHeld, null);
+  assert.ok(inv.seen.has(B.DIRT));
+});

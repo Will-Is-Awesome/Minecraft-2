@@ -1,7 +1,7 @@
 // Crafting recipes as grid patterns, the grid matcher, smelting and fuels.
 // Loaded after items.js (it imports from it); items.js does not import this module.
 import { B, BLOCKS, BLOCK_KEYS } from './blocks.js';
-import { I, ITEMS, matches } from './items.js';
+import { I, ITEMS, matches, isKnownItem } from './items.js';
 import { STONES, WOODS, COLOURS, STORAGE, SMELTING, TIERS, GOLD_TOOLS, TOOL_TYPES, ARMOR_SETS, toolKey, planksKey, armorKey } from './content.js';
 
 // ---------- ingredients ----------
@@ -248,5 +248,12 @@ FUELS.set(I.STICK, 2);
 FUELS.set(I.LAVA_BUCKET, 800);
 /** Seconds an item burns for; 0 when it is not a fuel. */
 export const fuelTime = (id) => FUELS.get(id) || 0;
-/** What a fuel leaves behind in the fuel slot once lit (the item's `returns`: a Lava Bucket's bucket), or null. */
-export const fuelReturn = (id) => ITEMS[id]?.returns ?? null;
+/**
+ * What a fuel leaves behind in the fuel slot once lit (the item's `returns`: a Lava Bucket's
+ * bucket), or null; null too when `returns` is not a known item (a mod's mistake), so the furnace
+ * never puts an unknown id in its fuel slot.
+ */
+export const fuelReturn = (id) => {
+  const back = ITEMS[id]?.returns;
+  return back !== undefined && back !== null && isKnownItem(back) ? back : null;
+};

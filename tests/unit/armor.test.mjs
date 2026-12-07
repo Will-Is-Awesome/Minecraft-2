@@ -281,3 +281,11 @@ test('quickMove from the inventory, armor slots first: a helmet goes on, or into
   assert.equal(inv.armor[0], null);
   assert.equal(inv.slots[9]?.id, I.HELMET_IRON);
 });
+
+test('noteHeld calls onHeld for worn pieces', () => {
+  const inv = new Inventory([], [], [makeStack(piece(0, 'IRON'), 1), null, null, makeStack(piece(3, 'LEATHER'), 1)]);
+  const got = [];
+  inv.onHeld = (id) => got.push(id);
+  inv.noteHeld();
+  assert.deepEqual(got, [piece(0, 'IRON'), piece(3, 'LEATHER')]);
+});

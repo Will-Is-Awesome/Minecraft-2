@@ -31,6 +31,7 @@
       <p class="tag" id="world-info"></p>
       <button id="play" class="primary" disabled>Generating world…</button>
       <button id="open-settings" class="secondary">Settings</button>
+      <button id="open-achievements" class="secondary">Achievements</button>
       <button id="save-quit" class="secondary">Save and quit to title</button>
       <p class="seed" id="mods-info" hidden></p>
       <div class="controls" id="controls-help"></div>
@@ -42,6 +43,12 @@
       <div id="settings-screen"></div>
       <button class="secondary back">Done</button>
     </div>
+
+    <div class="panel achievements" id="ach-panel" hidden>
+      <h2>Achievements</h2>
+      <div id="ach-screen"></div>
+      <button class="secondary back">Back</button>
+    </div>
   </div>
 
   <!-- The title screen, shown before any world is loaded (src/title.js). -->
@@ -52,6 +59,7 @@
       <p class="title-tag">An endless world of stone, timber and weather.</p>
       <div class="title-buttons">
         <button id="t-single" class="primary">Singleplayer</button>
+        <button id="t-achievements" class="secondary">Achievements</button>
         <button id="t-open-settings" class="secondary">Settings</button>
         <button id="t-quit" class="secondary" hidden>Quit game</button>
       </div>
@@ -134,6 +142,12 @@
       <div id="t-settings-screen"></div>
       <button class="secondary back" data-back="t-main">Done</button>
     </div>
+
+    <div class="panel achievements" id="t-ach" hidden>
+      <h2>Achievements</h2>
+      <div id="t-ach-screen"></div>
+      <button class="secondary back" data-back="t-main">Back</button>
+    </div>
   </div>
 
   <div id="inventory" class="overlay" hidden>
@@ -202,6 +216,7 @@
     </div>
   </div>
   <div id="cursor-item"></div>
+  <div id="ach-toast" hidden><small>Achievement earned</small><b></b></div>
 
   <div id="death" class="overlay" hidden>
     <div class="panel">

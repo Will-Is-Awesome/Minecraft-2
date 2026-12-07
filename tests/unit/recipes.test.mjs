@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { B } from '../../src/blocks.js';
-import { I } from '../../src/items.js';
+import { I, ITEMS } from '../../src/items.js';
 import { TIERS, GOLD_TOOLS, TOOL_TYPES, toolKey } from '../../src/content.js';
 import {
   RECIPES, recipeSize, needsTable, isBulk, matchGrid, SMELTS, smeltResult, FUELS, fuelTime, fuelReturn, SMELT_SECONDS,
@@ -239,7 +239,6 @@ test('foods: potatoes bake and carrots roast', () => {
 // ---------- armor (section 5, task 3) ----------
 
 test('armor: all 24 pieces match their pattern and nothing else does; a crafted piece has full durability', async () => {
-  const { ITEMS } = await import('../../src/items.js');
   const { ARMOR_SETS, ARMOR_PIECES } = await import('../../src/content.js');
   const { recipeMatches } = await import('../../src/recipes.js');
   const { CraftGrid } = await import('../../src/screens.js');
@@ -361,4 +360,15 @@ test('buckets: three iron ingots in a V make one; the Bowl keeps its planks; a l
   assert.equal(fuelReturn(B.COAL_BLOCK), null);
   assert.deepEqual([I.BUCKET, I.WATER_BUCKET, I.LAVA_BUCKET].map(stackLimit), [16, 1, 1]);
   assert.deepEqual([I.BUCKET, I.WATER_BUCKET, I.LAVA_BUCKET], [363, 364, 365]);
+});
+
+test('a fuel\'s container must be a real item', () => {
+  const was = ITEMS[I.LAVA_BUCKET].returns;
+  try {
+    ITEMS[I.LAVA_BUCKET].returns = 99999;
+    assert.equal(fuelReturn(I.LAVA_BUCKET), null);
+  } finally {
+    ITEMS[I.LAVA_BUCKET].returns = was;
+  }
+  assert.equal(fuelReturn(I.LAVA_BUCKET), I.BUCKET);
 });

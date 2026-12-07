@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const { parseLaunchArgs, readModsManifest } = require('./launch-args');
+const { readAchievements, writeAchievements } = require('./achievements-file');
 
 const ROOT = path.join(__dirname, '..');
 const pkg = require('../package.json');
@@ -75,6 +76,14 @@ ipcMain.on('blockhaven:world-delete', (event, id) => {
   const file = worldFile(id);
   try { if (file) fs.rmSync(file, { force: true }); } catch { /* already gone */ }
   event.returnValue = null;
+});
+// The achievements record for the whole installation, <userData>/achievements.json (see
+// src/achievement-record.js). Synchronous, as the world files are.
+ipcMain.on('blockhaven:achievements-read', (event) => {
+  event.returnValue = readAchievements(app.getPath('userData'));
+});
+ipcMain.on('blockhaven:achievements-write', (event, text) => {
+  event.returnValue = writeAchievements(app.getPath('userData'), text);
 });
 ipcMain.on('blockhaven:is-fullscreen', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);

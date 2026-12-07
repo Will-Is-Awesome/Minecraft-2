@@ -1,6 +1,6 @@
 // Exposes what the launcher passed (player name, mods, ...) to the game as window.blockhavenHost,
-// plus the window settings the desktop app keeps for the game (fullscreen)
-// and its world save files.
+// plus the window settings the desktop app keeps for the game (fullscreen),
+// its world save files and the achievements record.
 const { contextBridge, ipcRenderer } = require('electron');
 
 const info = ipcRenderer.sendSync('blockhaven:host-info');
@@ -14,5 +14,10 @@ contextBridge.exposeInMainWorld('blockhavenHost', {
     read: (id) => ipcRenderer.sendSync('blockhaven:world-read', id),
     write: (id, text) => ipcRenderer.sendSync('blockhaven:world-write', id, text),
     remove: (id) => ipcRenderer.sendSync('blockhaven:world-delete', id),
+  },
+  // The achievements record for the whole installation (see src/achievement-record.js).
+  achievementsFile: {
+    read: () => ipcRenderer.sendSync('blockhaven:achievements-read'),
+    write: (text) => ipcRenderer.sendSync('blockhaven:achievements-write', text),
   },
 });

@@ -97,6 +97,63 @@ test('sneaking holds still; letting go slides down at 3 blocks a second and does
   assert.equal(p.health, 20);
 });
 
+test('a body beside a ladder does not climb', () => {
+  const w = flatWorld();
+  wallWithLadder(w, 8, 5);
+  const p = new Player(w);
+  p.pos = [6.8, Y, Z + 0.5]; // the body reaches 0.1 into the ladder's cell; its centre is in the next
+  p.yaw = -Math.PI / 2;
+  let top = p.pos[1];
+  for (let t = 0; t < 2; t += DT) {
+    p.update(DT, input({ jump: true }));
+    w.tick(DT);
+    assert.equal(p.onLadder, false, `at ${p.pos}`);
+    top = Math.max(top, p.pos[1]);
+  }
+  // A plain jump peaks at 1.33 at 60 steps a second: no higher than that.
+  assert.ok(top <= Y + 1.35, `rose to ${top}`);
+});
+
+test('sneaking on the floor of a ladder cell stays on the ground', () => {
+  const w = flatWorld();
+  wallWithLadder(w, 8, 5);
+  const p = climber(w, 8);
+  run(p, w, 0.2, input()); // standing
+  assert.ok(p.onGround, 'standing');
+  for (let t = 0; t < 0.5; t += DT) {
+    p.update(DT, input({ down: true }));
+    w.tick(DT);
+    assert.equal(p.onLadder, true);
+    assert.equal(p.onGround, true, `on the ground at ${t}`);
+    assert.ok(Math.abs(p.pos[1] - Y) < 0.01, `feet at ${p.pos[1]}`);
+  }
+});
+
+test('sneaking does not walk off an edge inside a ladder cell', () => {
+  const w = flatWorld();
+  wallWithLadder(w, 8, 5);
+  // A pit 3 deep south of the ladder's cell.
+  for (let x = 6; x <= 8; x++) for (let y = G - 2; y <= G; y++) w.setBlock(x, y, Z + 1, B.AIR);
+  const p = climber(w, 8);
+  run(p, w, 0.2, input());
+  p.yaw = Math.PI; // facing south (+z)
+  run(p, w, 2, input({ forward: true, down: true }));
+  assert.ok(p.pos[2] < Z + 1.3, `over the floor: ${p.pos}`);
+  assert.ok(Math.abs(p.pos[1] - Y) < 0.01, `feet at ${p.pos[1]}`);
+});
+
+test('sneaking half way up still holds still', () => {
+  const w = flatWorld();
+  wallWithLadder(w, 8, 8);
+  const p = climber(w, 8);
+  run(p, w, 5, input({ forward: true }), () => p.pos[1] >= Y + 2);
+  assert.ok(p.pos[1] >= Y + 2, `climbed: ${p.pos[1]}`);
+  const y0 = p.pos[1];
+  run(p, w, 1, input({ down: true }));
+  assert.ok(Math.abs(p.pos[1] - y0) < 0.01, `held at ${p.pos[1]}, from ${y0}`);
+  assert.equal(p.onLadder, true);
+});
+
 test('no ladder, no climb', () => {
   const w = flatWorld();
   wallWithLadder(w, 8, 5, false);

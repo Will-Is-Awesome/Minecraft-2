@@ -1,17 +1,19 @@
 // The title screen, shown when the game starts: Singleplayer (pick, create, rename or delete
-// a world), Settings and, in the desktop app, Quit. No world is loaded until one is picked;
+// a world), Achievements, Settings and, in the desktop app, Quit. No world is loaded until one is picked;
 // boot.js then starts the game in it (main.js plays the current world, see worlds.js).
 import * as worlds from './worlds.js';
 import { loadSettings, saveSettings } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 import { liveSettings, onFullscreenChange, applyUiScale } from './window-settings.js';
 import { loadedMods } from './modding.js';
+import { readRecord } from './achievement-record.js';
+import { renderAchievements } from './achievements-ui.js';
 import { WORLD_TYPES, DEFAULT_GEN, GEN_RANGES, normalizeGen, genLabel } from './gensettings.js';
 import { SURFACE_BIOME_KEYS, BIOME_KEYS, BIOME_NAMES } from './biomes.js';
 
 const $ = (id) => document.getElementById(id);
 const host = window.blockhavenHost || null;
-const PANELS = ['t-main', 't-worlds', 't-newworld', 't-settings'];
+const PANELS = ['t-main', 't-worlds', 't-newworld', 't-settings', 't-ach'];
 
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
@@ -79,6 +81,11 @@ export function showTitle() {
     $('t-single').disabled = false;
     $('t-single').addEventListener('click', () => { renderWorldList(); show('t-worlds'); });
     $('t-open-settings').addEventListener('click', () => { settingsScreen.refresh(); show('t-settings'); });
+    // The installation's record: what was earned in any world, and where first.
+    $('t-achievements').addEventListener('click', () => {
+      renderAchievements($('t-ach-screen'), { record: readRecord(), tracker: null });
+      show('t-ach');
+    });
     if (host) {
       $('t-quit').hidden = false;
       $('t-quit').addEventListener('click', () => window.close());

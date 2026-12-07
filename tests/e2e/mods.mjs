@@ -276,6 +276,49 @@ try {
   });
   check('Hearthside Kitchen\'s Wheat and Tomato and the vanilla ones are separate items that all exist',
     new Set(kitchen.ids).size === 4 && kitchen.ids.every((i) => typeof i === 'number') && kitchen.names.every(Boolean), JSON.stringify(kitchen));
+
+  // ---------- Achievements with every mod loaded (section 6) ----------
+  check('window.blockhaven.modApi is still 1.2.0', await g.page.evaluate(() => window.blockhaven.modApi) === '1.2.0');
+  // A vanilla hoe tills through the first cross-shaped mod plant set on grass.
+  const s6 = await g.page.evaluate(async () => {
+    const { B, BLOCKS } = await import('/src/blocks.js');
+    const { I } = await import('/src/items.js');
+    const { world, player, inv } = window.game;
+    const plantId = BLOCKS.findIndex((b) => b && b.mod && b.shape === 'cross');
+    if (plantId < 0) return { error: 'no cross-shaped mod block' };
+    const p = player.pos.map(Math.floor);
+    const q = [p[0] + 1, p[1] - 1, p[2] - 1];
+    world.setBlock(...q, B.GRASS);
+    world.setBlock(q[0], q[1] + 1, q[2], plantId);
+    const sel = window.game.ui.game.getSelected();
+    inv.slots[sel] = { id: I.HOE_STONE, count: 1, dur: 132 };
+    const used = window.game.useHeld({ hit: [q[0], q[1] + 1, q[2]], normal: [0, 1, 0], id: plantId, point: [q[0] + 0.5, q[1] + 1.5, q[2] + 0.5] });
+    const out = { plant: BLOCKS[plantId].key, used, ground: world.getBlock(...q) === B.FARMLAND, above: world.getBlock(q[0], q[1] + 1, q[2]) };
+    inv.slots[sel] = null;
+    return out;
+  }).catch((e) => ({ error: String(e) }));
+  check(`a vanilla hoe tills through a cross-shaped mod plant on grass (${s6.plant})`, s6.used === true && s6.ground === true && s6.above === 0, JSON.stringify(s6));
+  // Breaking a log in Survival earns First Timber, with its toast.
+  const timber = await g.page.evaluate(async () => {
+    const { B } = await import('/src/blocks.js');
+    const g = window.game, p = g.player.pos.map(Math.floor);
+    g.player.mode = 'survival';
+    const at = [p[0] + 2, p[1] + 1, p[2]];
+    g.world.setBlock(...at, B.LOG);
+    g.breakBlock({ hit: at, id: B.LOG, normal: [0, 1, 0] });
+    const el = document.getElementById('ach-toast');
+    return { earned: g.achievements.tracker.has('first_timber'), toast: !el.hidden && el.querySelector('b').textContent };
+  });
+  check('with every mod loaded, breaking a log earns First Timber with its toast', timber.earned && timber.toast === 'First Timber', JSON.stringify(timber));
+  // The in-world screen lists the game's 50 and no Mods heading (no mod adds achievements before API 1.3).
+  const panel = await g.page.evaluate(() => {
+    document.getElementById('menu').hidden = false;
+    document.getElementById('open-achievements').click();
+    const root = document.getElementById('ach-screen');
+    return { rows: root.querySelectorAll('.ach-row').length, h3: [...root.querySelectorAll('h3')].map((h) => h.textContent), count: root.querySelector('.ach-count')?.textContent };
+  });
+  check('with every mod loaded the in-world screen lists 50 achievements and no Mods heading', panel.rows === 50 && !panel.h3.includes('Mods') && panel.count === '1 of 50 in this world', JSON.stringify(panel));
+  await g.page.evaluate(() => document.querySelector('#ach-panel .back').click());
   check('no page errors', g.errors.length === 0, g.errors.slice(0, 4).join(' | '));
 } finally { await g.close(); }
 // A test mod asks api.world.biome() (and chunkGenerated's c.biome()) in Single Biome worlds.
@@ -284,7 +327,7 @@ try {
   fs.mkdirSync(path.join(dir, 'probe'));
   fs.writeFileSync(path.join(dir, 'probe', 'main.js'),
     `export default function (api) {
-  window.__probe = { fromChunk: new Set(), at: (x, z) => api.world.biome(x, z), events: [] };
+  window.__probe = { fromChunk: new Set(), at: (x, z) => api.world.biome(x, z), events: [], apiKeys: Object.keys(api), toast: (t) => api.ui.toast(t) };
   api.events.on('chunkGenerated', (c) => window.__probe.fromChunk.add(c.biome(c.x0 + 8, c.z0 + 8)));
   api.events.on('blockPlaced', (e) => window.__probe.events.push(['placed', e.x, e.y, e.z, e.id]));
   api.events.on('blockBroken', (e) => window.__probe.events.push(['broken', e.x, e.y, e.z, e.id]));
@@ -366,6 +409,23 @@ try {
           check(`pouring ${k} from a bucket sends mods one blockPlaced for the source; scooping it back sends nothing`,
             r.poured && JSON.stringify(r.placedEvents) === JSON.stringify(r.want) && r.scooped && r.back && r.scoopEvents === 0, JSON.stringify(r));
         }
+        // Achievements: the mod's api has no achievements key, and a mod's own toast still shows
+        // in #block-name while an achievement toast is up.
+        check('a mod\'s api has no achievements key', await page.evaluate(() => Array.isArray(window.__probe.apiKeys) && !window.__probe.apiKeys.includes('achievements')),
+          await page.evaluate(() => window.__probe.apiKeys.join(',')));
+        const both = await page.evaluate(async () => {
+          const { B } = await import('/src/blocks.js');
+          const g = window.game, p = g.player.pos.map(Math.floor);
+          g.player.mode = 'survival';
+          const at = [p[0] + 2, p[1] + 2, p[2]];
+          g.world.setBlock(...at, B.LOG);
+          g.breakBlock({ hit: at, id: B.LOG, normal: [0, 1, 0] });
+          window.__probe.toast('Hello from the probe');
+          const ach = document.getElementById('ach-toast'), name = document.getElementById('block-name');
+          const shown = (el) => !el.hidden && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().height > 0;
+          return { ach: shown(ach) && ach.querySelector('b').textContent, mod: name.textContent, modShown: shown(name) };
+        });
+        check('a mod\'s ui.toast shows in #block-name while an achievement toast is up', both.ach === 'First Timber' && both.mod === 'Hello from the probe' && both.modShown, JSON.stringify(both));
       }
       check(`Single Biome ${key}: no page errors`, pg.errors.length === 0, pg.errors.slice(0, 3).join(' | '));
     } finally { await pg.close(); }

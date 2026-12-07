@@ -214,6 +214,9 @@ export class Inventory {
     // Every item id ever held, for recipe discovery. Saved separately as save.seen.
     this.seen = new Set();
     if (Array.isArray(seen)) for (const id of seen) { if (isKnownItem(id)) this.seen.add(id); }
+    // Called with an item id whenever items of it go into the inventory, and for every held and
+    // worn stack in noteHeld() (achievements). Not set yet for the constructor's own noteHeld().
+    this.onHeld = null;
     this.noteHeld();
   }
 
@@ -223,7 +226,13 @@ export class Inventory {
   serializeArmor() { return this.armor.map((s) => (s ? { ...s } : null)); }
 
   /** Add everything the slots and the armor slots hold now to `seen`. */
-  noteHeld() { for (const s of [...this.slots, ...(this.armor || [])]) if (s) this.seen.add(s.id); }
+  noteHeld() {
+    for (const s of [...this.slots, ...(this.armor || [])]) {
+      if (!s) continue;
+      this.seen.add(s.id);
+      if (this.onHeld) this.onHeld(s.id);
+    }
+  }
 
   /** How many of an item would fit. */
   room(id) {
@@ -259,6 +268,12 @@ export class Inventory {
   }
 
   addTo(id, count, dur) {
+    const left = this.fit(id, count, dur);
+    if (left < count && this.onHeld) this.onHeld(id);
+    return left;
+  }
+
+  fit(id, count, dur) {
     const stack = itemDef(id).stack;
     if (stack > 1) {
       for (let pass = 0; pass < 2 && count > 0; pass++) {
@@ -325,6 +340,7 @@ export class Inventory {
     if (!this.slots[slot]) {
       this.slots[slot] = { id: back, count: 1 };
       this.seen.add(back);
+      if (this.onHeld) this.onHeld(back);
       return null;
     }
     const left = this.add(back, 1);

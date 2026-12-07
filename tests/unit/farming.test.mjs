@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { World, LIT } from '../../src/world.js';
-import { B, BLOCKS, blockDrops, flowId, wallTorchFacing } from '../../src/blocks.js';
+import { B, BLOCKS, blockDrops, flowId, wallTorchFacing, refreshBlockTables } from '../../src/blocks.js';
 import { I, pickItem } from '../../src/items.js';
 import { CROPS } from '../../src/content.js';
 import { scoop, pour } from '../../src/buckets.js';
@@ -105,6 +105,29 @@ test('a hoe tills through tall grass, flowers and wild crops only', () => {
   assert.equal(w.getBlock(X + 1, Y, Z), B.AIR);
   assert.equal(w.getBlock(X + 1, G, Z), B.FARMLAND);
   assert.deepEqual(out, [[X + 1, Y, Z, B.TALL_GRASS]]);
+});
+
+test('a hoe clears a mod\'s plant', () => {
+  const was = [BLOCKS[200], BLOCKS[201]];
+  try {
+    BLOCKS[200] = { ...BLOCKS[B.TALL_GRASS], name: 'Mod Grass', mod: 'test' };
+    BLOCKS[201] = { ...BLOCKS[B.STONE], mod: 'test' };
+    refreshBlockTables();
+    const w = flatWorld();
+    const out = broken(w);
+    w.setBlock(X, Y, Z, 200);
+    assert.equal(tillAt(w, X, G, Z), true);
+    assert.equal(w.getBlock(X, Y, Z), B.AIR);
+    assert.equal(w.getBlock(X, G, Z), B.FARMLAND);
+    assert.deepEqual(out, [[X, Y, Z, 200]]);
+    w.setBlock(X + 1, Y, Z, 201);
+    assert.equal(tillAt(w, X + 1, G, Z), false);
+    assert.equal(w.getBlock(X + 1, Y, Z), 201);
+    assert.equal(w.getBlock(X + 1, G, Z), B.GRASS);
+  } finally {
+    [BLOCKS[200], BLOCKS[201]] = was;
+    refreshBlockTables();
+  }
 });
 
 test('water within 4 blocks wets farmland', () => {

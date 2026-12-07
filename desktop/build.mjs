@@ -31,7 +31,9 @@ for (const [platform, arch] of targets) {
     icon: path.join(root, 'desktop', 'icons', 'icon'),
     appCategoryType: 'public.app-category.games',
     win32metadata: { ProductName: 'Blockhaven', FileDescription: 'Blockhaven', CompanyName: 'Blockhaven' },
-    ignore: [/^\/node_modules($|\/)/, /^\/dist($|\/)/, /^\/\.git($|\/)/, /^\/\.gitignore$/, /^\/\.github($|\/)/, /^\/releases($|\/)/, /^\/docs($|\/)/, /^\/tests($|\/)/, /^\/desktop\/build\.mjs$/],
+    // Working folders that are not part of the game (.superpowers, .claude) stay out of a build
+    // made from a working tree that has them.
+    ignore: [/^\/node_modules($|\/)/, /^\/\.superpowers($|\/)/, /^\/\.claude($|\/)/, /^\/dist($|\/)/, /^\/\.git($|\/)/, /^\/\.gitignore$/, /^\/\.github($|\/)/, /^\/releases($|\/)/, /^\/docs($|\/)/, /^\/tests($|\/)/, /^\/desktop\/build\.mjs$/],
   });
   if (!outDir) throw new Error(`Packaging failed for ${platform}-${arch}`);
   const zip = `${path.basename(outDir)}.zip`;
