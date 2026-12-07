@@ -349,8 +349,9 @@ const ui = new UI(atlas, {
   dropItem: (id, count, dur) => throwItem(id, count, dur),
   dropAtFeet: (id, count, dur) => dropAtFeet(id, count, dur),
   sound: (n) => audio.play(n),
-  crafted: (id, count) => track('craft', { id, count }),
-  smelted: (id, count) => track('smelt', { id, count }),
+  // Each take of a crafting result or of a furnace's output: mods hear of it (in any mode), then achievements.
+  crafted: (id, count) => { emitModEvent('craft', { id, count }); track('craft', { id, count }); },
+  smelted: (id, count) => { emitModEvent('smelt', { id, count }); track('smelt', { id, count }); },
   changed: () => trackArmor(),
 });
 // The crafting grid and cursor as saved: unknown items are dropped; a saved cursor stack, and what
@@ -993,6 +994,8 @@ function useBucket(b = raycast(world, player.eye(), player.look(), REACH)) {
   if (it.scoops) {
     const got = scoop(world, player.eye(), player.look(), REACH);
     if (!got) return false;
+    // Mods hear of the scooped source (in any mode): never as blockBroken, no fluid is broken as a block.
+    emitModEvent('bucketFilled', { x: got.x, y: got.y, z: got.z, id: ITEMS[got.filled].pours, item: got.filled });
     const pos = [got.x + 0.5, got.y + 0.5, got.z + 0.5];
     if (got.filled === I.LAVA_BUCKET) audio.play('place', { mat: 'stone', pos });
     else audio.play('splash', { pos });
@@ -1005,7 +1008,7 @@ function useBucket(b = raycast(world, player.eye(), player.look(), REACH)) {
     const p = pour(world, b, it.pours);
     if (!p) return false;
     // Mods hear of the poured source as of any placed block (water from the palette sends the same).
-    // Scooping sends nothing: no fluid is ever broken as a block, so mods never get blockBroken for one.
+    // Scooping sends bucketFilled instead of blockBroken: no fluid is ever broken as a block.
     emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: it.pours });
     track('place', { id: it.pours, y: p[1], top: WH - 1 });
     const pos = [p[0] + 0.5, p[1] + 0.5, p[2] + 0.5];

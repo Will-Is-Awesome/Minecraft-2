@@ -341,6 +341,9 @@ try {
   window.__probe.pick = api.items.register('pick', { name: 'Probe Pick', texture: '#778899', tool: { type: 'pickaxe', tier: 3 } });
   api.events.on('blockPlaced', (e) => window.__probe.events.push(['placed', e.x, e.y, e.z, e.id]));
   api.events.on('blockBroken', (e) => window.__probe.events.push(['broken', e.x, e.y, e.z, e.id]));
+  api.events.on('craft', (e) => window.__probe.events.push(['craft', e.id, e.count]));
+  api.events.on('smelt', (e) => window.__probe.events.push(['smelt', e.id, e.count]));
+  api.events.on('bucketFilled', (e) => window.__probe.events.push(['filled', e.x, e.y, e.z, e.id, e.item]));
   // An old-style bulk recipe: twelve items, more than a 3×3 grid holds.
   api.recipes.add({ output: ['cave_crystal', 1], inputs: [['dirt', 10], ['stone', 2]] });
 }\n`);
@@ -384,14 +387,40 @@ try {
           return { locked, id: B.CAVE_CRYSTAL, dirt: B.DIRT, stone: B.STONE };
         });
         await page.waitForFunction(() => window.game.ui.screen === 'table', null, { timeout: 10000 });
+        await page.evaluate(() => { window.__probe.events.length = 0; });
         await page.click(`#bs-recipes .recipe[data-out="${c.id}"]`);
         const got = await page.evaluate((c) => [c.id, c.dirt, c.stone].map((id) => window.game.inv.countOf(id)), c);
         check('a bulk mod recipe (12 items) is locked in the inventory and crafts from the table\'s book',
           c.locked && JSON.stringify(got) === JSON.stringify([1, 0, 0]), JSON.stringify({ locked: c.locked, got }));
-        // Buckets and mod events: pouring a source sends blockPlaced (as placing water from the
-        // palette does); scooping sends nothing (no fluid is ever broken as a block).
+        const crafts = await page.evaluate(() => window.__probe.events.map((e) => e.join()));
+        check('crafting it sends mods one craft event with the output and count 1', JSON.stringify(crafts) === JSON.stringify([['craft', c.id, 1].join()]), JSON.stringify(crafts));
         await page.keyboard.press('KeyE');
         await page.waitForFunction(() => window.game.ui.screen === null, null, { timeout: 10000 });
+        // Taking 3 ingots out of a furnace sends one smelt event with count 3. In Creative: the
+        // event is sent in any mode, and no achievement toast is left up for the check further down.
+        const fz = await page.evaluate(async () => {
+          const { B } = await import('/src/blocks.js');
+          const { I } = await import('/src/items.js');
+          const { world, player, inv } = window.game;
+          inv.slots.fill(null);
+          player.mode = 'creative';
+          const p = [Math.floor(player.pos[0]) - 1, Math.floor(player.pos[1]), Math.floor(player.pos[2])];
+          world.setBlock(...p, B.FURNACE);
+          world.dataAt(...p).output = { id: I.IRON_INGOT, count: 3 };
+          window.__probe.events.length = 0;
+          window.game.openBlock(...p);
+          return { ingot: I.IRON_INGOT };
+        });
+        await page.waitForFunction(() => window.game.ui.screen === 'furnace', null, { timeout: 10000 });
+        await page.click('#fu-out .slot');
+        const smelts = await page.evaluate(() => window.__probe.events.map((e) => e.join()));
+        check('taking 3 ingots from a furnace sends mods one smelt event with count 3', JSON.stringify(smelts) === JSON.stringify([['smelt', fz.ingot, 3].join()]), JSON.stringify(smelts));
+        await page.click('#bs-inv .slot:nth-child(1)');
+        // Buckets and mod events: pouring a source sends blockPlaced (as placing water from the
+        // palette does); scooping sends bucketFilled, never blockBroken (no fluid is ever broken as a block).
+        await page.keyboard.press('KeyE');
+        await page.waitForFunction(() => window.game.ui.screen === null, null, { timeout: 10000 });
+        await page.evaluate(() => { window.game.player.mode = 'survival'; });
         const bk = await page.evaluate(async () => {
           const { B } = await import('/src/blocks.js');
           const { I } = await import('/src/items.js');
@@ -415,15 +444,16 @@ try {
             player.yaw = Math.atan2(-dd[0], -dd[2]); player.pitch = Math.asin(dd[1] / Math.hypot(...dd));
             ev.length = 0;
             const scooped = window.game.useHeld({ hit: q, normal: [0, 1, 0], id: B.STONE, point: [q[0] + 0.5, q[1] + 1, q[2] + 0.5] });
-            out[fluid === B.WATER ? 'water' : 'lava'] = { poured, placedEvents, want: [['placed', q[0], q[1] + 1, q[2], fluid].join()], scooped, scoopEvents: ev.length, back: inv.slots[sel]?.id === full };
+            out[fluid === B.WATER ? 'water' : 'lava'] = { poured, placedEvents, want: [['placed', q[0], q[1] + 1, q[2], fluid].join()], scooped, back: inv.slots[sel]?.id === full,
+              scoopEvents: ev.map((x) => x.join()), wantScoop: [['filled', q[0], q[1] + 1, q[2], fluid, full].join()] };
           }
           player.flying = false;
           return out;
         });
         for (const k of ['water', 'lava']) {
           const r = bk[k];
-          check(`pouring ${k} from a bucket sends mods one blockPlaced for the source; scooping it back sends nothing`,
-            r.poured && JSON.stringify(r.placedEvents) === JSON.stringify(r.want) && r.scooped && r.back && r.scoopEvents === 0, JSON.stringify(r));
+          check(`pouring ${k} from a bucket sends mods one blockPlaced for the source; scooping it back sends one bucketFilled and no blockBroken`,
+            r.poured && JSON.stringify(r.placedEvents) === JSON.stringify(r.want) && r.scooped && r.back && JSON.stringify(r.scoopEvents) === JSON.stringify(r.wantScoop), JSON.stringify(r));
         }
         // Achievements: the mod's api has no achievements key, and a mod's own toast still shows
         // in #block-name while an achievement toast is up.

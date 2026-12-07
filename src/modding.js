@@ -2,12 +2,12 @@
 //
 // Mods are loaded by boot.js before the game starts, in the order the launcher
 // resolved (dependencies first). A mod can provide:
-//   - entrypoints.content: a JSON file with { blocks, items, recipes, ores }
+//   - entrypoints.content: a JSON file with { blocks, items, recipes, smelting, fuels, ores }
 //   - entrypoints.main:    an ES module exporting `default` or `init`, called with the API
 // Full documentation: the Minecraft-2-Modding-Support repository (docs/api.md).
 import { B, BLOCKS, FLOW_BASE, defineBlock, refreshBlockTables, isBlockId, MOD_HIGH_BLOCK_IDS, VANILLA_TILES } from './blocks.js';
-import { I, ITEMS, CREATIVE_ITEMS, isKnownItem } from './items.js';
-import { RECIPES } from './recipes.js';
+import { I, ITEMS, CREATIVE_ITEMS, isKnownItem, itemDef, stackLimit } from './items.js';
+import { RECIPES, SMELTS, FUELS, shaped, smeltResult } from './recipes.js';
 import { EXTRA_ORES, GEN_HOOKS } from './world.js';
 import { BIOME_KEYS, BIOME_NAMES, BIOMES, UNDER_NAMES } from './biomes.js';
 import { WH } from './consts.js';
@@ -184,6 +184,65 @@ function createApi(mod, base, pending) {
   };
   const url = (path) => new URL(path, base).toString();
 
+  // ---------- recipes, smelting and fuels (shaped, smelting and fuels from 1.3) ----------
+  let recipeCount = 0, smeltCount = 0, fuelCount = 0;
+  const isRef = (r) => typeof r === 'number' || typeof r === 'string';
+  const nameOfId = (id) => itemDef(id).name;
+  /** An output, a ref or [ref, count]: returns [ref, count or undefined]; the count is checked by the caller. */
+  const outputAt = (where, output) => {
+    if (isRef(output)) return [output, undefined];
+    if (!Array.isArray(output) || output.length < 1 || output.length > 2 || !isRef(output[0])) fail(where, 'must be a name or [name, count]');
+    return [output[0], output[1]];
+  };
+  /** An ingredient, a ref or a list of refs (any of them): returns a late step that resolves it. */
+  const ingredientAt = (where, spec) => {
+    if (isRef(spec)) return () => refAt(where, spec);
+    if (!Array.isArray(spec) || !spec.length) fail(where, 'must be a name or a list of names');
+    const list = [...spec];
+    return () => {
+      const ids = list.map((r, j) => refAt(`${where}[${j}]`, r));
+      return { any: ids, label: `any of ${ids.length}` };
+    };
+  };
+  // Shapeless, as before 1.3: checked and resolved once init has finished; counts stay lenient.
+  const addShapeless = (where, recipe) => late(() => {
+    const [outRef, outN] = outputAt(`${where}.output`, recipe.output);
+    const out = [refAt(`${where}.output`, outRef), outN | 0 || 1];
+    if (!Array.isArray(recipe.inputs)) fail(`${where}.inputs`, 'must be a list of [name, count]');
+    const inputs = recipe.inputs.map((e, j) => {
+      const at = `${where}.inputs[${j}]`;
+      if (!Array.isArray(e)) fail(at, 'must be [name, count]');
+      const [r, n] = e;
+      return [Array.isArray(r) ? { any: r.map((x) => refAt(at, x)), label: `any of ${r.length}` } : refAt(at, r), n | 0 || 1];
+    });
+    RECIPES.push({ out, in: inputs, mod: mod.id });
+  });
+  // Shaped (1.3): the pattern and key are checked now, names once init has finished.
+  const addShaped = (where, recipe) => {
+    const [outRef, outN] = outputAt(`${where}.output`, recipe.output);
+    const count = intAt(`${where}.output`, outN ?? 1, 1, 64);
+    const pattern = recipe.pattern;
+    if (!Array.isArray(pattern) || pattern.length < 1 || pattern.length > 3) fail(`${where}.pattern`, 'must be 1 to 3 rows');
+    if (pattern.some((row) => typeof row !== 'string' || row.length < 1 || row.length > 3)) fail(`${where}.pattern`, 'a row must be 1 to 3 characters');
+    const rows = [...pattern], w = Math.max(...rows.map((row) => row.length));
+    const column = (x) => rows.map((row) => row[x] ?? ' ').join('');
+    for (const [edge, cells] of [['first row', rows[0]], ['last row', rows[rows.length - 1]], ['first column', column(0)], ['last column', column(w - 1)]]) {
+      if (!cells.trim()) fail(`${where}.pattern`, `the ${edge} is empty`);
+    }
+    const key = recipe.key;
+    if (!key || typeof key !== 'object' || Array.isArray(key)) fail(`${where}.key`, 'must be an object of characters and names');
+    const chars = Object.keys(key), used = new Set(rows.join('').replaceAll(' ', ''));
+    for (const ch of chars) if (ch.length !== 1 || ch === ' ') fail(`${where}.key.${ch}`, 'must be one character other than a space');
+    for (const ch of used) if (!Object.hasOwn(key, ch)) fail(`${where}.key.${ch}`, 'missing');
+    for (const ch of chars) if (!used.has(ch)) fail(`${where}.key.${ch}`, 'not used in the pattern');
+    const keyAt = chars.map((ch) => [ch, ingredientAt(`${where}.key.${ch}`, key[ch])]);
+    late(() => {
+      const out = [refAt(`${where}.output`, outRef), count];
+      const keyIds = Object.fromEntries(keyAt.map(([ch, get]) => [ch, get()]));
+      RECIPES.push({ ...shaped(out, rows, keyIds), mod: mod.id });
+    });
+  };
+
   // A texture spec is a hex color ("#aa3322") or a PNG path inside the mod.
   const texture = (spec, name) => {
     if (typeof spec !== 'string') throw new Error(`${name}: texture must be a color like "#aa3322" or a .png path`);
@@ -322,12 +381,53 @@ function createApi(mod, base, pending) {
     },
 
     recipes: {
-      /** Add a crafting recipe: { output: [ref, count], inputs: [[ref, count], ...] } */
+      /**
+       * Add a crafting recipe. Shaped (1.3): { output: ref | [ref, count 1-64], pattern: 1-3 rows of
+       * 1-3 characters (space = empty), key: { <char>: ref | [refs] } }. Shapeless: { output,
+       * inputs: [[ref | [refs], count], ...] }.
+       */
       add(recipe) {
-        pending.lateResolve.push(() => {
-          const out = [resolve(recipe.output[0]), recipe.output[1] | 0 || 1];
-          const inputs = recipe.inputs.map(([r, n]) => [Array.isArray(r) ? { any: r.map(resolve), label: `any of ${r.length}` } : resolve(r), n | 0 || 1]);
-          RECIPES.push({ out, in: inputs, mod: mod.id });
+        const where = `recipes[${recipeCount++}]`;
+        if (!recipe || typeof recipe !== 'object') fail(where, 'must be { output, inputs } or { output, pattern, key }');
+        if (recipe.pattern !== undefined) addShaped(where, recipe);
+        else addShapeless(where, recipe);
+      },
+      /**
+       * Add a furnace recipe (1.3): { input: ref | [refs], output: ref | [ref, count] }. The count is
+       * 1-64 and at most the output's stack. An input that already smelts keeps its result (warned).
+       */
+      addSmelting(s) {
+        const where = `smelting[${smeltCount++}]`;
+        if (!s || typeof s !== 'object') fail(where, 'must be { input, output }');
+        const input = ingredientAt(`${where}.input`, s.input);
+        const [outRef, outN] = outputAt(`${where}.output`, s.output);
+        const count = intAt(`${where}.output`, outN ?? 1, 1, 64);
+        late(() => {
+          const ing = input();
+          const out = refAt(`${where}.output`, outRef);
+          intAt(`${where}.output`, count, 1, Math.min(64, stackLimit(out)));
+          const taken = (typeof ing === 'number' ? [ing] : ing.any).find((id) => smeltResult(id));
+          if (taken !== undefined) {
+            console.warn(`[${mod.id}] ${where}: ${nameOfId(taken)} already smelts into ${nameOfId(smeltResult(taken)[0])}; skipped`);
+            return;
+          }
+          SMELTS.push({ in: ing, out: [out, count], mod: mod.id });
+        });
+      },
+      /** Make an item burn in a furnace (1.3): { item: ref, seconds: 1-3200 }. An existing fuel keeps its time (warned). */
+      addFuel(f) {
+        const where = `fuels[${fuelCount++}]`;
+        if (!f || typeof f !== 'object') fail(where, 'must be { item, seconds }');
+        const seconds = intAt(`${where}.seconds`, f.seconds, 1, 3200);
+        const item = f.item;
+        late(() => {
+          const id = refAt(`${where}.item`, item);
+          if (FUELS.has(id)) {
+            console.warn(`[${mod.id}] ${where}: ${nameOfId(id)} is already a fuel; skipped`);
+            return;
+          }
+          FUELS.set(id, seconds);
+          onRollback(() => FUELS.delete(id));
         });
       },
     },
@@ -470,9 +570,12 @@ function createApi(mod, base, pending) {
       /**
        * Listen for a game event. Events: 'ready' (world loaded), 'tick' ({ dt }),
        * 'blockBroken' ({ x, y, z, id }), 'blockPlaced' ({ x, y, z, id }),
-       * 'useItem' ({ item, count, hit, preventDefault }) and
+       * 'useItem' ({ item, count, hit, preventDefault }),
        * 'chunkGenerated' ({ cx, cz, x0, z0, height, seaLevel, getBlock, setBlock, topY, biome, random })
-       * (height and seaLevel from 1.3).
+       * (height and seaLevel from 1.3), and from 1.3 'craft' ({ id, count }: a crafting result taken),
+       * 'smelt' ({ id, count }: items taken from a furnace's output) and 'bucketFilled'
+       * ({ x, y, z, id, item }: a bucket scooped the source at x, y, z; id is the fluid's block, item
+       * the filled bucket). Scooping never sends blockBroken. All are sent in any game mode.
        */
       on(event, fn) {
         if (!listeners.has(event)) listeners.set(event, []);
@@ -534,7 +637,7 @@ function rollback(modId) {
     names.delete(key);
     for (let i = CREATIVE_ITEMS.length - 1; i >= 0; i--) if (CREATIVE_ITEMS[i] === id) CREATIVE_ITEMS.splice(i, 1);
   }
-  for (const list of [RECIPES, EXTRA_ORES]) {
+  for (const list of [RECIPES, SMELTS, EXTRA_ORES]) {
     for (let i = list.length - 1; i >= 0; i--) if (list[i].mod === modId) list.splice(i, 1);
   }
   for (const list of listeners.values()) {
@@ -559,6 +662,8 @@ function applyContent(api, content) {
   for (const [key, def] of Object.entries(content.blocks || {})) api.blocks.register(key, def);
   for (const [key, def] of Object.entries(content.items || {})) api.items.register(key, def);
   for (const r of content.recipes || []) api.recipes.add(r);
+  for (const s of content.smelting || []) api.recipes.addSmelting(s);
+  for (const f of content.fuels || []) api.recipes.addFuel(f);
   for (const o of content.ores || []) api.worldgen.addOre(o);
 }
 
