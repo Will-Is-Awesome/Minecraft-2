@@ -321,7 +321,9 @@ export class Tracker {
 
 // ---------- screen rows ----------
 const dateOf = (at) => new Date(at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-const recordEntry = (record, id) => (isObject(record) && Object.hasOwn(record, id) && isObject(record[id]) ? record[id] : null);
+// An entry counts only with a world name and a real time, so a row never reads "undefined" or "Invalid Date".
+const okEntry = (e) => isObject(e) && typeof e.world === 'string' && Number.isFinite(e.at);
+const recordEntry = (record, id) => (isObject(record) && Object.hasOwn(record, id) && okEntry(record[id]) ? record[id] : null);
 
 /**
  * What the achievement screens draw. `record` is the installation's { id: { world, at } };

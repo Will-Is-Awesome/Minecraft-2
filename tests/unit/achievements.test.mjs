@@ -274,3 +274,19 @@ test('viewRows', () => {
   assert.doesNotThrow(() => viewRows(null, null));
   assert.doesNotThrow(() => viewRows({ first_timber: 'junk' }, null));
 });
+
+test('viewRows: a record entry without a world name or a real time counts as not earned', () => {
+  const bad = { first_timber: { at: 0 }, small_flame: { world: 'Home', at: NaN }, tool_in_hand: { world: 7, at: 0 },
+    first_fire: { world: 'Home' }, place_to_work: { world: 'Home', at: 'soon' }, harder_edge: { world: 'Home', at: Infinity },
+    feet_on_a_cloud: { world: undefined, at: 0 } };
+  const v = viewRows(bad, null);
+  assert.equal(v.earned, 0);
+  for (const id of Object.keys(bad)) {
+    const r = viewRow(v, id);
+    assert.notEqual(r.state, 'earned', id);
+    assert.ok(!/undefined|Invalid Date|NaN/.test(r.text), `${id}: ${r.text}`);
+  }
+  assert.equal(viewRow(v, 'feet_on_a_cloud').state, 'hidden');
+  const w = viewRows(bad, new Tracker());
+  assert.ok(flat(w).every((r) => r.tag === ''));
+});

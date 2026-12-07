@@ -14,6 +14,7 @@ export const KEY_ACTIONS = [
   ['sneak', 'Sneak / fly down', 'ShiftLeft'],
   ['sprint', 'Sprint', 'ControlLeft'],
   ['inventory', 'Inventory & crafting', 'KeyE'],
+  ['achievements', 'Achievements', 'KeyJ'],
   ['drop', 'Drop item', 'KeyQ'],
   ['fly', 'Toggle flying (creative)', 'KeyF'],
   ['hideHud', 'Hide HUD', 'F1'],
@@ -83,11 +84,14 @@ export function clean(s, value) {
     case 'toggle': return typeof value === 'boolean' ? value : s.default;
     case 'select': return s.options.some(([v]) => v === value) ? value : s.default;
     case 'keys': {
-      const out = { ...DEFAULT_KEYS };
-      if (value && typeof value === 'object') {
-        for (const a of Object.keys(out)) if (typeof value[a] === 'string') out[a] = value[a].slice(0, 32);
-      }
-      return out;
+      // An action the stored bindings lack (one added since) gets its default key, unless a
+      // stored action already has that key: then it is left not bound ('').
+      if (!value || typeof value !== 'object') return { ...DEFAULT_KEYS };
+      const out = {};
+      for (const a of Object.keys(DEFAULT_KEYS)) if (typeof value[a] === 'string') out[a] = value[a].slice(0, 32);
+      const taken = new Set(Object.values(out));
+      for (const [a, k] of Object.entries(DEFAULT_KEYS)) if (!(a in out)) out[a] = taken.has(k) ? '' : k;
+      return Object.fromEntries(Object.keys(DEFAULT_KEYS).map((a) => [a, out[a]]));
     }
     default: return value;
   }
