@@ -236,9 +236,25 @@ await play();
 await page.evaluate((ids) => { window.game.inv.slots[0] = { id: ids.PLANKS, count: 4 }; }, ids);
 await openInv();
 await page.click(`#recipes .recipe[data-out="${ids.CRAFTING_TABLE}"]`);
+// Every world save written during the click, as the game wrote it.
+await page.evaluate(() => {
+  window.savesSeen = [];
+  window.realSetItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (k, v) {
+    if (k.startsWith('blockhaven-world2:')) window.savesSeen.push(JSON.parse(v));
+    return window.realSetItem.call(this, k, v);
+  };
+});
 await page.click('#craft-out .slot');
+const unlockSaves = await page.evaluate(async () => {
+  await new Promise((r) => setTimeout(r, 50));
+  Storage.prototype.setItem = window.realSetItem;
+  return window.savesSeen.map((s) => ({ cursor: s.cursor || null, grid: (s.grid || []).filter(Boolean).length }));
+});
 await shotOf(page, 'achievement-toast-inventory.png');
 check('crafting a Crafting Table earns A Place to Work', await has('place_to_work'));
+check('the save that unlock writes holds the crafted table on the cursor', unlockSaves.length >= 1
+  && unlockSaves.every((s) => s.cursor && s.cursor.id === ids.CRAFTING_TABLE), JSON.stringify(unlockSaves));
 // The toast shows over the inventory screen (its own pointer-events are off: on for the probe).
 const above = await page.evaluate(() => {
   const el = document.getElementById('ach-toast');
