@@ -2,7 +2,7 @@
 //
 // Mods are loaded by boot.js before the game starts, in the order the launcher
 // resolved (dependencies first). A mod can provide:
-//   - entrypoints.content: a JSON file with { blocks, items, recipes, smelting, fuels, ores }
+//   - entrypoints.content: a JSON file with { blocks, items, recipes, smelting, fuels, ores, crops }
 //   - entrypoints.main:    an ES module exporting `default` or `init`, called with the API
 // Full documentation: the Minecraft-2-Modding-Support repository (docs/api.md).
 import { B, BLOCKS, FLOW_BASE, defineBlock, refreshBlockTables, isBlockId, MOD_HIGH_BLOCK_IDS, VANILLA_TILES } from './blocks.js';
@@ -14,6 +14,8 @@ import { WH } from './consts.js';
 import { blockDrops } from './blocks.js';
 import { EXTRA_TILES, TILE, MAX_TILE } from './textures.js';
 import { modTier } from './content.js';
+import { FACINGS } from './shapes.js';
+import { tickCrop } from './farming.js';
 import { modStoreKey } from './worlds.js';
 import { removeModAchievements, UNDER_KEYS } from './achievements.js';
 
@@ -29,7 +31,17 @@ const TILES = { first: VANILLA_TILES.last + 1, last: MAX_TILE }; // after the ga
 const ID_KEY = 'blockhaven-mod-ids-v2';
 const KEY_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const TOOLS = ['pickaxe', 'axe', 'shovel', 'sword'];
-const SHAPES = ['cube', 'cross'];
+const ITEM_TOOLS = [...TOOLS, 'hoe']; // an item's tool.type (hoe from 1.3); a block's tool is one of TOOLS
+const SHAPES = ['cube', 'cross', 'slab', 'stairs'];
+// The blocks a slab or stairs registers (1.3): [name suffix, fields]. The first is the one
+// returned, in the creative palette and dropped by the others.
+const FORMS = {
+  slab: [['', { half: 'bottom' }], ['~top', { half: 'top' }]],
+  stairs: FACINGS.map((f, i) => [i ? `~${f}` : '', { facing: f }]),
+};
+const ARMOR_SLOTS = ['helmet', 'chestplate', 'leggings', 'boots'];
+// A mod crop's stages grow as the game's crops do (farming.js).
+const growCrop = (world, x, y, z, rnd) => tickCrop(world, x, y, z, rnd);
 const SOUNDS = ['stone', 'dirt', 'grass', 'sand', 'wood', 'glass', 'snow'];
 const UI_SOUNDS = ['place', 'break', 'swing', 'hit', 'eat', 'burp', 'splash', 'thunder', 'hurt'];
 const STORE_KEY = 'blockhaven-mod-store2';
@@ -263,6 +275,21 @@ function createApi(mod, base, pending) {
     return tile;
   };
 
+  // A crop's drops (1.3): [[ref, min, max = min], ...], whole numbers 0-64. Checked now; each
+  // entry becomes [resolve, min, max], resolve run once init has finished.
+  const dropsAt = (where, list, allowEmpty) => {
+    if (!Array.isArray(list) || (!allowEmpty && !list.length)) fail(where, `must be a ${allowEmpty ? '' : 'non-empty '}list of [name, min, max]`);
+    return list.map((e, j) => {
+      const w = `${where}[${j}]`;
+      if (!Array.isArray(e) || e.length < 2 || e.length > 3 || !isRef(e[0])) fail(w, 'must be [name, min, max]');
+      const min = intAt(`${w}.min`, e[1], 0, 64);
+      const max = intAt(`${w}.max`, e[2] ?? min, 0, 64);
+      if (max < min) fail(`${w}.max`, `must not be below min (${min})`);
+      const ref = e[0];
+      return [() => refAt(w, ref), min, max];
+    });
+  };
+
   const api = {
     apiVersion: MOD_API_VERSION,
     mod: { id: mod.id, name: mod.name, version: mod.version },
@@ -280,52 +307,75 @@ function createApi(mod, base, pending) {
     blocks: {
       /**
        * Register a block. Returns its numeric id.
-       * def: { name, texture | textures: { all, top, side, bottom }, shape: 'cube'|'cross',
+       * def: { name, texture | textures: { all, top, side, bottom }, shape: 'cube'|'cross'|'slab'|'stairs',
        *        hardness, tool, tier, light (0-15), transparent, solid, gravity, sound,
-       *        drops: null | ref | [[ref, count], ...], creative (default true) }
+       *        drops: null | ref | [[ref, count], ...], creative (default true), full (slab only) }
+       * A slab (1.3) also registers "<key>~top", stairs "<key>~e", "~s" and "~w"; the id returned is
+       * the bottom slab's or the north stairs'. `full` names the cube two halves make.
        */
       register(key, def = {}) {
         const full = qualify(key);
-        if (names.has(full)) throw new Error(`${full} is already registered`);
-        const id = allocate('blocks', full, BLOCK_IDS, blockTaken);
+        const shape = def.shape || 'cube';
+        if (!SHAPES.includes(shape)) fail(`blocks.${key}.shape`, `must be ${SHAPES.slice(0, -1).join(', ')} or ${SHAPES.at(-1)}`);
+        const forms = FORMS[shape] || [['', {}]];
+        for (const [sfx] of forms) if (names.has(full + sfx)) throw new Error(`${full + sfx} is already registered`);
+        const part = forms.length > 1;
+        if (part && def.transparent) fail(`blocks.${key}.transparent`, 'slabs and stairs cannot be transparent');
+        if (def.full !== undefined && shape !== 'slab') fail(`blocks.${key}.full`, 'only slabs have a full block');
+        if (def.tool != null && !TOOLS.includes(def.tool)) throw new Error(`${full}: tool must be one of ${TOOLS.join(', ')}`);
+        const tier = tierOf(`blocks.${key}.tier`, def.tier, 0);
         const tx = def.textures || { all: def.texture || '#ff00ff' };
         const all = tx.all || tx.side || '#ff00ff';
         const side = texture(tx.side || all, full);
         const top = texture(tx.top || all, full);
         const bottom = texture(tx.bottom || tx.top || all, full);
-        const shape = def.shape || 'cube';
-        if (!SHAPES.includes(shape)) throw new Error(`${full}: shape must be ${SHAPES.join(' or ')}`);
-        if (def.tool != null && !TOOLS.includes(def.tool)) throw new Error(`${full}: tool must be one of ${TOOLS.join(', ')}`);
         const cross = shape === 'cross';
         const transparent = cross || !!def.transparent;
-        const block = defineBlock(String(def.name || key), top, side, bottom, {
+        const common = {
           shape,
-          opaque: !transparent,
+          opaque: !transparent && !part, // a slab or stairs is drawn as a shape (its faces still hide neighbours)
           cutout: transparent && !cross,
-          solid: def.solid ?? !cross,
+          solid: part || (def.solid ?? !cross),
           lightOp: transparent ? 0 : 15,
           emit: Math.max(0, Math.min(15, def.light | 0)),
           hardness: typeof def.hardness === 'number' ? def.hardness : 1,
           tool: def.tool || null,
-          tier: tierOf(`blocks.${key}.tier`, def.tier, 0),
+          tier,
           gravity: !!def.gravity,
           replaceable: cross,
           support: cross,
           sound: SOUNDS.includes(def.sound) ? def.sound : cross ? 'grass' : 'stone',
           mod: mod.id,
-          key: full,
-        });
-        if (def.drops === null) block.drop = null;
+        };
+        const ids = [];
+        for (const [sfx, fields] of forms) {
+          const id = allocate('blocks', full + sfx, BLOCK_IDS, blockTaken);
+          const later = ids.length ? { drop: ids[0], item: ids[0], creative: false } : {};
+          BLOCKS[id] = defineBlock(String(def.name || key), top, side, bottom, { ...common, ...fields, ...later, key: full + sfx });
+          names.set(full + sfx, id);
+          ids.push(id);
+        }
+        const blocks = ids.map((id) => BLOCKS[id]);
+        if (shape === 'slab') { const slabs = { bottom: ids[0], top: ids[1] }; for (const b of blocks) b.slabs = slabs; }
+        if (shape === 'stairs') { const stairs = Object.fromEntries(FACINGS.map((f, i) => [f, ids[i]])); for (const b of blocks) b.stairs = stairs; }
+        if (def.drops === null) for (const b of blocks) b.drop = null;
         else if (def.drops !== undefined) {
           // Resolved after all mods load so drops can name items registered later.
-          pending.lateResolve.push(() => {
-            block.drop = Array.isArray(def.drops) ? def.drops.map(([r, n]) => [resolve(r), n | 0 || 1]) : resolve(def.drops);
+          late(() => {
+            const drop = Array.isArray(def.drops) ? def.drops.map(([r, n]) => [resolve(r), n | 0 || 1]) : resolve(def.drops);
+            for (const b of blocks) b.drop = drop;
           });
         }
-        BLOCKS[id] = block;
-        names.set(full, id);
-        if (def.creative !== false) CREATIVE_ITEMS.push(id);
-        return id;
+        if (def.full !== undefined) {
+          const ref = def.full;
+          late(() => {
+            const id = refAt(`blocks.${key}.full`, ref);
+            if (!isBlockId(id) || id === B.AIR || BLOCKS[id].shape !== 'cube') fail(`blocks.${key}.full`, 'must be a full cube block');
+            for (const b of blocks) b.base = id;
+          });
+        }
+        if (def.creative !== false) CREATIVE_ITEMS.push(ids[0]);
+        return ids[0];
       },
       /** What a block drops when mined (1.1): [[id, count], ...]. Random drops are rolled each call. */
       drops: (ref) => blockDrops(resolve(ref)).map(([id, n]) => [id, n]),
@@ -344,31 +394,43 @@ function createApi(mod, base, pending) {
       /**
        * Register an item. Returns its numeric id.
        * def: { name, texture, stack (1-64), food, saturation,
-       *        tool: { type, tier, speed, durability, damage }, creative (default true) }
+       *        tool: { type, tier, speed, durability, damage }, creative (default true),
+       *        armor: { slot: 'helmet'|'chestplate'|'leggings'|'boots', points (1-10), durability (1-10000) } }
+       * A tool's type is pickaxe, axe, shovel, sword or (1.3) hoe. Armor is from 1.3.
        */
       register(key, def = {}) {
         const full = qualify(key);
         if (names.has(full)) throw new Error(`${full} is already registered`);
+        let armor = null;
+        if (def.armor != null) {
+          const at = `items.${key}.armor`, a = def.armor;
+          if (def.tool) fail(at, 'an item cannot be both armor and a tool');
+          if (typeof a !== 'object' || Array.isArray(a)) fail(at, 'must be { slot, points, durability }');
+          const slot = ARMOR_SLOTS.indexOf(a.slot);
+          if (slot < 0) fail(`${at}.slot`, `must be ${ARMOR_SLOTS.slice(0, -1).join(', ')} or ${ARMOR_SLOTS.at(-1)}`);
+          armor = { slot, points: intAt(`${at}.points`, a.points, 1, 10), dur: intAt(`${at}.durability`, a.durability, 1, 10000) };
+        }
         const id = allocate('items', full, ITEM_IDS, itemTaken);
         const item = { id, name: String(def.name || key), tile: texture(def.texture || '#ff00ff', full), stack: Math.max(1, Math.min(64, def.stack ?? 64)), mod: mod.id, key: full };
         if (def.food) { item.food = +def.food; item.sat = +(def.saturation ?? def.food * 0.6); }
         if (def.tool) {
           const t = def.tool;
-          if (!TOOLS.includes(t.type)) throw new Error(`${full}: tool.type must be one of ${TOOLS.join(', ')}`);
+          if (!ITEM_TOOLS.includes(t.type)) throw new Error(`${full}: tool.type must be one of ${ITEM_TOOLS.join(', ')}`);
           item.stack = 1;
           item.tool = { type: t.type, tier: tierOf(`items.${key}.tool.tier`, t.tier, 1), speed: t.speed ?? 2, dur: t.durability ?? 100, dmg: t.damage ?? 2 };
         }
+        if (armor) Object.assign(item, { armor, stack: 1, category: 'tools' });
         ITEMS[id] = item;
         names.set(full, id);
         if (def.creative !== false) CREATIVE_ITEMS.push(id);
         return id;
       },
-      /** Facts about any item or block-as-item (1.1): { id, key, name, stack, food, tool, isBlock }. */
+      /** Facts about any item or block-as-item (1.1): { id, key, name, stack, food, tool, isBlock, armor (1.3) }. */
       info(ref) {
         const id = resolve(ref);
         if (isBlockId(id)) {
           const b = BLOCKS[id];
-          return b && b !== BLOCKS[B.AIR] ? { id, key: nameOf(id), name: b.name, stack: 64, food: 0, tool: null, isBlock: true } : null;
+          return b && b !== BLOCKS[B.AIR] ? { id, key: nameOf(id), name: b.name, stack: 64, food: 0, tool: null, isBlock: true, armor: null } : null;
         }
         const it = ITEMS[id];
         if (!it) return null;
@@ -376,6 +438,7 @@ function createApi(mod, base, pending) {
         return {
           id, key: nameOf(id), name: it.name, stack: it.stack, food: it.food || 0, isBlock: false,
           tool: t ? { type: t.type, tier: t.tier, speed: t.speed, durability: t.dur, damage: t.dmg } : null,
+          armor: it.armor ? { slot: ARMOR_SLOTS[it.armor.slot], points: it.armor.points, durability: it.armor.dur } : null,
         };
       },
     },
@@ -429,6 +492,52 @@ function createApi(mod, base, pending) {
           FUELS.set(id, seconds);
           onRollback(() => FUELS.delete(id));
         });
+      },
+    },
+
+    crops: {
+      /**
+       * Register a crop (1.3): { name, stages: 2-8 textures, seed: an item of this mod,
+       * drops: [[ref, min, max = min], ...] (the last stage), youngDrops (the others; default the seed) }.
+       * Each stage is a block: "<key>", "<key>~1", ... Returns stage 0's id; the seed plants it on farmland.
+       */
+      register(key, def = {}) {
+        const full = qualify(key), at = `crops.${key}`;
+        const stages = def.stages;
+        if (!Array.isArray(stages) || stages.length < 2 || stages.length > 8) fail(`${at}.stages`, 'must be 2 to 8 textures');
+        const stageNames = stages.map((_, i) => (i ? `${full}~${i}` : full));
+        for (const n of stageNames) if (names.has(n)) throw new Error(`${n} is already registered`);
+        const ripe = dropsAt(`${at}.drops`, def.drops, false);
+        const young = def.youngDrops === undefined ? null : dropsAt(`${at}.youngDrops`, def.youngDrops, true);
+        const seedRef = def.seed, name = String(def.name || key);
+        const tiles = stages.map((spec) => texture(spec, full));
+        const ids = [];
+        stageNames.forEach((n, stage) => {
+          const id = allocate('blocks', n, BLOCK_IDS, blockTaken);
+          BLOCKS[id] = defineBlock(name, tiles[stage], tiles[stage], tiles[stage], {
+            shape: 'cross', opaque: false, solid: false, lightOp: 0, hardness: 0, replaceable: false, support: false,
+            sound: 'grass', creative: false, category: 'plants', crop: { key: full, stage, next: null },
+            onRandomTick: growCrop, mod: mod.id, key: n,
+          });
+          names.set(n, id);
+          ids.push(id);
+        });
+        ids.forEach((id, i) => { BLOCKS[id].crop.next = ids[i + 1] ?? null; });
+        late(() => {
+          let seed = null;
+          try { seed = resolve(seedRef); } catch { /* not a name: refused below */ }
+          const it = seed !== null && !isBlockId(seed) ? ITEMS[seed] : null;
+          if (!it || it.mod !== mod.id) fail(`${at}.seed`, 'must be an item of this mod');
+          if (it.plants !== undefined) fail(`${at}.seed`, 'already plants a crop');
+          const rolls = (list) => ({ rolls: list.map(([get, min, max]) => [get(), min, max]) });
+          const ripeDrop = rolls(ripe), youngDrop = young ? rolls(young) : { rolls: [[seed, 1, 1]] };
+          it.plants = ids[0];
+          ids.forEach((id, i) => {
+            BLOCKS[id].item = seed;
+            BLOCKS[id].drop = i === ids.length - 1 ? ripeDrop : youngDrop;
+          });
+        });
+        return ids[0];
       },
     },
 
@@ -665,6 +774,7 @@ function applyContent(api, content) {
   for (const s of content.smelting || []) api.recipes.addSmelting(s);
   for (const f of content.fuels || []) api.recipes.addFuel(f);
   for (const o of content.ores || []) api.worldgen.addOre(o);
+  for (const [key, def] of Object.entries(content.crops || {})) api.crops.register(key, def);
 }
 
 /**

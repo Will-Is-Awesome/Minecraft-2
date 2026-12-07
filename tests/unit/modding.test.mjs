@@ -375,3 +375,268 @@ test('a failing mod\'s furnace entries go', async () => {
   assert.equal(fuelTime(B.MOSS), 0);
   assert.equal(smeltsOf('furn_late').length, 0);
 });
+
+// ---------- Task 4: slabs, stairs, armor, hoes and crops ----------
+const t4 = await (async () => {
+  const blocks = await import('../../src/blocks.js');
+  const items = await import('../../src/items.js');
+  return {
+    ...blocks, ...items,
+    tickCrop: (await import('../../src/farming.js')).tickCrop,
+    armorPoints: (await import('../../src/armor.js')).armorPoints,
+    blockDefsForMesher: (await import('../../src/mesher.js')).blockDefsForMesher,
+  };
+})();
+const apiOf = (id) => globalThis.__api[id];
+
+test('a mod slab', async () => {
+  const r = await loadMod('ms', withApi('ms', `api.blocks.register('step', { shape: 'slab', texture: '#888888', hardness: 2, tool: 'pickaxe' });`));
+  assert.equal(r.ok, true, r.error);
+  t4.refreshBlockTables();
+  const api = apiOf('ms');
+  const bottom = api.id('ms:step'), top = api.id('ms:step~top');
+  assert.notEqual(bottom, top);
+  const b = BLOCKS[bottom], t = BLOCKS[top];
+  assert.equal(b.shape, 'slab'); assert.equal(b.half, 'bottom');
+  assert.equal(t.shape, 'slab'); assert.equal(t.half, 'top');
+  assert.equal(b.opaque, false); assert.equal(b.solid, true); assert.equal(b.lightOp, 15); assert.equal(b.replaceable, false);
+  assert.equal(b.hardness, 2); assert.equal(t.hardness, 2); assert.equal(t.tool, 'pickaxe');
+  assert.equal(b.key, 'ms:step'); assert.equal(t.key, 'ms:step~top'); assert.equal(t.mod, 'ms');
+  assert.deepEqual(b.slabs, { bottom, top }); assert.equal(t.slabs, b.slabs);
+  assert.equal(t.drop, bottom); assert.equal(t.item, bottom); assert.equal(t.creative, false);
+  assert.equal(t4.pickItem(top, true), bottom);
+  assert.deepEqual(t4.blockDrops(top), [[bottom, 1]]);
+  assert.equal(t4.blockBoxes(bottom), t4.blockBoxes(B.STONE_SLAB));
+  assert.equal(t4.blockBoxes(top), t4.blockBoxes(B.STONE_SLAB_TOP));
+  assert.equal(b.base, undefined); assert.equal(t.base, undefined);
+  const palette = creativeItems().map((e) => e.id);
+  assert.ok(palette.includes(bottom)); assert.ok(!palette.includes(top));
+  fakeGame();
+  assert.equal(api.world.nameOf(top), 'ms:step~top');
+  const defs = t4.blockDefsForMesher();
+  assert.ok(defs.shapeSet[bottom] > 0 && defs.shapeSet[top] > 0);
+  assert.notEqual(defs.shapeSet[bottom], defs.shapeSet[top]);
+});
+
+test('a slab that names its full block', async () => {
+  const r = await loadMod('sf', withApi('sf', `
+    api.blocks.register('step', { shape: 'slab', texture: '#777777', full: 'sf:rock' });
+    api.blocks.register('rock', { texture: '#777777' });`));
+  assert.equal(r.ok, true, r.error);
+  const api = apiOf('sf'), rock = api.id('sf:rock');
+  assert.equal(BLOCKS[api.id('sf:step')].base, rock);
+  assert.equal(BLOCKS[api.id('sf:step~top')].base, rock);
+  for (const [i, full, error] of [[0, "'TORCH'", 'm: blocks.step.full: must be a full cube block'],
+    [1, "'m:step'", 'm: blocks.step.full: must be a full cube block'],
+    [2, "'IRON_INGOT'", 'm: blocks.step.full: must be a full cube block'],
+    [3, "'nope'", 'm: blocks.step.full: Unknown block/item "nope"']]) {
+    const bad = await loadMod('m', `export default (api) => { /* ${i} */ api.blocks.register('step', { shape: 'slab', full: ${full} }); }`);
+    assert.equal(bad.ok, false, full);
+    assert.equal(bad.error, error, full);
+    leftNothing('m');
+  }
+  const stairs = await loadMod('m', `export default (api) => { api.blocks.register('st', { shape: 'stairs', full: 'STONE' }); }`);
+  assert.equal(stairs.error, 'm: blocks.st.full: only slabs have a full block');
+  leftNothing('m');
+});
+
+test('mod stairs', async () => {
+  const r = await loadMod('mst', withApi('mst', `api.blocks.register('flight', { shape: 'stairs', textures: { top: '#aa8855', side: '#996644' } });`));
+  assert.equal(r.ok, true, r.error);
+  t4.refreshBlockTables();
+  const api = apiOf('mst');
+  const first = r.ok && api.id('mst:flight');
+  const ids = { n: first, e: api.id('mst:flight~e'), s: api.id('mst:flight~s'), w: api.id('mst:flight~w') };
+  assert.equal(new Set(Object.values(ids)).size, 4);
+  for (const f of ['n', 'e', 's', 'w']) {
+    const d = BLOCKS[ids[f]];
+    assert.equal(d.shape, 'stairs'); assert.equal(d.facing, f);
+    assert.equal(d.stairs, BLOCKS[first].stairs);
+    assert.equal(t4.blockBoxes(ids[f]), t4.blockBoxes(B[`STONE_STAIRS_${f.toUpperCase()}`]));
+    assert.equal(d.key, f === 'n' ? 'mst:flight' : `mst:flight~${f}`);
+    if (f !== 'n') { assert.equal(d.drop, first); assert.equal(d.item, first); assert.equal(d.creative, false); }
+  }
+  assert.deepEqual(BLOCKS[first].stairs, ids);
+  assert.equal(BLOCKS[first].drop, undefined);
+  // `drops` applies to every form.
+  const d = await loadMod('mst2', withApi('mst2', `api.blocks.register('fl', { shape: 'stairs', drops: 'COBBLE' });`));
+  assert.equal(d.ok, true, d.error);
+  for (const k of ['fl', 'fl~e', 'fl~s', 'fl~w']) assert.equal(BLOCKS[apiOf('mst2').id(`mst2:${k}`)].drop, B.COBBLE, k);
+});
+
+test('slabs and stairs cannot be transparent; other shapes are refused', async () => {
+  for (const shape of ['slab', 'stairs']) {
+    const r = await loadMod('m', `export default (api) => { api.blocks.register('x', { shape: '${shape}', transparent: true }); }`);
+    assert.equal(r.error, 'm: blocks.x.transparent: slabs and stairs cannot be transparent');
+    leftNothing('m');
+  }
+  const r = await loadMod('m', `export default (api) => { api.blocks.register('x', { shape: 'door' }); }`);
+  assert.equal(r.error, 'm: blocks.x.shape: must be cube, cross, slab or stairs');
+  leftNothing('m');
+});
+
+test('mod armor', async () => {
+  const r = await loadMod('ma', withApi('ma', `
+    api.items.register('vest', { name: 'Vest', texture: '#556677', armor: { slot: 'chestplate', points: 4, durability: 120 } });
+    api.items.register('cap', { texture: '#556678', armor: { slot: 'helmet', points: 1, durability: 1 } });
+    api.items.register('plain', { texture: '#556679' });`));
+  assert.equal(r.ok, true, r.error);
+  const api = apiOf('ma'), id = api.id('ma:vest');
+  assert.equal(t4.isArmorFor(id, 1), true);
+  assert.equal(t4.isArmorFor(id, 0), false);
+  assert.equal(t4.maxDur(id), 120);
+  assert.equal(t4.armorPoints([null, { id, count: 1 }, null, null]), 4);
+  assert.equal(ITEMS[id].stack, 1);
+  assert.equal(ITEMS[id].category, 'tools');
+  assert.deepEqual(ITEMS[id].armor, { slot: 1, points: 4, dur: 120 });
+  assert.deepEqual(api.items.info(id).armor, { slot: 'chestplate', points: 4, durability: 120 });
+  assert.deepEqual(api.items.info('ma:cap').armor, { slot: 'helmet', points: 1, durability: 1 });
+  assert.equal(api.items.info('ma:plain').armor, null);
+  assert.equal(api.items.info('STONE').armor, null);
+  const cases = [
+    ["{ slot: 'hat', points: 4, durability: 120 }", 'm: items.k.armor.slot: must be helmet, chestplate, leggings or boots'],
+    ["{ slot: 'boots', points: 0, durability: 120 }", 'm: items.k.armor.points: must be a whole number from 1 to 10'],
+    ["{ slot: 'boots', points: 11, durability: 120 }", 'm: items.k.armor.points: must be a whole number from 1 to 10'],
+    ["{ slot: 'boots', points: 2, durability: 0 }", 'm: items.k.armor.durability: must be a whole number from 1 to 10000'],
+    ["{ slot: 'boots', points: 2, durability: 10001 }", 'm: items.k.armor.durability: must be a whole number from 1 to 10000'],
+    ["{ slot: 'boots', points: 2 }", 'm: items.k.armor.durability: must be a whole number from 1 to 10000'],
+    ["'boots'", 'm: items.k.armor: must be { slot, points, durability }'],
+    ["{ slot: 'boots', points: 2, durability: 9 }, tool: { type: 'sword' }", 'm: items.k.armor: an item cannot be both armor and a tool'],
+  ];
+  for (const [armor, error] of cases) {
+    const bad = await loadMod('m', `export default (api) => { api.items.register('k', { armor: ${armor} }); }`);
+    assert.equal(bad.ok, false, armor);
+    assert.equal(bad.error, error, armor);
+    leftNothing('m');
+  }
+});
+
+test('a mod hoe', async () => {
+  const r = await loadMod('mh', withApi('mh', `api.items.register('hoe', { texture: '#887766', tool: { type: 'hoe', tier: 3 } });`));
+  assert.equal(r.ok, true, r.error);
+  const id = apiOf('mh').id('mh:hoe');
+  assert.equal(ITEMS[id].tool.type, 'hoe');
+  assert.equal(ITEMS[id].tool.tier, 3);
+  assert.equal(apiOf('mh').items.info(id).tool.type, 'hoe');
+  const bad = await loadMod('m', `export default (api) => { api.items.register('sp', { tool: { type: 'spoon' } }); }`);
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /tool\.type must be one of pickaxe, axe, shovel, sword, hoe/);
+  leftNothing('m');
+  // A block's tool is still one of the four.
+  const block = await loadMod('m', `export default (api) => { api.blocks.register('b', { tool: 'hoe' }); }`);
+  assert.equal(block.ok, false);
+  leftNothing('m');
+});
+
+test('a mod crop', async () => {
+  const r = await loadMod('cr', withApi('cr', `
+    api.items.register('reed_seed', { name: 'Tidereed Seeds', texture: '#335533' });
+    api.items.register('fibre', { name: 'Fibre', texture: '#ccddaa' });
+    globalThis.__crop = api.crops.register('reed', { name: 'Tidereed', stages: ['#113311', '#226622', '#44aa44'], seed: 'cr:reed_seed', drops: [['cr:fibre', 1, 2], ['cr:reed_seed', 1, 2]] });`));
+  assert.equal(r.ok, true, r.error);
+  const api = apiOf('cr');
+  const s0 = api.id('cr:reed'), s1 = api.id('cr:reed~1'), s2 = api.id('cr:reed~2');
+  assert.equal(globalThis.__crop, s0);
+  const seed = api.id('cr:reed_seed'), fibre = api.id('cr:fibre');
+  assert.equal(BLOCKS[s0].crop.next, s1);
+  assert.equal(BLOCKS[s1].crop.next, s2);
+  assert.equal(BLOCKS[s2].crop.next, null);
+  assert.deepEqual([0, 1, 2].map((i) => BLOCKS[[s0, s1, s2][i]].crop.stage), [0, 1, 2]);
+  assert.equal(ITEMS[seed].plants, s0);
+  for (const s of [s0, s1, s2]) {
+    const d = BLOCKS[s];
+    assert.equal(d.item, seed); assert.equal(d.name, 'Tidereed'); assert.equal(d.shape, 'cross');
+    assert.equal(d.creative, false); assert.equal(d.support, false); assert.equal(d.replaceable, false);
+    assert.equal(typeof d.onRandomTick, 'function'); assert.equal(d.mod, 'cr');
+    assert.equal(t4.pickItem(s, true), seed);
+  }
+  assert.equal(BLOCKS[s1].key, 'cr:reed~1');
+  assert.ok(!creativeItems().some((e) => [s0, s1, s2].includes(e.id)));
+  assert.deepEqual(t4.blockDrops(s2, () => 0), [[fibre, 1], [seed, 1]]);
+  assert.deepEqual(t4.blockDrops(s0, () => 0), [[seed, 1]]);
+  assert.deepEqual(t4.blockDrops(s1, () => 0.99), [[seed, 1]]);
+  // It grows on wet farmland in light, as the game's crops do.
+  const cells = new Map([['0,64,0', s0], ['0,63,0', B.FARMLAND_WET]]);
+  const world = {
+    getBlock: (x, y, z) => cells.get(`${x},${y},${z}`) ?? B.AIR,
+    setBlock: (x, y, z, id) => { cells.set(`${x},${y},${z}`, id); return true; },
+    getLight: () => ({ sky: 15, block: 0 }),
+  };
+  BLOCKS[s0].onRandomTick(world, 0, 64, 0, () => 0);
+  assert.equal(cells.get('0,64,0'), s1);
+  cells.set('0,64,0', s2);
+  t4.tickCrop(world, 0, 64, 0, () => 0);
+  assert.equal(cells.get('0,64,0'), s2);
+  cells.set('0,64,0', s0);
+  t4.tickCrop(world, 0, 64, 0, () => 0);
+  assert.equal(cells.get('0,64,0'), s1);
+  // youngDrops, and content.json.
+  const j = await loadMod('crj', undefined, {
+    content: {
+      items: { pip: { texture: '#aa2222' } },
+      crops: { berry: { stages: ['#112211', '#aa2222'], seed: 'crj:pip', drops: [['crj:pip', 2]], youngDrops: [['STICK', 0, 1]] } },
+    },
+  });
+  assert.equal(j.ok, true, j.error);
+  const pip = Object.values(ITEMS).find((it) => it.key === 'crj:pip').id;
+  const b0 = ITEMS[pip].plants, b1 = BLOCKS[b0].crop.next;
+  assert.equal(BLOCKS[b0].name, 'berry');
+  assert.deepEqual(t4.blockDrops(b1, () => 0), [[pip, 2]]);
+  assert.deepEqual(t4.blockDrops(b0, () => 0), []);
+  assert.deepEqual(t4.blockDrops(b0, () => 0.99), [[I.STICK, 1]]);
+});
+
+test('a crop that is wrong is refused', async () => {
+  const items = "api.items.register('seed', { texture: '#224422' }); api.items.register('fibre', { texture: '#ddeecc' });";
+  const crop = (over) => `api.crops.register('reed', { stages: ['#113311', '#226622'], seed: 'm:seed', drops: [['m:fibre', 1, 2]], ${over} });`;
+  const cases = [
+    [crop("stages: ['#113311']"), 'm: crops.reed.stages: must be 2 to 8 textures'],
+    [crop("stages: Array(9).fill('#113311')"), 'm: crops.reed.stages: must be 2 to 8 textures'],
+    [crop("stages: '#113311'"), 'm: crops.reed.stages: must be 2 to 8 textures'],
+    [crop("seed: 'WHEAT_SEEDS'"), 'm: crops.reed.seed: must be an item of this mod'],
+    [crop("seed: 'm:nope'"), 'm: crops.reed.seed: must be an item of this mod'],
+    [crop("seed: 'cr:reed_seed'"), 'm: crops.reed.seed: must be an item of this mod'],
+    [`api.blocks.register('rock', {}); ${crop("seed: 'm:rock'")}`, 'm: crops.reed.seed: must be an item of this mod'],
+    [`${crop('')} api.crops.register('reed2', { stages: ['#113311', '#226622'], seed: 'm:seed', drops: [['m:fibre', 1, 1]] });`, 'm: crops.reed2.seed: already plants a crop'],
+    [crop('drops: []'), 'm: crops.reed.drops: must be a non-empty list of [name, min, max]'],
+    [crop('drops: undefined'), 'm: crops.reed.drops: must be a non-empty list of [name, min, max]'],
+    [crop("drops: ['m:fibre']"), 'm: crops.reed.drops[0]: must be [name, min, max]'],
+    [crop("drops: [['m:fibre', 3, 1]]"), 'm: crops.reed.drops[0].max: must not be below min (3)'],
+    [crop("drops: [['m:fibre', 1, 65]]"), 'm: crops.reed.drops[0].max: must be a whole number from 0 to 64'],
+    [crop("drops: [['m:fibre', -1]]"), 'm: crops.reed.drops[0].min: must be a whole number from 0 to 64'],
+    [crop("drops: [['m:fibre', 1, 1], ['nope', 1, 1]]"), 'm: crops.reed.drops[1]: Unknown block/item "nope"'],
+    [crop("youngDrops: [['nope', 1, 1]]"), 'm: crops.reed.youngDrops[0]: Unknown block/item "nope"'],
+    [`api.blocks.register('reed', {}); ${crop('')}`, 'm:reed is already registered'],
+  ];
+  for (const [i, [body, error]] of cases.entries()) {
+    const r = await loadMod('m', `export default (api) => { /* ${i} */ ${items} ${body} }`);
+    assert.equal(r.ok, false, body);
+    assert.equal(r.error, error, body);
+    leftNothing('m');
+  }
+});
+
+test('a failing mod\'s shapes and crops go', async () => {
+  const r = await loadMod('fsc', `export default (api) => {
+    api.items.register('seed', { texture: '#224422' });
+    api.items.register('helm', { texture: '#224423', armor: { slot: 'helmet', points: 2, durability: 50 } });
+    api.blocks.register('step', { shape: 'slab', texture: '#555555' });
+    api.blocks.register('flight', { shape: 'stairs', texture: '#555555' });
+    api.crops.register('reed', { stages: ['#113311', '#226622', '#339933'], seed: 'fsc:seed', drops: [['fsc:seed', 1, 1]] });
+    globalThis.__fsc = ['step', 'step~top', 'flight', 'flight~e', 'flight~s', 'flight~w', 'reed', 'reed~1', 'reed~2', 'seed', 'helm'].map((k) => api.id('fsc:' + k));
+    throw new Error('shapes boom');
+  }`);
+  assert.equal(r.ok, false);
+  const ids = globalThis.__fsc;
+  assert.equal(ids.length, 11);
+  for (const id of ids.slice(0, 9)) assert.equal(BLOCKS[id], BLOCKS[B.AIR]);
+  for (const id of ids.slice(9)) assert.equal(ITEMS[id], undefined);
+  leftNothing('fsc');
+  // Failing in a late step (the crop's seed) takes everything out too.
+  const late = await loadMod('fsc2', `export default (api) => {
+    api.blocks.register('step', { shape: 'slab', texture: '#555555', full: 'fsc2:rock' });
+    api.crops.register('reed', { stages: ['#113311', '#226622'], seed: 'fsc2:seed', drops: [['STICK', 1, 1]] });
+  }`);
+  assert.equal(late.ok, false);
+  leftNothing('fsc2');
+});
