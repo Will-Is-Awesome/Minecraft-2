@@ -73,6 +73,10 @@ export class UI {
     if (name === undefined) { el.hidden = true; this.toastShown = 0; return; }
     el.querySelector('b').textContent = name;
     el.hidden = false;
+    // Each toast slides in, also one that follows another without the toast hiding between.
+    el.style.animation = 'none';
+    void el.offsetWidth;
+    el.style.animation = '';
     this.toastShown = at;
     this.game.sound('achievement');
     this.scheduleToast();

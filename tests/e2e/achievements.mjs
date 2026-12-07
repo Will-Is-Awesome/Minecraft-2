@@ -318,6 +318,7 @@ check('the six toasts show in order, each due 1.2 s after the one before', JSON.
 check('each shows when due, at most one long frame late', late.every((l) => l >= -2 && l <= slack), `late ${late.join(',')} ms, longest frame ${Math.round(tl.gap)} ms`);
 check('the last one stays 3 s: the toast hides 9 s after the first showed and the queue is empty',
   hidAt >= 8998 && hidAt <= 9000 + slack && !t.shown && t.queue === 0, `hid at ${hidAt} ms, longest frame ${Math.round(tl.gap)} ms, ${JSON.stringify(t)}`);
+check('each toast slides in', tl.slides === 6, tl.slides);
 check('all six are earned', (await Promise.all(six.map(has))).every(Boolean));
 check('the sound played six times', await chimes() - c0 === 6, await chimes() - c0);
 
