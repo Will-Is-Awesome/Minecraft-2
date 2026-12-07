@@ -2,9 +2,15 @@
   "schemaVersion": 1,
   "latest": {
     "release": "2.4.0",
-    "snapshot": "2.5.0-snapshot.4"
+    "snapshot": "2.5.0-snapshot.5"
   },
   "versions": [
+    {
+      "id": "2.5.0-snapshot.5",
+      "type": "snapshot",
+      "releaseTime": "2026-12-07T10:58:42.568Z",
+      "url": "versions/2.5.0-snapshot.5.json"
+    },
     {
       "id": "2.5.0-snapshot.4",
       "type": "snapshot",
