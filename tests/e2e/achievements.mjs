@@ -3,7 +3,9 @@
 // keeps what was earned); smelting counts on taking the output; harvests are ripe crops broken by
 // hand; kills are the player's own; depth counts on the ground; progress survives a reload; the
 // record heals when it is lost, damaged or cannot be written; an older world's items count.
-import { startGame, check, summary, shot as shotOf } from './lib.mjs';
+// The Achievements screens: the pause menu's (this world, J to open and resume, the earned-elsewhere
+// tag) and the title screen's (the installation's record, kept when a world is deleted).
+import { startGame, check, summary, shot as shotOf, SHOTS } from './lib.mjs';
 
 const g = await startGame({ query: '?seed=e2e-achievements&mode=survival' });
 const { page, errors, logs } = g;
@@ -106,6 +108,129 @@ check('the record has it with this world\'s name', rec.first_timber && rec.first
 await play();
 await frames(5);
 await shotOf(page, 'achievement-toast-world.png');
+
+// ---------- the Achievements panel in the pause menu ----------
+// What a panel shows: the count line, the group headings and each row's class, name, text and tag.
+const readPanel = (sel) => page.evaluate((sel) => {
+  const root = document.querySelector(sel);
+  const rows = [...root.querySelectorAll('.ach-row')];
+  const info = (r) => r && {
+    cls: r.className, name: r.querySelector('.ach-name').firstChild.textContent, text: r.querySelector('.ach-text').textContent,
+    tag: r.querySelector('.ach-tag')?.textContent || '', badge: !!r.querySelector('i.ach-badge'),
+  };
+  const byId = {};
+  for (const r of rows) byId[r.dataset.id] = info(r);
+  return {
+    count: root.querySelector('.ach-count')?.textContent, h3: [...root.querySelectorAll('h3')].map((h) => h.textContent),
+    rows: rows.length, byId, hidden: rows.filter((r) => r.classList.contains('hidden')).map(info),
+  };
+}, sel);
+const panelShown = () => page.evaluate(() => !document.getElementById('menu').hidden && !document.getElementById('ach-panel').hidden
+  && document.getElementById('main-panel').hidden && window.game.state === 'menu');
+const waitPanel = () => page.waitForFunction(() => !document.getElementById('menu').hidden && !document.getElementById('ach-panel').hidden
+  && window.game.state === 'menu', null, { timeout: 10000 }).then(() => true, () => false);
+// Pointer lock is asked for by wrapping requestPointerLock, as the inventory tests check it.
+await page.evaluate(() => {
+  const c = document.getElementById('game');
+  const req = c.requestPointerLock.bind(c);
+  window.lockAsks = 0;
+  c.requestPointerLock = (...a) => { window.lockAsks++; return req(...a); };
+});
+const backToPlay = async () => {
+  const asks = await page.evaluate(() => window.lockAsks);
+  const playing = await page.waitForFunction(() => window.game.state === 'playing' && document.getElementById('menu').hidden, null, { timeout: 5000 })
+    .then(() => true, () => false);
+  return { playing, asked: await page.evaluate((a) => window.lockAsks > a, asks - 1) };
+};
+const groupTitles = await page.evaluate(async () => (await import('/src/achievements.js')).GROUPS.map(([, t]) => t));
+await page.keyboard.press('KeyJ');
+check('J while playing opens the pause menu on the Achievements panel', await waitPanel() && await panelShown());
+let pv = await readPanel('#ach-screen');
+check('the count reads "1 of 50 in this world"', pv.count === '1 of 50 in this world', pv.count);
+check('six group headings in the order of GROUPS and 50 rows', JSON.stringify(pv.h3) === JSON.stringify(groupTitles) && pv.rows === 50, `${pv.h3.join(' | ')} / ${pv.rows}`);
+check('First Timber is earned: "Earned · " and a date, with a badge', pv.byId.first_timber?.cls === 'ach-row earned'
+  && /^Earned · \S/.test(pv.byId.first_timber.text) && pv.byId.first_timber.badge, JSON.stringify(pv.byId.first_timber));
+check('Small Flame is locked and shows its hint', pv.byId.small_flame?.cls === 'ach-row locked' && pv.byId.small_flame.text === 'Place a torch.'
+  && pv.byId.small_flame.tag === '', JSON.stringify(pv.byId.small_flame));
+check('the three hidden rows show ??? and "Hidden until earned"', pv.hidden.length === 3
+  && pv.hidden.every((r) => r.name === '???' && r.text === 'Hidden until earned'), JSON.stringify(pv.hidden));
+// Screenshots: 1280×720 at UI 100% scrolled to the end, and about 800×500 at 150%.
+if (SHOTS) {
+  const look = async (w, h, ui, name, scroll) => {
+    await page.setViewportSize({ width: w, height: h });
+    await wait(300);
+    const fit = await page.evaluate(([ui, scroll]) => {
+      document.documentElement.style.setProperty('--ui', String(ui));
+      const s = document.getElementById('ach-screen');
+      s.scrollTop = scroll ? s.scrollHeight : 0;
+      const p = document.getElementById('ach-panel').getBoundingClientRect();
+      const wide = [...s.querySelectorAll('.ach-row')].filter((r) => r.scrollWidth > r.clientWidth + 1).length;
+      return { scrolls: s.scrollHeight > s.clientHeight, top: Math.round(s.scrollTop), wide, panel: [Math.round(p.width), Math.round(p.height)] };
+    }, [ui, scroll]);
+    await frames(2);
+    await shotOf(page, name, ` ${JSON.stringify(fit)}`);
+  };
+  await look(1280, 720, 1, 'ach-world-1280-100.png', false);
+  await look(1280, 720, 1, 'ach-world-1280-100-scrolled.png', true);
+  await look(800, 500, 1, 'ach-world-800-100.png', true);
+  await look(800, 500, 1.5, 'ach-world-800-150.png', true);
+  await look(1280, 720, 1.5, 'ach-world-1280-150.png', false);
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.evaluate(() => { document.documentElement.style.setProperty('--ui', '1'); });
+  await wait(300);
+}
+await page.keyboard.press('KeyJ');
+let back = await backToPlay();
+check('J again hides the panel and goes back to play (or asks for pointer lock)', (back.playing || back.asked)
+  && await page.evaluate(() => document.getElementById('ach-panel').hidden || document.getElementById('menu').hidden), JSON.stringify(back));
+if (!back.playing) await play();
+
+// The pause menu's button, Back and Escape.
+await page.evaluate(() => document.exitPointerLock());
+await page.waitForFunction(() => window.game.state === 'menu' && !document.getElementById('menu').hidden, null, { timeout: 10000 });
+const order = await page.evaluate(() => [...document.querySelectorAll('#main-panel button')].map((b) => b.id));
+check('the pause menu has Achievements between Settings and Save and quit',
+  order.indexOf('open-achievements') === order.indexOf('open-settings') + 1 && order.indexOf('save-quit') === order.indexOf('open-achievements') + 1, order.join());
+await page.click('#open-achievements');
+check('the Achievements button opens the same panel', await panelShown() && (await readPanel('#ach-screen')).count === '1 of 50 in this world');
+await page.click('#ach-panel .back');
+check('Back returns to the main panel', await page.evaluate(() => !document.getElementById('main-panel').hidden && document.getElementById('ach-panel').hidden));
+await page.click('#open-achievements');
+await page.keyboard.press('Escape');
+check('Escape on the panel returns to the main panel', await page.evaluate(() => !document.getElementById('main-panel').hidden
+  && document.getElementById('ach-panel').hidden && window.game.state === 'menu'));
+// Rebinding: J pressed while capturing a key for Achievements binds it and opens nothing.
+const capture = async (code) => {
+  await page.evaluate(() => {
+    [...document.querySelectorAll('#settings-screen .tab')].find((t) => t.textContent === 'Controls')?.click();
+    const row = [...document.querySelectorAll('#settings-screen .keyrow')].find((r) => r.firstChild.textContent === 'Achievements');
+    row.querySelector('.keybind').click();
+  });
+  await page.keyboard.press(code);
+  await wait(200);
+  return page.evaluate(() => ({
+    key: window.game.settings.keys.achievements,
+    label: [...document.querySelectorAll('#settings-screen .keyrow')].find((r) => r.firstChild.textContent === 'Achievements')?.lastChild.textContent,
+    settings: !document.getElementById('settings-panel').hidden, panel: !document.getElementById('ach-panel').hidden,
+  }));
+};
+await page.click('#open-settings');
+let cap = await capture('KeyK');
+check('Settings: Achievements rebinds to K', cap.key === 'KeyK' && cap.label === 'K' && cap.settings && !cap.panel, JSON.stringify(cap));
+check('the controls list follows it', await page.evaluate(() => [...document.querySelectorAll('#controls-help div')].some((d) => d.textContent === 'K achievements')));
+await page.click('#settings-panel .back');
+await play();
+await page.keyboard.press('KeyJ');
+await frames(3);
+check('J no longer opens the panel', await page.evaluate(() => window.game.state === 'playing' && document.getElementById('ach-panel').hidden));
+await page.keyboard.press('KeyK');
+check('K does', await waitPanel());
+await page.keyboard.press('Escape');
+await page.click('#open-settings');
+cap = await capture('KeyJ');
+check('capturing J for Achievements binds it and does not open the panel', cap.key === 'KeyJ' && cap.settings && !cap.panel, JSON.stringify(cap));
+await page.click('#settings-panel .back');
+await play();
 
 // ---------- craft a Crafting Table from the book ----------
 await page.evaluate((ids) => { window.game.inv.slots[0] = { id: ids.PLANKS, count: 4 }; }, ids);
@@ -363,4 +488,107 @@ check('a snapshot 5 save opens with no errors and earns Black Seam and Second Sk
 
 check('no errors logged', errors.length === 0, errors.join(' | '));
 await g.close();
+
+// ---------- the title screen's Achievements: the installation's record ----------
+// The record holds Small Flame from a world called Other and a row of a mod that is gone.
+const AT = Date.UTC(2026, 10, 3, 12);
+const SEED = { version: 1, earned: { small_flame: { world: 'Other', at: AT }, 'gone_mod:thing': { world: 'Other', at: AT } } };
+const T = await startGame({ query: '', title: true, init: `try { if (!sessionStorage.getItem('seeded')) {
+  localStorage.setItem('blockhaven-achievements-v1', ${JSON.stringify(JSON.stringify(SEED))}); sessionStorage.setItem('seeded', '1'); } } catch {}` });
+{
+  const page = T.page;
+  const titleOrder = await page.evaluate(() => [...document.querySelectorAll('#t-main .title-buttons button')].map((b) => b.id));
+  check('the title has Achievements between Singleplayer and Settings',
+    titleOrder.indexOf('t-achievements') === titleOrder.indexOf('t-single') + 1 && titleOrder.indexOf('t-open-settings') === titleOrder.indexOf('t-achievements') + 1, titleOrder.join());
+  const readT = () => page.evaluate(() => {
+    const root = document.getElementById('t-ach-screen');
+    const row = (id) => { const r = root.querySelector(`.ach-row[data-id="${id}"]`); return r && { cls: r.className, name: r.querySelector('.ach-name').firstChild.textContent, text: r.querySelector('.ach-text').textContent, tag: r.querySelector('.ach-tag')?.textContent || '' }; };
+    return { shown: !document.getElementById('t-ach').hidden && document.getElementById('t-main').hidden, count: root.querySelector('.ach-count')?.textContent,
+      rows: root.querySelectorAll('.ach-row').length, flame: row('small_flame'), timber: row('first_timber'), gone: row('gone_mod:thing'),
+      h3: [...root.querySelectorAll('h3')].map((h) => h.textContent), stray: root.querySelectorAll('b:not(.ach-name)').length };
+  });
+  await page.click('#t-achievements');
+  let tv = await readT();
+  check('the title panel opens and counts "1 of 50" (the gone mod\'s row is not counted)', tv.shown && tv.count === '1 of 50' && tv.rows === 50 && !tv.gone && tv.h3.length === 6, JSON.stringify({ ...tv, flame: undefined }));
+  check('the earned row reads "Earned in Other · " and a date', tv.flame?.cls === 'ach-row earned' && /^Earned in Other · .*2026/.test(tv.flame.text), JSON.stringify(tv.flame));
+  check('an unearned row is locked with its hint', tv.timber?.cls === 'ach-row locked' && tv.timber.text === 'Break a log.', JSON.stringify(tv.timber));
+  if (SHOTS) {
+    for (const [w, h, ui, name] of [[1280, 720, 1, 'ach-title-1280-100.png'], [800, 500, 1.5, 'ach-title-800-150.png'], [800, 500, 1, 'ach-title-800-100.png']]) {
+      await page.setViewportSize({ width: w, height: h });
+      await wait(300);
+      const fit = await page.evaluate((ui) => {
+        document.documentElement.style.setProperty('--ui', String(ui));
+        const s = document.getElementById('t-ach-screen');
+        s.scrollTop = 120;
+        const wide = [...s.querySelectorAll('.ach-row')].filter((r) => r.scrollWidth > r.clientWidth + 1).length;
+        return { scrolls: s.scrollHeight > s.clientHeight, wide };
+      }, ui);
+      await shotOf(page, name, ` ${JSON.stringify(fit)}`);
+    }
+    await page.setViewportSize({ width: 960, height: 600 });
+  }
+  await page.click('#t-ach .back');
+  check('Back returns to the title', await page.evaluate(() => !document.getElementById('t-main').hidden && document.getElementById('t-ach').hidden));
+  await page.click('#t-achievements');
+  await page.keyboard.press('Escape');
+  check('Escape returns to the title too', await page.evaluate(() => !document.getElementById('t-main').hidden && document.getElementById('t-ach').hidden));
+
+  // A world name is the player's own text: shown as text, never as markup.
+  await page.evaluate((AT) => localStorage.setItem('blockhaven-achievements-v1', JSON.stringify({ version: 1, earned: { first_timber: { world: '<b>x</b>', at: AT } } })), AT);
+  await page.click('#t-achievements');
+  tv = await readT();
+  check('a world named <b>x</b> is shown as text', tv.timber?.text.startsWith('Earned in <b>x</b> · ') && tv.stray === 0, JSON.stringify({ timber: tv.timber, stray: tv.stray }));
+  await page.click('#t-ach .back');
+
+  // Earned elsewhere: in a world, what the record holds from Other is tagged, hidden rows by their name.
+  await page.evaluate(([SEED, AT]) => {
+    SEED.earned.feet_on_a_cloud = { world: 'Other', at: AT };
+    localStorage.setItem('blockhaven-achievements-v1', JSON.stringify(SEED));
+  }, [SEED, AT]);
+  await page.goto(T.base + '?seed=e2e-ach-elsewhere&mode=survival');
+  await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
+  await page.click('#open-achievements');
+  const ev = await page.evaluate(() => {
+    const row = (id) => { const r = document.querySelector(`#ach-screen .ach-row[data-id="${id}"]`); return r && { cls: r.className, name: r.querySelector('.ach-name').firstChild.textContent, text: r.querySelector('.ach-text').textContent, tag: r.querySelector('.ach-tag')?.textContent || '' }; };
+    return { count: document.querySelector('#ach-screen .ach-count').textContent, flame: row('small_flame'), cloud: row('feet_on_a_cloud') };
+  });
+  check('in another world Small Flame is locked, tagged "earned elsewhere", and not counted', ev.flame?.cls === 'ach-row locked' && ev.flame.tag === 'earned elsewhere'
+    && ev.flame.text === 'Place a torch.' && ev.count === '0 of 50 in this world', JSON.stringify(ev));
+  check('a hidden row in the record shows its real name with the tag', ev.cloud?.cls === 'ach-row locked' && ev.cloud.name === 'Feet on a Cloud' && ev.cloud.tag === 'earned elsewhere', JSON.stringify(ev.cloud));
+  if (SHOTS) { await page.evaluate(() => { document.getElementById('ach-screen').scrollTop = 0; }); await shotOf(page, 'ach-world-elsewhere.png'); }
+
+  // Deleting a world keeps the record.
+  await page.evaluate((SEED) => { delete SEED.earned.feet_on_a_cloud; localStorage.setItem('blockhaven-achievements-v1', JSON.stringify(SEED)); }, SEED);
+  await page.click('#ach-panel .back');
+  await page.click('#save-quit');
+  await page.waitForSelector('#t-single:not([disabled])', { timeout: 60000 });
+  await page.click('#t-single');
+  await page.click('#open-newworld');
+  await page.fill('#nw-name', 'Keepsake Vale');
+  await page.click('#create-world');
+  await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
+  const got = await page.evaluate(async () => {
+    const { B } = await import('/src/blocks.js');
+    window.game.achievements.track('break', { id: B.LOG });
+    return window.game.achievements.tracker.has('first_timber') && window.game.achievements.record().first_timber?.world;
+  });
+  check('a world made on the title screen earns First Timber in its name', got === 'Keepsake Vale', got);
+  await page.click('#save-quit');
+  await page.waitForSelector('#t-single:not([disabled])', { timeout: 60000 });
+  await page.click('#t-single');
+  const deleted = await page.evaluate(() => {
+    const row = [...document.querySelectorAll('#world-list .world-row')].find((r) => r.querySelector('.world-title')?.textContent === 'Keepsake Vale');
+    if (!row) return 'no row';
+    row.querySelector('.world-actions .danger').click();
+    row.querySelector('.world-confirm .danger').click();
+    return [...document.querySelectorAll('#world-list .world-title')].some((t) => t.textContent === 'Keepsake Vale') ? 'still there' : 'deleted';
+  });
+  await page.click('#t-worlds .back');
+  await page.click('#t-achievements');
+  tv = await readT();
+  check('after the world is deleted the title panel still reads "Earned in Keepsake Vale"', deleted === 'deleted'
+    && tv.timber?.cls === 'ach-row earned' && tv.timber.text.startsWith('Earned in Keepsake Vale · ') && tv.count === '2 of 50', JSON.stringify({ deleted, timber: tv.timber, count: tv.count }));
+  check('no errors logged on the title screen part', T.errors.length === 0, T.errors.join(' | '));
+}
+await T.close();
 summary();

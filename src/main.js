@@ -30,6 +30,7 @@ import { SURFACE_BIOME_KEYS, BIOME_KEYS, UNDER_NAMES } from './biomes.js';
 import { liveSettings, onFullscreenChange, applyUiScale as applyUiScaleTo } from './window-settings.js';
 import { Tracker, ACHIEVEMENTS, UNDER_KEYS } from './achievements.js';
 import { readRecord, noteEarned } from './achievement-record.js';
+import { renderAchievements } from './achievements-ui.js';
 import { CROPS } from './content.js';
 
 const DAY_LENGTH = 1200;
@@ -508,6 +509,7 @@ function renderControlsHelp() {
     ['Right click', 'place / eat'],
     ['Right click', 'open tables, furnaces and chests'],
     [k('inventory'), 'inventory & crafting'],
+    [k('achievements'), 'achievements'],
     [k('drop'), 'drop item'],
     ['1–9', 'select · wheel too'],
     ['Middle click', 'pick block'],
@@ -601,9 +603,15 @@ const settingsScreen = buildSettingsScreen($('settings-screen'), {
 onFullscreenChange(() => { if (!$('settings-panel').hidden) settingsScreen.refresh(); });
 
 const showPanel = (id) => {
-  for (const p of ['main-panel', 'settings-panel']) $(p).hidden = p !== id;
+  for (const p of ['main-panel', 'settings-panel', 'ach-panel']) $(p).hidden = p !== id;
 };
 $('open-settings').addEventListener('click', () => { settingsScreen.refresh(); showPanel('settings-panel'); });
+// This world's achievements, with what was earned in other worlds tagged.
+function showAchievements() {
+  renderAchievements($('ach-screen'), { record: readRecord(), tracker });
+  showPanel('ach-panel');
+}
+$('open-achievements').addEventListener('click', showAchievements);
 document.querySelectorAll('#menu .back').forEach((b) => b.addEventListener('click', () => showPanel('main-panel')));
 
 $('respawn').addEventListener('click', () => {
@@ -682,6 +690,11 @@ window.addEventListener('keydown', (e) => {
     if (bound(e.code, 'inventory') || e.code === 'Escape') { e.preventDefault(); ui.closeScreen(); lock(); }
     return;
   }
+  // The Achievements panel of the pause menu: its key goes back to play, Escape to the menu.
+  if (state === 'menu' && !$('ach-panel').hidden && !menu.hidden && !settingsScreen.capturing) {
+    if (bound(e.code, 'achievements') && !e.repeat) { e.preventDefault(); if (ready) lock(); } else if (e.code === 'Escape') showPanel('main-panel');
+    return;
+  }
   if (state !== 'playing') return;
   keys.add(e.code);
   if (e.code === 'Space' || e.code === 'Tab' || /^F\d+$/.test(e.code) || e.ctrlKey || KEY_ACTIONS.some(([a]) => bound(e.code, a))) e.preventDefault();
@@ -709,6 +722,12 @@ window.addEventListener('keydown', (e) => {
     }
   }
   if (bound(e.code, 'inventory')) openScreen('inventory');
+  // Opens the pause menu on the Achievements panel (the game pauses as it does for Escape).
+  if (bound(e.code, 'achievements') && !e.repeat && !bound(e.code, 'inventory')) {
+    showAchievements();
+    keys.clear();
+    document.exitPointerLock();
+  }
 });
 
 // The inventory, or the screen of a crafting table, furnace or chest at pos. The game keeps running
