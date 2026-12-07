@@ -376,7 +376,15 @@ function track(type, data) {
   for (const id of got) ui.achievementToast(achievementName(id));
   const name = worldName();
   noteEarned(got.map((id) => ({ id, world: name, at: tracker.earned.get(id) })));
-  writeSave();
+  saveSoon();
+}
+// The world save after an unlock waits for the click or key that earned it to finish: an unlock
+// inside a craft or a furnace take happens before the stack reaches the cursor or a slot.
+let saveQueued = false;
+function saveSoon() {
+  if (saveQueued) return;
+  saveQueued = true;
+  queueMicrotask(() => { saveQueued = false; writeSave(); });
 }
 const trackArmor = () => track('armor', inv.armor.map((s) => (s ? s.id : null)));
 // The crop key a broken block was harvested as: a field crop's last stage (one with a ripe drop).
