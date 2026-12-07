@@ -28,6 +28,9 @@ import * as worlds from './worlds.js';
 import { normalizeGen, genLabel } from './gensettings.js';
 import { SURFACE_BIOME_KEYS, BIOME_KEYS, UNDER_NAMES } from './biomes.js';
 import { liveSettings, onFullscreenChange, applyUiScale as applyUiScaleTo } from './window-settings.js';
+import { Tracker, ACHIEVEMENTS, UNDER_KEYS } from './achievements.js';
+import { readRecord, noteEarned } from './achievement-record.js';
+import { CROPS } from './content.js';
 
 const DAY_LENGTH = 1200;
 const REACH = 5;
@@ -96,6 +99,8 @@ let difficulty = DIFFICULTIES[save?.difficulty] ? save.difficulty : DIFFICULTIES
 // save.seen: item ids ever held (recipe discovery); older saves have none and seed it from the inventory.
 // save.armor: the four worn pieces; older saves have none.
 const inv = new Inventory(save?.inv, save?.seen, save?.armor);
+// save.achievements: what this world has earned and its progress; older saves have none.
+const tracker = new Tracker(save?.achievements);
 player.armor = new Armor(inv.armor);
 if (!save) {
   if (player.mode === 'creative') DEFAULT_HOTBAR.forEach((id, i) => { inv.slots[i] = { id, count: 64 }; });
@@ -168,6 +173,7 @@ function writeSave() {
       mods: world.serializeMods(),
       tiles: world.data.serialize(),
       growth: world.serializeGrowth(),
+      achievements: tracker.serialize(),
     });
     worlds.updateWorld(worldId, { mode: player.mode, difficulty, lastPlayed: Date.now() });
     saveError = '';
@@ -332,6 +338,9 @@ const ui = new UI(atlas, {
   dropItem: (id, count, dur) => throwItem(id, count, dur),
   dropAtFeet: (id, count, dur) => dropAtFeet(id, count, dur),
   sound: (n) => audio.play(n),
+  crafted: (id, count) => track('craft', { id, count }),
+  smelted: (id, count) => track('smelt', { id, count }),
+  changed: () => trackArmor(),
 });
 // The crafting grid and cursor as saved: unknown items are dropped; a saved cursor stack, and what
 // was in an open crafting table (save.spill), go back into the inventory, else into the grid, else
@@ -353,6 +362,38 @@ for (const s of inv.misplaced.splice(0)) {
 }
 // Creative has no grid: give its items back.
 if (player.mode === 'creative') ui.returnAll();
+
+// ---------- Achievements ----------
+// Earned only in Survival (what was earned before stays earned in Creative). Each unlock shows a
+// toast, goes into the installation's record (achievement-record.js) and saves the world at once.
+const worldName = () => worlds.getWorld(worldId)?.name || worldEntry.name;
+const achievementName = (id) => ACHIEVEMENTS.find((a) => a.id === id)?.name ?? id;
+function track(type, data) {
+  if (player.mode !== 'survival') return;
+  const got = tracker.handle(type, data);
+  if (got.length === 0) return;
+  for (const id of got) ui.achievementToast(achievementName(id));
+  const name = worldName();
+  noteEarned(got.map((id) => ({ id, world: name, at: tracker.earned.get(id) })));
+  writeSave();
+}
+const trackArmor = () => track('armor', inv.armor.map((s) => (s ? s.id : null)));
+// The crop key a broken block was harvested as: a field crop's last stage (one with a ripe drop).
+const RIPE_CROPS = new Set(CROPS.filter((c) => c.ripe).map((c) => c.key));
+const harvestKey = (def) => (def.crop && def.crop.next === null && RIPE_CROPS.has(def.crop.key) ? def.crop.key : null);
+inv.onHeld = (id) => track('item', id);
+entities.onMobKilled = (type) => track('kill', type);
+// The record heals: what this world earned that the record lacks goes in, with this world's name.
+{
+  const record = readRecord();
+  const missing = [...tracker.earned].filter(([id]) => !Object.hasOwn(record, id));
+  if (missing.length) noteEarned(missing.map(([id, at]) => ({ id, world: worldName(), at })));
+}
+// A world from before achievements: what it carries and wears counts.
+if (save && save.achievements === undefined && player.mode === 'survival') {
+  inv.noteHeld();
+  trackArmor();
+}
 
 entities.onPickup = (id, count, dur) => {
   const left = inv.add(id, count, dur);
@@ -379,6 +420,7 @@ player.onArmorBreak = (stacks) => {
   for (const s of stacks) ui.toast(`Your ${itemDef(s.id).name} broke!`);
   audio.play('break', { mat: 'stone' });
   if (ui.screen === 'inventory') ui.renderInventory();
+  trackArmor();
 };
 player.onDeath = () => {
   if (ui.screen) ui.closeScreen();
@@ -804,6 +846,9 @@ function breakBlock(hit) {
   const def = BLOCKS[hit.id];
   if (!world.setBlock(x, y, z, B.AIR)) return;
   emitModEvent('blockBroken', { x, y, z, id: hit.id });
+  track('break', { id: hit.id });
+  const crop = harvestKey(def);
+  if (crop) track('harvest', crop);
   audio.play('break', { mat: def.sound, pos: [x + 0.5, y + 0.5, z + 0.5] });
   entities.spawnParticles(hit.id, x, y, z);
   if (player.survival) {
@@ -906,7 +951,7 @@ function useBucket(b = raycast(world, player.eye(), player.look(), REACH)) {
     else audio.play('splash', { pos });
     if (player.survival) {
       inv.takeOne(selected);
-      if (!inv.slots[selected]) { inv.slots[selected] = { id: got.filled, count: 1 }; inv.seen.add(got.filled); }
+      if (!inv.slots[selected]) { inv.slots[selected] = { id: got.filled, count: 1 }; inv.seen.add(got.filled); track('item', got.filled); }
       else if (inv.add(got.filled, 1) > 0) dropAtFeet(got.filled, 1);
     }
   } else {
@@ -915,6 +960,7 @@ function useBucket(b = raycast(world, player.eye(), player.look(), REACH)) {
     // Mods hear of the poured source as of any placed block (water from the palette sends the same).
     // Scooping sends nothing: no fluid is ever broken as a block, so mods never get blockBroken for one.
     emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: it.pours });
+    track('place', { id: it.pours, y: p[1], top: WH - 1 });
     const pos = [p[0] + 0.5, p[1] + 0.5, p[2] + 0.5];
     if (it.pours === B.LAVA) audio.play('place', { mat: 'stone', pos });
     else audio.play('splash', { pos });
@@ -1040,6 +1086,7 @@ function placeBlock(b, id) {
   if (!world.setBlock(...p, pl.id)) return false;
   if (pl.also && !world.setBlock(...pl.also.p, pl.also.id)) { world.setBlock(...p, before); return false; }
   emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id });
+  track('place', { id: pl.id, y: p[1], top: WH - 1 });
   audio.play('place', { mat: def.sound, pos: p });
   return true;
 }
@@ -1148,6 +1195,21 @@ let heightCache = new Map(), heightCacheAge = 0;
 let fovNow = settings.fov;
 let infoTimer = 0;
 
+// Once a second while simulating: where the player is, for the biome, depth and height achievements.
+let achievementTimer = 0;
+function trackPlace() {
+  if (player.mode !== 'survival' || player.dead) return;
+  const [px, py, pz] = player.pos;
+  const x = Math.floor(px), y = Math.floor(py), z = Math.floor(pz);
+  track('biome', BIOME_KEYS[world.biomeAt(x, z)]);
+  const u = world.terrain.under(x, y, z);
+  if (u !== 0) track('under', UNDER_KEYS[u - 1]);
+  if (!player.onGround) return;
+  track('y', { y: py, sea: world.sea });
+  const island = world.terrain.sample(x, z).island;
+  if (island && py >= island.base) track('island');
+}
+
 function frame(now) {
   // Max framerate: skip display frames until enough time has passed.
   if (settings.maxFps > 0 && now - last < 1000 / settings.maxFps - 1.5) { requestAnimationFrame(frame); return; }
@@ -1194,6 +1256,7 @@ function frame(now) {
         player.peacefulRegen = (player.peacefulRegen || 0) + dt;
         if (player.peacefulRegen >= 2) { player.peacefulRegen = 0; player.health = Math.min(20, player.health + 1); }
       }
+      track('distance', Math.hypot(player.pos[0] - prev[0], player.pos[2] - prev[1]));
       if (player.onGround && !player.inWater) {
         stepDist += Math.hypot(player.pos[0] - prev[0], player.pos[2] - prev[1]);
         if (stepDist > 2.1) { stepDist = 0; audio.play('step', { mat: BLOCKS[player.groundBlock()].sound }); }
@@ -1204,6 +1267,8 @@ function frame(now) {
     if (player.pos[1] < -40) {
       if (player.survival) player.damage(1000, null, 'void'); else placeAtSpawn();
     }
+    achievementTimer += dt;
+    if (achievementTimer >= 1) { achievementTimer = 0; trackPlace(); }
     mouse.attackCd -= dt;
     if (active && !player.dead) {
       hit = lookHit();
@@ -1333,6 +1398,7 @@ window.game = {
   get difficulty() { return difficulty; },
   // Whether the current right-click press is spent (a door, a bucket that acted, a mod): for tests.
   get useBlocked() { return mouse.useBlocked; },
+  achievements: { tracker, track, record: () => readRecord() },
   setTime: (t) => { timeOfDay = t; },
   breakBlock, placeAtSpawn, spawnAt, placeBlock, pickBlock, lookHit, placeableId,
   openBlock: (x, y, z) => openBlock(x, y, z),

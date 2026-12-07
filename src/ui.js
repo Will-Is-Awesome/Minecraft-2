@@ -20,7 +20,9 @@ const PALETTE_TABS = [['all', 'All'], ['natural', 'Natural'], ['stone', 'Stone']
 export class UI {
   constructor(atlas, game) {
     this.atlas = atlas;
-    this.game = game; // { inv, player, world, getSelected, setSelected, mode(), dropItem(id,count,dur), dropAtFeet(id,count,dur), sound(name) }
+    // { inv, player, world, getSelected, setSelected, mode(), dropItem(id,count,dur), dropAtFeet(id,count,dur), sound(name),
+    //   crafted(id, count), smelted(id, count), changed() } — the last three for achievements.
+    this.game = game;
     this.screen = null; // null | 'inventory' | 'table' | 'furnace' | 'chest'
     this.open = null;   // the open table, furnace or chest: { kind, pos: [x, y, z], data }
     this.onAutoClose = null; // called when a screen closes by itself (block gone, player too far)
@@ -35,16 +37,54 @@ export class UI {
     this.setupPalette();
     // The inventory's 2×2 crafting grid and its recipe book.
     this.grid = new CraftGrid(2);
+    this.grid.onCraft = (st) => this.crafted(st.id, st.count);
     this.book = new RecipeBook(this, $('recipes'), {
       grid: this.grid, searchId: 'recipe-search',
       onChange: () => { this.afterChange(); },
     });
     // The crafting table's 3×3 grid (not saved: closing the screen returns its items).
     this.tableGrid = new CraftGrid(3);
+    this.tableGrid.onCraft = (st) => this.crafted(st.id, st.count);
     this.tableBook = new RecipeBook(this, $('bs-recipes'), {
       grid: this.tableGrid, table: true, searchId: 'table-recipe-search',
       onChange: () => { this.afterChange(); },
     });
+    // Achievement toasts: the names waiting behind the one shown.
+    this.toastQueue = [];
+    this.toastShown = 0; // when the one shown appeared (ms), or 0 when none is
+    this.toastTimer = 0;
+  }
+
+  crafted(id, count) { if (this.game.crafted) this.game.crafted(id, count); }
+
+  // ---------- Achievement toasts ----------
+  /** Show "Achievement earned" with a name, after any already waiting. */
+  achievementToast(name) {
+    this.toastQueue.push(name);
+    if (!this.toastShown) this.nextToast();
+    else this.scheduleToast();
+  }
+
+  // `at`: when this toast is due to appear (a late timer does not stretch the queue).
+  nextToast(at = performance.now()) {
+    const el = $('ach-toast');
+    clearTimeout(this.toastTimer);
+    const name = this.toastQueue.shift();
+    if (name === undefined) { el.hidden = true; this.toastShown = 0; return; }
+    el.querySelector('b').textContent = name;
+    el.hidden = false;
+    this.toastShown = at;
+    this.game.sound('achievement');
+    this.scheduleToast();
+  }
+
+  // Each toast stays 3 s, or 1.2 s while more are waiting.
+  scheduleToast() {
+    clearTimeout(this.toastTimer);
+    const due = this.toastShown + (this.toastQueue.length ? 1200 : 3000);
+    const wait = due - performance.now();
+    // A timer that fires late counts from when it was due; one already overdue starts now.
+    this.toastTimer = setTimeout(() => this.nextToast(wait > 0 ? Math.min(due, performance.now()) : performance.now()), Math.max(0, wait));
   }
 
   // ---------- Creative palette: category tabs and search ----------
@@ -316,6 +356,7 @@ export class UI {
     if (sound) this.game.sound(sound);
     this.render();
     this.renderHotbar();
+    if (this.game.changed) this.game.changed();
   }
 
   renderInventory() {
@@ -409,7 +450,7 @@ export class UI {
       this.renderGrid($('bs-grid'), $('bs-out'), this.tableGrid);
       this.tableBook.render();
     } else if (kind === 'furnace') {
-      const slots = furnaceSlots(data);
+      const slots = furnaceSlots(data, (id, n) => { if (this.game.smelted) this.game.smelted(id, n); });
       o.key = [data.input, data.fuel, data.output].map((s) => (s ? s.id + ':' + s.count : '-')).join('|');
       for (const [name, el] of [['input', 'fu-input'], ['fuel', 'fu-fuel'], ['output', 'fu-out']]) {
         const slot = this.refSlotEl(slots[name], all);
@@ -555,6 +596,7 @@ export class RecipeBook {
       for (let times = all ? 64 : 1; times > 0 && inv.canCraft(r); times--) {
         const res = inv.craft(r);
         if (res && res[1] > 0) ui.game.dropAtFeet(res[0], res[1]);
+        if (res) ui.crafted(r.out[0], r.out[1]);
         ok = true;
       }
     } else {

@@ -14,6 +14,7 @@ import { blockDrops } from './blocks.js';
 import { EXTRA_TILES, TILE, MAX_TILE } from './textures.js';
 import { modTier } from './content.js';
 import { modStoreKey } from './worlds.js';
+import { removeModAchievements } from './achievements.js';
 
 export const MOD_API_VERSION = '1.2.0';
 
@@ -469,6 +470,7 @@ function rollback(modId) {
   for (const list of listeners.values()) {
     for (let i = list.length - 1; i >= 0; i--) if (list[i].modId === modId) list.splice(i, 1);
   }
+  removeModAchievements(modId);
 }
 
 // Called by the game. A failing listener is reported once and then disabled.
