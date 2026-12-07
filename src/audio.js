@@ -147,6 +147,7 @@ export class Audio {
       case 'burp': this.tone(dest, t, 0.35, 'sawtooth', 120, 70, 0.25); break;
       case 'pop': this.tone(dest, t, 0.09, 'sine', 600 * p, 1400 * p, 0.25); break;
       case 'click': this.tone(dest, t, 0.05, 'square', 1200, 900, 0.08); break;
+      case 'achievement': for (let i = 0; i < 3; i++) this.tone(dest, t + i * 0.1, 0.18, 'triangle', [660, 880, 1320][i], [660, 880, 1320][i], 0.2); break;
       case 'craft': this.tone(dest, t, 0.12, 'triangle', 520, 780, 0.2); this.tone(dest, t + 0.08, 0.16, 'triangle', 780, 1040, 0.18); break;
       case 'splash': this.noiseBurst(dest, t, 0.5, 'lowpass', 1200, 1, 0.8, 0.02); break;
       case 'swing': this.noiseBurst(dest, t, 0.12, 'bandpass', 1800 * p, 0.6, 0.25, 0.03); break;
