@@ -6,17 +6,18 @@
 //   - entrypoints.main:    an ES module exporting `default` or `init`, called with the API
 // Full documentation: the Minecraft-2-Modding-Support repository (docs/api.md).
 import { B, BLOCKS, FLOW_BASE, defineBlock, refreshBlockTables, isBlockId, MOD_HIGH_BLOCK_IDS, VANILLA_TILES } from './blocks.js';
-import { I, ITEMS, CREATIVE_ITEMS } from './items.js';
+import { I, ITEMS, CREATIVE_ITEMS, isKnownItem } from './items.js';
 import { RECIPES } from './recipes.js';
 import { EXTRA_ORES, GEN_HOOKS } from './world.js';
-import { BIOME_KEYS } from './biomes.js';
+import { BIOME_KEYS, BIOME_NAMES, BIOMES, UNDER_NAMES } from './biomes.js';
+import { WH } from './consts.js';
 import { blockDrops } from './blocks.js';
 import { EXTRA_TILES, TILE, MAX_TILE } from './textures.js';
 import { modTier } from './content.js';
 import { modStoreKey } from './worlds.js';
-import { removeModAchievements } from './achievements.js';
+import { removeModAchievements, UNDER_KEYS } from './achievements.js';
 
-export const MOD_API_VERSION = '1.2.0';
+export const MOD_API_VERSION = '1.3.0';
 
 // Ids handed to mods, in order. Blocks: 64..255, then 24576..65535 (the world stores 16-bit
 // block ids). Items: 1024..16383, then 65536 and up. Textures: the rest of the atlas.
@@ -33,13 +34,16 @@ const SOUNDS = ['stone', 'dirt', 'grass', 'sand', 'wood', 'glass', 'snow'];
 const UI_SOUNDS = ['place', 'break', 'swing', 'hit', 'eat', 'burp', 'splash', 'thunder', 'hurt'];
 const STORE_KEY = 'blockhaven-mod-store2';
 
-// Tool tiers grew from three (wood 1, stone 2, skyglass 3) to the seven in content.js. A mod
-// written for mod API below 1.3 has its tiers read through modTier (3 = skyglass = 6).
-// The launcher checks each mod's declared modApi range but does not pass it to the game, so
-// a mod without one counts as written for this game's API; while that is 1.2.x, every mod is.
-const minVersion = (range) => /(\d+)\.(\d+)/.exec(String(range || ''))?.slice(1).map(Number) || null;
-const before13 = ([a, b]) => a < 1 || (a === 1 && b < 3);
-const usesOldTiers = (mod) => before13(minVersion(mod.modApi) || minVersion(MOD_API_VERSION));
+// Which API a mod was written for: the first version number in its declared modApi range
+// (the desktop game reads it from the mod's blockhaven.mod.json). No readable range means
+// before 1.3. A mod written before 1.3 keeps the old meanings: tool tiers 1-3 (3 = skyglass,
+// read through modTier) and ore heights for the old 128-tall world (144 is added).
+export const writtenBefore13 = (mod) => {
+  const m = typeof mod.modApi === 'string' ? /(\d+)\.(\d+)/.exec(mod.modApi) : null;
+  if (!m) return true;
+  const [a, b] = [+m[1], +m[2]];
+  return a < 1 || (a === 1 && b < 3);
+};
 
 // The running game (world, player, inventory, ...). main.js connects it once
 // the world exists; until then the world/player API throws a clear error.
@@ -78,6 +82,7 @@ GEN_HOOKS.push((raw) => {
 });
 
 const listeners = new Map(); // event -> [{ modId, fn }]
+const undoers = new Map();   // modId -> [fn], run if the mod is rolled back
 const names = new Map();     // 'mod:key' -> id, for everything mods registered
 const tileOf = new Map();    // 'mod:texture' -> atlas tile index
 export const loadedMods = []; // { id, name, version, ok, error }
@@ -151,7 +156,28 @@ function hashStr(str) {
 
 // ---------- the API given to each mod ----------
 function createApi(mod, base, pending) {
-  const tierOf = usesOldTiers(mod) ? modTier : (t) => t;
+  const old = writtenBefore13(mod);
+  // Shared by every section: errors read "<mod id>: <where>: <problem>".
+  const fail = (where, problem) => { throw new Error(`${mod.id}: ${where}: ${problem}`); };
+  const refAt = (where, ref) => {
+    let id;
+    try { id = resolve(ref); } catch (e) { fail(where, e.message); }
+    if (!isKnownItem(id)) fail(where, 'no such block or item');
+    return id;
+  };
+  const intAt = (where, v, min, max) => {
+    if (!Number.isInteger(v) || v < min || v > max) fail(where, `must be a whole number from ${min} to ${max}`);
+    return v;
+  };
+  /** A step run when the mod's init has finished, so it can name things registered later. */
+  const late = (fn) => { pending.lateResolve.push(fn); };
+  /** Undo something outside the tables rollback() knows, if this mod fails to load. */
+  const onRollback = (fn) => {
+    if (!undoers.has(mod.id)) undoers.set(mod.id, []);
+    undoers.get(mod.id).push(fn);
+  };
+  const tierOf = (where, t, min) => (old ? modTier(t | 0 || min) : intAt(where, t ?? min, min, 7));
+  let oreCount = 0;
   const qualify = (key) => {
     if (typeof key !== 'string' || !KEY_RE.test(key)) throw new Error(`Invalid key "${key}" (use lowercase letters, digits and _)`);
     return `${mod.id}:${key}`;
@@ -222,7 +248,7 @@ function createApi(mod, base, pending) {
           emit: Math.max(0, Math.min(15, def.light | 0)),
           hardness: typeof def.hardness === 'number' ? def.hardness : 1,
           tool: def.tool || null,
-          tier: tierOf(def.tier | 0),
+          tier: tierOf(`blocks.${key}.tier`, def.tier, 0),
           gravity: !!def.gravity,
           replaceable: cross,
           support: cross,
@@ -271,7 +297,7 @@ function createApi(mod, base, pending) {
           const t = def.tool;
           if (!TOOLS.includes(t.type)) throw new Error(`${full}: tool.type must be one of ${TOOLS.join(', ')}`);
           item.stack = 1;
-          item.tool = { type: t.type, tier: tierOf(t.tier | 0 || 1), speed: t.speed ?? 2, dur: t.durability ?? 100, dmg: t.damage ?? 2 };
+          item.tool = { type: t.type, tier: tierOf(`items.${key}.tool.tier`, t.tier, 1), speed: t.speed ?? 2, dur: t.durability ?? 100, dmg: t.damage ?? 2 };
         }
         ITEMS[id] = item;
         names.set(full, id);
@@ -308,16 +334,30 @@ function createApi(mod, base, pending) {
 
     worldgen: {
       /** Generate ore veins in stone: { block, veinsPerChunk, minY, maxY, size } */
+      // Rows hold heights for sea level 192. Before 1.3 heights were for the old 128-tall
+      // world and are clamped, then raised by 144; from 1.3 they are real (1-495) and checked.
       addOre(o) {
-        pending.lateResolve.push(() => {
-          EXTRA_ORES.push({
-            block: resolve(o.block),
-            count: Math.max(0, Math.min(64, o.veinsPerChunk ?? 4)),
-            minY: Math.max(1, o.minY ?? 4),
-            maxY: Math.min(127, o.maxY ?? 64),
-            size: Math.max(1, Math.min(32, o.size ?? 5)),
-            mod: mod.id,
+        const where = `ores[${oreCount++}]`;
+        if (old) {
+          late(() => {
+            EXTRA_ORES.push({
+              block: resolve(o.block),
+              count: Math.max(0, Math.min(64, o.veinsPerChunk ?? 4)),
+              minY: Math.max(1, o.minY ?? 4) + 144,
+              maxY: Math.min(127, o.maxY ?? 64) + 144,
+              size: Math.max(1, Math.min(32, o.size ?? 5)),
+              mod: mod.id,
+            });
           });
+          return;
+        }
+        const minY = intAt(`${where}.minY`, o.minY ?? 148, 1, 495);
+        const maxY = intAt(`${where}.maxY`, o.maxY ?? 208, 1, 495);
+        if (minY > maxY) fail(`${where}.minY`, `must not be above maxY (${maxY})`);
+        const count = intAt(`${where}.veinsPerChunk`, o.veinsPerChunk ?? 4, 0, 64);
+        const size = intAt(`${where}.size`, o.size ?? 5, 1, 32);
+        late(() => {
+          EXTRA_ORES.push({ block: refAt(`${where}.block`, o.block), count, minY, maxY, size, mod: mod.id });
         });
       },
     },
@@ -353,6 +393,12 @@ function createApi(mod, base, pending) {
       setTime: (t) => need().setTime(((+t % 1) + 1) % 1),
       isNight: () => need().getTime() > 0.5,
       get seed() { return need().world.seed; },
+      /** Height of every world in blocks (1.3); known before a world loads. */
+      get height() { return WH; },
+      /** The loaded world's sea level (1.3): 192 in Standard worlds. */
+      get seaLevel() { return need().world.sea; },
+      /** Underground biome key at a cell (1.3), one of api.biomes.underground, or null. */
+      underBiome(x, y, z) { return UNDER_KEYS[need().world.terrain.under(fl(x), fl(y), fl(z)) - 1] ?? null; },
       /** Block or item name for an id ("STONE", "mymod:thing"). */
       nameOf: (id) => nameOf(id),
     },
@@ -401,6 +447,13 @@ function createApi(mod, base, pending) {
       wearTool: (n = 1) => need().wearTool(n),
     },
 
+    /** The biomes (1.3): surface keys as api.world.biome() gives them, and the underground ones. */
+    biomes: {
+      keys: BIOME_LIST,
+      underground: UNDER_LIST,
+      info: biomeInfo,
+    },
+
     ui: {
       /** Show a short message above the hotbar. */
       toast: (text) => need().toast(String(text)),
@@ -418,7 +471,8 @@ function createApi(mod, base, pending) {
        * Listen for a game event. Events: 'ready' (world loaded), 'tick' ({ dt }),
        * 'blockBroken' ({ x, y, z, id }), 'blockPlaced' ({ x, y, z, id }),
        * 'useItem' ({ item, count, hit, preventDefault }) and
-       * 'chunkGenerated' ({ cx, cz, x0, z0, getBlock, setBlock, topY, biome, random }).
+       * 'chunkGenerated' ({ cx, cz, x0, z0, height, seaLevel, getBlock, setBlock, topY, biome, random })
+       * (height and seaLevel from 1.3).
        */
       on(event, fn) {
         if (!listeners.has(event)) listeners.set(event, []);
@@ -446,6 +500,16 @@ function resolve(ref) {
 }
 
 const biomeKey = (b) => BIOME_KEYS[b] || 'plains';
+const BIOME_LIST = Object.freeze([...BIOME_KEYS]);
+const UNDER_LIST = Object.freeze([...UNDER_KEYS]);
+/** { key, name, id, underground, precipitation, spawnable } for a surface key, { key, name, id, underground } for an underground one, else null. */
+function biomeInfo(key) {
+  if (typeof key !== 'string') return null;
+  let id = BIOME_KEYS.indexOf(key);
+  if (id >= 0) return { key, name: BIOME_NAMES[id], id, underground: false, precipitation: BIOMES[id].precip, spawnable: BIOMES[id].spawnable };
+  id = UNDER_KEYS.indexOf(key) + 1;
+  return id > 0 ? { key, name: UNDER_NAMES[id], id, underground: true } : null;
+}
 function nameOf(id) {
   for (const [k, v] of names) if (v === id) return k;
   for (const k in B) if (B[k] === id) return k;
@@ -457,6 +521,12 @@ export { biomeKey };
 // Undo everything a mod registered (used when its loading fails part-way).
 // Its ids stay reserved so a later fixed version gets the same ones.
 function rollback(modId) {
+  // The mod's own undo steps first, newest first.
+  const undo = undoers.get(modId) || [];
+  undoers.delete(modId);
+  for (let i = undo.length - 1; i >= 0; i--) {
+    try { undo[i](); } catch (e) { console.error(`[${modId}] rollback step failed:`, e); }
+  }
   for (const [key, id] of names) {
     if (!key.startsWith(`${modId}:`)) continue;
     if (isBlockId(id)) BLOCKS[id] = BLOCKS[B.AIR];
@@ -520,6 +590,7 @@ export async function loadMods(mods) {
       // Run this mod's late steps now so errors are attributed to it.
       for (const fn of pending.lateResolve.slice(before.late)) fn();
       await Promise.all(pending.slice(before.tasks));
+      undoers.delete(m.id); // loaded: nothing left to undo
       console.log(`Loaded mod ${m.id} ${m.version}`);
     } catch (e) {
       record.ok = false;

@@ -48,7 +48,8 @@ console.log(`game ${VERSION}, mod API ${API}: ${order.length}/${Object.keys(man)
 check('load set is not empty', order.length > 0);
 
 const hostFor = (base) => ({
-  mods: order.map((id) => ({ id, name: man[id].name, version: man[id].version, base: `${base}_mods/${id}/`, entrypoints: man[id].entrypoints })),
+  // As the desktop game passes them: modApi read from each mod's blockhaven.mod.json.
+  mods: order.map((id) => ({ id, name: man[id].name, version: man[id].version, modApi: man[id].modApi, base: `${base}_mods/${id}/`, entrypoints: man[id].entrypoints })),
   playerName: 'Tester',
   gameVersion: VERSION,
 });
@@ -119,6 +120,13 @@ try {
     return bad;
   }, blockIds);
   check(`all ${blockIds.length} mod blocks can be placed and read back`, notPlaced.length === 0, notPlaced.slice(0, 5).join(', '));
+
+  // ---------- Mod API 1.3: older mods keep their ore heights (section 7) ----------
+  // Every published mod predates 1.3, so its heights (for the old 128-tall world) are raised by 144.
+  const wantOres = order.flatMap((id) => (contentOf(id)?.ores || []).map((o) => ({ mod: id, minY: Math.max(1, o.minY ?? 4) + 144, maxY: Math.min(127, o.maxY ?? 64) + 144 })));
+  const gotOres = await g.page.evaluate(async () => (await import('/src/world.js')).EXTRA_ORES.map(({ mod, minY, maxY }) => ({ mod, minY, maxY })));
+  check(`with every mod loaded, mod ores sit where they did (${gotOres.length} rows)`, gotOres.length === 9 && gotOres.every((o) => o.minY >= 145 && o.maxY <= 271)
+    && JSON.stringify(gotOres) === JSON.stringify(wantOres), JSON.stringify(gotOres));
 
   // ---------- Mod recipes and the crafting grids (section 4) ----------
   // Every mod recipe is shapeless. Laid out in a 3×3 grid it is matched by matchGrid, or (when an
@@ -278,7 +286,7 @@ try {
     new Set(kitchen.ids).size === 4 && kitchen.ids.every((i) => typeof i === 'number') && kitchen.names.every(Boolean), JSON.stringify(kitchen));
 
   // ---------- Achievements with every mod loaded (section 6) ----------
-  check('window.blockhaven.modApi is still 1.2.0', await g.page.evaluate(() => window.blockhaven.modApi) === '1.2.0');
+  check('window.blockhaven.modApi is 1.3.0', await g.page.evaluate(() => window.blockhaven.modApi) === '1.3.0');
   // A vanilla hoe tills through the first cross-shaped mod plant set on grass.
   const s6 = await g.page.evaluate(async () => {
     const { B, BLOCKS } = await import('/src/blocks.js');
@@ -327,8 +335,10 @@ try {
   fs.mkdirSync(path.join(dir, 'probe'));
   fs.writeFileSync(path.join(dir, 'probe', 'main.js'),
     `export default function (api) {
-  window.__probe = { fromChunk: new Set(), at: (x, z) => api.world.biome(x, z), events: [], apiKeys: Object.keys(api), toast: (t) => api.ui.toast(t) };
-  api.events.on('chunkGenerated', (c) => window.__probe.fromChunk.add(c.biome(c.x0 + 8, c.z0 + 8)));
+  window.__probe = { fromChunk: new Set(), at: (x, z) => api.world.biome(x, z), events: [], apiKeys: Object.keys(api), toast: (t) => api.ui.toast(t), facts: new Set() };
+  api.events.on('chunkGenerated', (c) => { window.__probe.fromChunk.add(c.biome(c.x0 + 8, c.z0 + 8)); window.__probe.facts.add(c.height + ',' + c.seaLevel); });
+  // No modApi: an older mod, so tier 3 is skyglass (6).
+  window.__probe.pick = api.items.register('pick', { name: 'Probe Pick', texture: '#778899', tool: { type: 'pickaxe', tier: 3 } });
   api.events.on('blockPlaced', (e) => window.__probe.events.push(['placed', e.x, e.y, e.z, e.id]));
   api.events.on('blockBroken', (e) => window.__probe.events.push(['broken', e.x, e.y, e.z, e.id]));
   // An old-style bulk recipe: twelve items, more than a 3×3 grid holds.
@@ -348,6 +358,12 @@ try {
       });
       check(`Single Biome ${key}: api.world.biome at the spawn is '${key}'`, r.at === key, r.at);
       check(`Single Biome ${key}: chunkGenerated sees only '${key}'`, r.chunks.length > 0 && r.chunks.every((k) => k === key), r.chunks.join(','));
+      const f = await pg.page.evaluate(async () => {
+        const { ITEMS } = await import('/src/items.js');
+        return { tier: ITEMS[window.__probe.pick].tool.tier, facts: [...window.__probe.facts], sea: window.game.world.sea };
+      });
+      check(`Single Biome ${key}: an older mod's tier 3 pickaxe has tier 6, and chunkGenerated gets height 512 and the sea level`,
+        f.tier === 6 && f.facts.length === 1 && f.facts[0] === `512,${f.sea}`, JSON.stringify(f));
       if (key === 'desert') {
         // The probe's bulk recipe: locked in the inventory's book, crafted from the table's book.
         const page = pg.page;

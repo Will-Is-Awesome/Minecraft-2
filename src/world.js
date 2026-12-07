@@ -508,7 +508,7 @@ export class World {
     const m = this.mods.get(c.cx + ',' + c.cz);
     const inside = (x, y, z) => (x >> 4) === c.cx && (z >> 4) === c.cz && y >= 0 && y < WH;
     const ctx = {
-      cx: c.cx, cz: c.cz, x0: c.cx * CS, z0: c.cz * CS,
+      cx: c.cx, cz: c.cz, x0: c.cx * CS, z0: c.cz * CS, height: WH, seaLevel: this.sea,
       getBlock: (x, y, z) => (inside(x, y, z) ? c.blocks.get(idx(x & 15, y, z & 15)) : B.AIR),
       setBlock: (x, y, z, id) => {
         if (!inside(x, y, z) || y === 0) return false;
