@@ -555,6 +555,62 @@ const older = await page.evaluate(() => {
 check('a snapshot 5 save opens with no errors and earns Black Seam and Second Skin on load, not Iron Resolve',
   !s5.includes('achievements') && older.black && older.skin && !older.iron && errors.length === e5, JSON.stringify({ older, errors: errors.slice(e5, e5 + 3) }));
 
+// ---------- worlds from snapshots 1 to 5 ----------
+// Each save is built the way crafting.mjs (snapshot 3) and farming.mjs (snapshot 4) build theirs:
+// play a world, save and quit, then strip the save to the fields that snapshot wrote. Snapshot 5
+// has no achievements field; 4 also lacks armor and growth; 3 also lacks tiles, seen, grid and
+// cursor; 2 is the same as 3; 1 is that too, with a world list entry of { type: 'standard' }.
+const OLD = {
+  5: ['achievements'],
+  4: ['achievements', 'armor', 'growth', 'spill'],
+  3: ['achievements', 'armor', 'growth', 'spill', 'tiles', 'seen', 'grid', 'cursor'],
+  2: ['achievements', 'armor', 'growth', 'spill', 'tiles', 'seen', 'grid', 'cursor'],
+  1: ['achievements', 'armor', 'growth', 'spill', 'tiles', 'seen', 'grid', 'cursor'],
+};
+const openWorld = async (q) => {
+  await page.goto(g.base + q);
+  await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
+};
+const saveAndQuit = async () => {
+  await page.evaluate(() => document.getElementById('save-quit').click());
+  await page.waitForSelector('#t-single:not([disabled])', { timeout: 60000 });
+};
+for (const snap of [1, 2, 3, 4, 5]) {
+  const q = `?seed=e2e-ach-old${snap}&mode=survival`;
+  await openWorld(q);
+  await saveAndQuit();
+  const keys = await page.evaluate(async ([drop, snap, ids]) => {
+    const worlds = await import('/src/worlds.js');
+    const id = worlds.currentWorldId();
+    const save = worlds.readSave(id);
+    for (const k of drop) delete save[k];
+    save.inv = new Array(36).fill(null);
+    save.inv[0] = { id: ids.PLANKS, count: 8 };
+    if (snap === 4) {
+      save.seen = [ids.PLANKS];
+      save.grid = [{ id: ids.PLANKS, count: 1 }, null, null, null];
+      save.cursor = { id: ids.COAL, count: 2 };
+    }
+    if (snap === 1) worlds.updateWorld(id, { gen: { type: 'standard' } });
+    worlds.writeSave(id, save);
+    return Object.keys(worlds.readSave(id)).sort();
+  }, [OLD[snap], snap, ids]);
+  const e0 = errors.length;
+  await openWorld(q);
+  const first = await page.evaluate(() => ({ earned: [...window.game.achievements.tracker.earned.keys()], survival: window.game.player.mode === 'survival' }));
+  await saveAndQuit();
+  const saved = await page.evaluate(async () => {
+    const worlds = await import('/src/worlds.js');
+    const a = worlds.readSave(worlds.currentWorldId()).achievements;
+    return a && typeof a === 'object' && a.earned && typeof a.earned === 'object' && a.progress && typeof a.progress === 'object';
+  });
+  await openWorld(q);
+  const again = await page.evaluate(() => window.game.ready && window.game.player.mode === 'survival');
+  check(`a snapshot ${snap} save opens with no errors, saves with an achievements field and opens again`,
+    OLD[snap].every((k) => !keys.includes(k)) && first.survival && saved && again && errors.length === e0,
+    JSON.stringify({ keys: keys.join(','), first, saved, errors: errors.slice(e0, e0 + 3) }));
+}
+
 check('no errors logged', errors.length === 0, errors.join(' | '));
 await g.close();
 
