@@ -232,6 +232,25 @@ await page.click('#open-settings');
 cap = await capture('KeyJ');
 check('capturing J for Achievements binds it and does not open the panel', cap.key === 'KeyJ' && cap.settings && !cap.panel, JSON.stringify(cap));
 await page.click('#settings-panel .back');
+// J on the pause menu's main panel opens the Achievements panel; while a key is being captured it does nothing.
+await page.keyboard.press('KeyJ');
+check('J on the pause menu\'s main panel opens the Achievements panel', await waitPanel() && await panelShown());
+await page.keyboard.press('Escape');
+// A capture started in Settings stays on after Back: J then goes to the capture, not the panel.
+await page.click('#open-settings');
+await page.evaluate(() => {
+  [...document.querySelectorAll('#settings-screen .tab')].find((t) => t.textContent === 'Controls')?.click();
+  const row = [...document.querySelectorAll('#settings-screen .keyrow')].find((r) => r.firstChild.textContent === 'Achievements');
+  row.querySelector('.keybind').click();
+});
+await page.click('#settings-panel .back');
+await page.keyboard.press('KeyJ');
+await wait(200);
+const whileCapturing = await page.evaluate(() => ({
+  panel: !document.getElementById('ach-panel').hidden, main: !document.getElementById('main-panel').hidden, key: window.game.settings.keys.achievements,
+}));
+check('J while a key is being captured does not open the panel', !whileCapturing.panel && whileCapturing.main && whileCapturing.key === 'KeyJ',
+  JSON.stringify(whileCapturing));
 await play();
 
 // ---------- craft a Crafting Table from the book ----------
@@ -546,6 +565,58 @@ const warns = logs.slice(w0).filter((l) => l.type === 'warning' && l.text.includ
 check('a record that cannot be written: the unlock still shows and is earned, one warning, no error',
   failing.earned && failing.toast === 'Iron Resolve' && warns.length === 1 && errors.length === e0, JSON.stringify({ failing, warns: warns.length }));
 
+// ---------- a failed save ----------
+// The record follows the world save: an unlock whose save fails is not in the record, and is
+// lost with the page as the world's save is.
+await page.goto(g.base + '?seed=e2e-ach-failsave&mode=survival');
+await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
+const failName = await worldName();
+// A log two blocks from the player, broken as the player breaks it.
+const breakLog = (ids) => page.evaluate((ids) => {
+  const { world, player } = window.game;
+  const p = [Math.floor(player.pos[0]) + 2, Math.floor(player.pos[1]) + 1, Math.floor(player.pos[2])];
+  world.setBlock(...p, ids.LOG);
+  window.game.breakBlock({ hit: p, id: ids.LOG, normal: [0, 1, 0] });
+}, ids);
+// Left in place: the reload below drops it (and the save on unload fails too).
+await page.evaluate((KEY) => {
+  localStorage.removeItem(KEY);
+  const set = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (k, v) { if (String(k).startsWith('blockhaven-world2:')) throw new Error('quota'); return set.call(this, k, v); };
+}, KEY);
+await breakLog(ids);
+const failed = await page.evaluate(async () => {
+  await new Promise((r) => setTimeout(r, 100));
+  const el = document.getElementById('ach-toast');
+  return {
+    toast: !el.hidden && el.querySelector('b').textContent, earned: window.game.achievements.tracker.has('first_timber'),
+    warn: document.getElementById('save-note').classList.contains('warn'), record: window.game.achievements.record().first_timber,
+  };
+});
+check('a failed save: the toast shows, the tracker has First Timber, the save note warns, the record lacks it',
+  failed.toast === 'First Timber' && failed.earned && failed.warn && failed.record === undefined, JSON.stringify(failed));
+await page.reload();
+await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
+const afterFail = await page.evaluate(() => {
+  document.getElementById('menu').hidden = false;
+  document.getElementById('open-achievements').click();
+  const r = document.querySelector('#ach-screen .ach-row[data-id="first_timber"]');
+  const out = { earned: window.game.achievements.tracker.has('first_timber'), cls: r?.className, tag: r?.querySelector('.ach-tag')?.textContent || '' };
+  document.querySelector('#ach-panel .back').click();
+  return out;
+});
+check('after a reload the unlock is gone: not earned, its row locked with no "earned elsewhere" tag',
+  !afterFail.earned && afterFail.cls === 'ach-row locked' && afterFail.tag === '', JSON.stringify(afterFail));
+const relogged = await page.evaluate(async (ids) => {
+  const { world, player } = window.game;
+  const p = [Math.floor(player.pos[0]) + 2, Math.floor(player.pos[1]) + 1, Math.floor(player.pos[2])];
+  world.setBlock(...p, ids.LOG);
+  window.game.breakBlock({ hit: p, id: ids.LOG, normal: [0, 1, 0] });
+  await Promise.resolve();
+  return window.game.achievements.record().first_timber?.world;
+}, ids);
+check('breaking a log again puts it in the record with this world\'s name', relogged === failName, `${relogged} / ${failName}`);
+
 // ---------- an older world ----------
 // A save as snapshot 5 wrote it (no achievements field): Coal and an Iron Pickaxe carried, an iron
 // helmet worn. Built the way farming.mjs builds its snapshot 4 save.
@@ -716,6 +787,7 @@ const T = await startGame({ query: '', title: true, init: `try { if (!sessionSto
   const got = await page.evaluate(async () => {
     const { B } = await import('/src/blocks.js');
     window.game.achievements.track('break', { id: B.LOG });
+    await Promise.resolve();
     return window.game.achievements.tracker.has('first_timber') && window.game.achievements.record().first_timber?.world;
   });
   check('a world made on the title screen earns First Timber in its name', got === 'Keepsake Vale', got);

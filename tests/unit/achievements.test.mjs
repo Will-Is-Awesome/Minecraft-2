@@ -290,3 +290,16 @@ test('viewRows: a record entry without a world name or a real time counts as not
   const w = viewRows(bad, new Tracker());
   assert.ok(flat(w).every((r) => r.tag === ''));
 });
+
+test('a date out of range is left out', () => {
+  const far = viewRows({ first_timber: { world: 'Home', at: 9e15 } }, null);
+  assert.equal(viewRow(far, 'first_timber').text, 'Earned in Home');
+  assert.equal(viewRow(far, 'first_timber').state, 'earned');
+  const zero = viewRows({ first_timber: { world: 'Home', at: 0 } }, null);
+  assert.ok(viewRow(zero, 'first_timber').text.startsWith('Earned in Home · '));
+  const t = new Tracker({ earned: { first_timber: 9e15 } });
+  assert.ok(t.has('first_timber'));
+  const w = viewRows({}, t);
+  assert.equal(viewRow(w, 'first_timber').text, 'Earned');
+  for (const v of [far, zero, w]) assert.ok(flat(v).every((r) => !r.text.includes('Invalid Date')));
+});

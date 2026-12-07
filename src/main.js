@@ -157,8 +157,13 @@ if (save?.player) {
 
 let saving = true; // off once this world is deleted
 let saveError = '';
+// An unlock waits for the world save to reach the installation's record (syncRecord).
+let recordPending = false;
 function writeSave() {
   if (!saving) return;
+  // Both stores write at once and throw when they cannot (localStorage, or the desktop app's
+  // synchronous IPC), so a save that returned is on disk.
+  let saved = false;
   try {
     worlds.writeSave(worldId, {
       format: worlds.FORMAT, seed, spawn, mode: player.mode, difficulty, inv: inv.serialize(), selected, time: timeOfDay, weather: weather.serialize(),
@@ -176,6 +181,7 @@ function writeSave() {
       growth: world.serializeGrowth(),
       achievements: tracker.serialize(),
     });
+    saved = true;
     worlds.updateWorld(worldId, { mode: player.mode, difficulty, lastPlayed: Date.now() });
     saveError = '';
   } catch (e) {
@@ -187,6 +193,10 @@ function writeSave() {
   if (saveError || $('save-note').classList.contains('warn')) {
     $('save-note').textContent = saveError || 'Your world saves automatically.';
     $('save-note').classList.toggle('warn', Boolean(saveError));
+  }
+  if (saved && recordPending) {
+    recordPending = false;
+    syncRecord();
   }
 }
 setInterval(writeSave, 15000);
@@ -366,18 +376,26 @@ if (player.mode === 'creative') ui.returnAll();
 
 // ---------- Achievements ----------
 // Earned only in Survival (what was earned before stays earned in Creative). Each unlock shows a
-// toast, goes into the installation's record (achievement-record.js) at once, and queues a save of
-// the world that runs once the current click or step has finished (saveSoon).
+// toast at once and queues a save of the world that runs once the current click or step has
+// finished (saveSoon). Only once that save has succeeded does it go into the installation's
+// record (achievement-record.js), so the record never holds what the world lost.
 const worldName = () => worlds.getWorld(worldId)?.name || worldEntry.name;
 const achievementName = (id) => ACHIEVEMENTS.find((a) => a.id === id)?.name ?? id;
+function unlocked(ids) {
+  for (const id of ids) ui.achievementToast(achievementName(id));
+  recordPending = true;
+  saveSoon();
+}
 function track(type, data) {
   if (player.mode !== 'survival') return;
   const got = tracker.handle(type, data);
-  if (got.length === 0) return;
-  for (const id of got) ui.achievementToast(achievementName(id));
-  const name = worldName();
-  noteEarned(got.map((id) => ({ id, world: name, at: tracker.earned.get(id) })));
-  saveSoon();
+  if (got.length) unlocked(got);
+}
+// What this world earned that the record lacks goes in, with this world's name and when it was earned.
+function syncRecord() {
+  const record = readRecord();
+  const missing = [...tracker.earned].filter(([id]) => !Object.hasOwn(record, id));
+  if (missing.length) noteEarned(missing.map(([id, at]) => ({ id, world: worldName(), at })));
 }
 // The world save after an unlock waits for the click or key that earned it to finish: an unlock
 // inside a craft or a furnace take happens before the stack reaches the cursor or a slot.
@@ -393,12 +411,8 @@ const RIPE_CROPS = new Set(CROPS.filter((c) => c.ripe).map((c) => c.key));
 const harvestKey = (def) => (def.crop && def.crop.next === null && RIPE_CROPS.has(def.crop.key) ? def.crop.key : null);
 inv.onHeld = (id) => track('item', id);
 entities.onMobKilled = (type) => track('kill', type);
-// The record heals: what this world earned that the record lacks goes in, with this world's name.
-{
-  const record = readRecord();
-  const missing = [...tracker.earned].filter(([id]) => !Object.hasOwn(record, id));
-  if (missing.length) noteEarned(missing.map(([id, at]) => ({ id, world: worldName(), at })));
-}
+// The record heals: what this world's save holds that the record lacks goes in.
+syncRecord();
 // A world from before achievements: what it carries and wears counts.
 if (save && save.achievements === undefined && player.mode === 'survival') {
   inv.noteHeld();
@@ -702,6 +716,11 @@ window.addEventListener('keydown', (e) => {
   // The Achievements panel of the pause menu: its key goes back to play, Escape to the menu.
   if (state === 'menu' && !$('ach-panel').hidden && !menu.hidden && !settingsScreen.capturing) {
     if (bound(e.code, 'achievements') && !e.repeat) { e.preventDefault(); if (ready) lock(); } else if (e.code === 'Escape') showPanel('main-panel');
+    return;
+  }
+  // The pause menu's main panel: the Achievements key opens its panel.
+  if (state === 'menu' && !$('main-panel').hidden && !menu.hidden && ready && !settingsScreen.capturing) {
+    if (bound(e.code, 'achievements') && !e.repeat) { e.preventDefault(); showAchievements(); }
     return;
   }
   if (state !== 'playing') return;

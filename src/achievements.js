@@ -320,7 +320,11 @@ export class Tracker {
 }
 
 // ---------- screen rows ----------
+// The latest time a Date can show as a date (the end of year 9999); outside 0 to this, no date is written.
+const LAST_DAY = 253402300799999;
 const dateOf = (at) => new Date(at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+// ' · ' and the date, or nothing for a time no date can show.
+const datePart = (at) => (at >= 0 && at <= LAST_DAY ? ` · ${dateOf(at)}` : '');
 // An entry counts only with a world name and a real time, so a row never reads "undefined" or "Invalid Date".
 const okEntry = (e) => isObject(e) && typeof e.world === 'string' && Number.isFinite(e.at);
 const recordEntry = (record, id) => (isObject(record) && Object.hasOwn(record, id) && okEntry(record[id]) ? record[id] : null);
@@ -340,11 +344,11 @@ export function viewRows(record, tracker) {
     const rec = recordEntry(record, a.id);
     const base = { id: a.id, name: a.name, text: a.hint, state: 'locked', tag: '', mod: a.mod ?? null };
     if (tracker) {
-      if (tracker.has(a.id)) Object.assign(base, { state: 'earned', text: `Earned · ${dateOf(tracker.earned.get(a.id))}` });
+      if (tracker.has(a.id)) Object.assign(base, { state: 'earned', text: `Earned${datePart(tracker.earned.get(a.id))}` });
       else if (rec) base.tag = 'earned elsewhere';
       else if (a.hidden) Object.assign(base, { state: 'hidden', name: '???', text: 'Hidden until earned' });
     } else if (rec) {
-      Object.assign(base, { state: 'earned', text: `Earned in ${rec.world} · ${dateOf(rec.at)}` });
+      Object.assign(base, { state: 'earned', text: `Earned in ${rec.world}${datePart(rec.at)}` });
     } else if (a.hidden) {
       Object.assign(base, { state: 'hidden', name: '???', text: 'Hidden until earned' });
     }
