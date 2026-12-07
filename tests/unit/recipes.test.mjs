@@ -4,8 +4,8 @@ import { B } from '../../src/blocks.js';
 import { I } from '../../src/items.js';
 import { TIERS, GOLD_TOOLS, TOOL_TYPES, toolKey } from '../../src/content.js';
 import {
-  RECIPES, recipeSize, needsTable, isBulk, matchGrid, SMELTS, smeltResult, FUELS, fuelTime, SMELT_SECONDS,
-  ingredientsOf, discovered,
+  RECIPES, recipeSize, needsTable, isBulk, matchGrid, SMELTS, smeltResult, FUELS, fuelTime, fuelReturn, SMELT_SECONDS,
+  ingredientsOf, discovered, recipeMatches,
 } from '../../src/recipes.js';
 
 const find = (id) => RECIPES.find((r) => r.out[0] === id);
@@ -198,4 +198,167 @@ test('the old coal stand-ins are gone', () => {
   assert.equal(RECIPES.some((r) => r.in.some(([ing]) => ing === I.RAW_COPPER)), false, 'ingots are smelted');
   assert.equal(RECIPES.some((r) => r.out[0] === B.GLASS), false, 'glass is smelted');
   assert.equal(RECIPES.filter((r) => r.out[0] === B.BRICK).length, 1, 'bricks only from brick items');
+});
+
+// ---------- foods (section 5, task 2) ----------
+
+test('foods: bread, bowls, soup, pie and pumpkin seeds match when laid out', () => {
+  const W = I.WHEAT, T = I.TOMATO, K = B.PUMPKIN, O = I.BOWL;
+  assert.deepEqual(matchGrid(grid(3, [W, W, W]), 3)?.out, [I.BREAD, 1]);
+  assert.deepEqual(matchGrid(grid(3, [_, _, _], [_, _, _], [W, W, W]), 3)?.out, [I.BREAD, 1]);
+  assert.equal(matchGrid(grid(3, [W, W], [W]), 3), null, 'bread is a row');
+  assert.deepEqual(matchGrid(grid(3, [P, _, B.BIRCH_PLANKS], [_, B.PINE_PLANKS, _]), 3)?.out, [I.BOWL, 4]);
+  assert.deepEqual(matchGrid(grid(3, [_, _, _], [P, _, P], [_, P, _]), 3)?.out, [I.BOWL, 4]);
+  assert.deepEqual(matchGrid(grid(2, [T, O], [T, T]), 2)?.out, [I.TOMATO_SOUP, 1]);
+  assert.deepEqual(matchGrid(grid(3, [_, T, _], [O, _, T], [_, _, T]), 3)?.out, [I.TOMATO_SOUP, 1]);
+  assert.equal(matchGrid(grid(2, [T, O], [T]), 2), null, 'soup needs three tomatoes');
+  assert.deepEqual(matchGrid(grid(2, [W, K], [W]), 2)?.out, [I.PUMPKIN_PIE, 1]);
+  assert.deepEqual(matchGrid(grid(2, [_, K]), 2)?.out, [I.PUMPKIN_SEEDS, 4]);
+  assert.deepEqual(matchGrid(grid(3, [_, _, _], [_, _, K]), 3)?.out, [I.PUMPKIN_SEEDS, 4]);
+  assert.deepEqual(find(I.BREAD).pattern, ['WWW']);
+  assert.deepEqual(find(I.BOWL).pattern, ['P P', ' P ']);
+  assert.deepEqual(find(I.TOMATO_SOUP), { out: [I.TOMATO_SOUP, 1], in: [[I.BOWL, 1], [I.TOMATO, 3]] });
+  assert.deepEqual(find(I.PUMPKIN_PIE), { out: [I.PUMPKIN_PIE, 1], in: [[B.PUMPKIN, 1], [I.WHEAT, 2]] });
+  assert.deepEqual(find(I.PUMPKIN_SEEDS), { out: [I.PUMPKIN_SEEDS, 4], in: [[B.PUMPKIN, 1]] });
+});
+
+test('foods: which need a crafting table', () => {
+  assert.equal(needsTable(find(I.TOMATO_SOUP)), false);
+  assert.equal(needsTable(find(I.PUMPKIN_PIE)), false);
+  assert.equal(needsTable(find(I.PUMPKIN_SEEDS)), false);
+  assert.equal(needsTable(find(I.BREAD)), true);
+  assert.equal(needsTable(find(I.BOWL)), true);
+});
+
+test('foods: potatoes bake and carrots roast', () => {
+  assert.deepEqual(smeltResult(I.POTATO), [I.BAKED_POTATO, 1]);
+  assert.deepEqual(smeltResult(I.CARROT), [I.ROASTED_CARROT, 1]);
+  assert.equal(smeltResult(I.TOMATO), null);
+});
+
+// ---------- armor (section 5, task 3) ----------
+
+test('armor: all 24 pieces match their pattern and nothing else does; a crafted piece has full durability', async () => {
+  const { ITEMS } = await import('../../src/items.js');
+  const { ARMOR_SETS, ARMOR_PIECES } = await import('../../src/content.js');
+  const { recipeMatches } = await import('../../src/recipes.js');
+  const { CraftGrid } = await import('../../src/screens.js');
+  const SHAPES = [['MMM', 'M M'], ['M M', 'MMM', 'MMM'], ['MMM', 'M M', 'M M'], ['M M', 'M M']];
+  const LEATHER = [['LLL', 'LFL'], ['LFL', 'LLL', 'LLL'], ['LLL', 'LFL', 'L L'], ['LFL', 'L L']];
+  const ids = { L: I.LEATHER, F: I.FLAX_FIBRE };
+  // A pattern laid out in a 3×3 grid at row `oy`.
+  const lay = (pattern, key, oy = 0) => {
+    const cells = new Array(9).fill(null);
+    pattern.forEach((row, y) => [...row].forEach((ch, x) => { if (ch !== ' ') cells[(y + oy) * 3 + x] = key[ch]; }));
+    return cells;
+  };
+  let n = 0;
+  for (const set of ARMOR_SETS) {
+    const M = I[set.material];
+    assert.ok(M, set.material);
+    for (let slot = 0; slot < 4; slot++) {
+      const id = I[`${ARMOR_PIECES[slot]}_${set.key}`];
+      const r = find(id);
+      assert.ok(r, `recipe for ${ITEMS[id].name}`);
+      assert.deepEqual(r.out, [id, 1]);
+      const pattern = set.key === 'LEATHER' ? LEATHER[slot] : SHAPES[slot];
+      const key = set.key === 'LEATHER' ? ids : { M };
+      assert.deepEqual(r.pattern, pattern, ITEMS[id].name);
+      for (let oy = 0; oy + pattern.length <= 3; oy++) {
+        const cells = lay(pattern, key, oy);
+        assert.equal(matchGrid(cells, 3), r, `${ITEMS[id].name} at row ${oy}`);
+        const others = RECIPES.filter((x) => x !== r && recipeMatches(x, cells, 3));
+        assert.deepEqual(others.map((x) => x.out[0]), [], `${ITEMS[id].name}: nothing else matches`);
+      }
+      // Every piece is three wide, even the two-row helmet and boots, so none fits the 2×2 grid.
+      assert.equal(needsTable(r), true);
+      const g = new CraftGrid(3);
+      lay(pattern, key).forEach((c, i) => { if (c) g.cells[i] = { id: c, count: 1 }; });
+      assert.deepEqual(g.take(), { id, count: 1, dur: ITEMS[id].armor.dur }, `${ITEMS[id].name} crafted whole`);
+      n++;
+    }
+  }
+  assert.equal(n, 24);
+  // Leather without its flax fibre makes nothing.
+  assert.equal(matchGrid(lay(SHAPES[0], { M: I.LEATHER }), 3), null);
+});
+
+// ---------- doors (section 5, task 4) ----------
+
+test('doors: two columns of three planks make three of that species\' door; iron ingots make iron doors', async () => {
+  const { WOODS, planksKey } = await import('../../src/content.js');
+  const { recipeMatches } = await import('../../src/recipes.js');
+  const kinds = [...WOODS.map((w) => [`${w.key}_DOOR`, B[planksKey(w)]]), ['IRON_DOOR', I.IRON_INGOT]];
+  assert.equal(kinds.length, 9);
+  for (const [key, m] of kinds) {
+    const r = find(B[key]);
+    assert.ok(r, key);
+    assert.deepEqual(r.out, [B[key], 3]);
+    assert.deepEqual(r.pattern, ['PP', 'PP', 'PP']);
+    for (const ox of [0, 1]) {
+      const cells = new Array(9).fill(null);
+      for (let y = 0; y < 3; y++) for (let x = 0; x < 2; x++) cells[y * 3 + x + ox] = m;
+      assert.equal(matchGrid(cells, 3), r, `${key} at column ${ox}`);
+      assert.deepEqual(RECIPES.filter((x) => x !== r && recipeMatches(x, cells, 3)).map((x) => x.out[0]), [], `${key}: nothing else`);
+    }
+    assert.equal(needsTable(r), true);
+  }
+  // Mixed planks make nothing.
+  const mixed = grid(3, [P, P], [P, B.BIRCH_PLANKS], [P, P]);
+  assert.equal(matchGrid(mixed, 3), null);
+});
+
+// ---------- trapdoors and ladders (section 5, task 5) ----------
+
+test('trapdoors: two rows of three of one species\' planks make two; sticks in an H make three ladders', async () => {
+  const { WOODS, planksKey } = await import('../../src/content.js');
+  const { recipeMatches } = await import('../../src/recipes.js');
+  for (const w of WOODS) {
+    const key = `${w.key}_TRAPDOOR`, m = B[planksKey(w)];
+    const r = find(B[key]);
+    assert.ok(r, key);
+    assert.deepEqual(r.out, [B[key], 2]);
+    assert.deepEqual(r.pattern, ['PPP', 'PPP']);
+    for (const oy of [0, 1]) {
+      const cells = new Array(9).fill(null);
+      for (let y = 0; y < 2; y++) for (let x = 0; x < 3; x++) cells[(y + oy) * 3 + x] = m;
+      assert.equal(matchGrid(cells, 3), r, `${key} at row ${oy}`);
+      assert.deepEqual(RECIPES.filter((x) => x !== r && recipeMatches(x, cells, 3)).map((x) => x.out[0]), [], `${key}: nothing else`);
+    }
+    assert.equal(needsTable(r), true);
+  }
+  assert.equal(matchGrid(grid(3, [P, P, P], [P, P, B.BIRCH_PLANKS]), 3), null, 'mixed planks make nothing');
+  const ladder = find(B.LADDER);
+  assert.deepEqual(ladder.out, [B.LADDER, 3]);
+  assert.deepEqual(ladder.pattern, ['S S', 'SSS', 'S S']);
+  const cells = grid(3, [S, _, S], [S, S, S], [S, _, S]);
+  assert.equal(matchGrid(cells, 3), ladder);
+  assert.deepEqual(RECIPES.filter((x) => x !== ladder && recipeMatches(x, cells, 3)).map((x) => x.out[0]), []);
+  assert.equal(matchGrid(grid(3, [S, _, S], [S, S, S], [S, _, _]), 3), null);
+});
+
+test('buckets: three iron ingots in a V make one; the Bowl keeps its planks; a lava bucket is the longest fuel and leaves its bucket', async () => {
+  const { stackLimit } = await import('../../src/items.js');
+  const N = I.IRON_INGOT;
+  const r = find(I.BUCKET);
+  assert.deepEqual(r.out, [I.BUCKET, 1]);
+  assert.deepEqual(r.pattern, ['I I', ' I ']);
+  for (const cells of [grid(3, [N, _, N], [_, N, _]), grid(3, [_, _, _], [N, _, N], [_, N, _])]) {
+    assert.equal(matchGrid(cells, 3), r);
+    assert.deepEqual(RECIPES.filter((x) => x !== r && recipeMatches(x, cells, 3)).map((x) => x.out[0]), []);
+  }
+  assert.equal(needsTable(r), true);
+  const bowlCells = grid(3, [P, _, P], [_, P, _]);
+  assert.deepEqual(RECIPES.filter((x) => recipeMatches(x, bowlCells, 3)).map((x) => x.out[0]), [I.BOWL]);
+  assert.equal(matchGrid(grid(3, [N, _, P], [_, N, _]), 3), null, 'ingots and planks mixed make nothing');
+  assert.equal(fuelTime(I.LAVA_BUCKET), 800);
+  assert.equal(Math.max(...FUELS.values()), 800);
+  assert.deepEqual([...FUELS].filter(([, t]) => t === 800).map(([id]) => id), [I.LAVA_BUCKET]);
+  assert.equal(fuelTime(I.BUCKET), 0);
+  assert.equal(fuelTime(I.WATER_BUCKET), 0);
+  assert.equal(fuelReturn(I.LAVA_BUCKET), I.BUCKET);
+  assert.equal(fuelReturn(I.COAL), null);
+  assert.equal(fuelReturn(B.COAL_BLOCK), null);
+  assert.deepEqual([I.BUCKET, I.WATER_BUCKET, I.LAVA_BUCKET].map(stackLimit), [16, 1, 1]);
+  assert.deepEqual([I.BUCKET, I.WATER_BUCKET, I.LAVA_BUCKET], [363, 364, 365]);
 });

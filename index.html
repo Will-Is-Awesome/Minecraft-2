@@ -15,7 +15,7 @@
   <div id="block-name"></div>
   <div id="hud">
     <div id="stats" hidden>
-      <div class="statrow"><div></div><div id="air"></div></div>
+      <div class="statrow"><div id="armor" hidden></div><div id="air"></div></div>
       <div class="statrow"><div id="hearts"></div><div id="food"></div></div>
     </div>
     <div id="hotbar"></div>
@@ -145,9 +145,14 @@
             <div id="palette-tabs" role="group" aria-label="Categories"></div>
             <div class="palette-search"><label for="palette-search">Search</label><input id="palette-search" type="search" autocomplete="off" spellcheck="false"></div>
           </div>
-          <div id="inv-grid" class="slots"></div>
-          <p id="palette-empty" class="note" hidden>Nothing matches.</p>
-          <div id="inv-hotbar" class="slots hotrow"></div>
+          <div class="inv-body">
+            <div id="armor-slots" class="slots armor-col" hidden></div>
+            <div>
+              <div id="inv-grid" class="slots"></div>
+              <p id="palette-empty" class="note" hidden>Nothing matches.</p>
+              <div id="inv-hotbar" class="slots hotrow"></div>
+            </div>
+          </div>
         </div>
         <div id="recipes-panel">
           <h2>Crafting</h2>

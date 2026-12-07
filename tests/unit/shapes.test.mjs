@@ -193,3 +193,80 @@ test('torches and plants need a whole face to stand on or hang from', async () =
   assert.equal(solidFace(B.STONE_STAIRS_N, 2), false);
   assert.equal(solidFace(B.TORCH, 2), false);
 });
+
+// ---------- thin panels: doors (section 5, task 4) ----------
+
+test('door boxes: a 3/16 panel on the side it faces when closed, turned by its hinge when open', async () => {
+  const { PANEL, THIN } = await import('../../src/shapes.js');
+  const { COVER, solidFace } = await import('../../src/blocks.js');
+  const door = (facing, hinge, open) => plain(shapeBoxes({ shape: 'door', state: { half: 'lower', facing, hinge, open } }));
+  assert.deepEqual([...THIN].sort(), ['door', 'ladder', 'trapdoor']);
+  assert.deepEqual(door('n', 'l', false), [[[0, 0, 0], [1, 1, 3 / 16]]]);
+  assert.deepEqual(door('n', 'l', true), [[[13 / 16, 0, 0], [1, 1, 1]]], 'hinge left (east, seen from the north): the east panel');
+  assert.deepEqual(door('n', 'r', true), [[[0, 0, 0], [3 / 16, 1, 1]]], 'hinge right: the west panel');
+  assert.deepEqual(plain(PANEL.e), [[13 / 16, 0, 0], [1, 1, 1]]);
+  const left = { n: 'e', e: 's', s: 'w', w: 'n' }, right = { n: 'w', e: 'n', s: 'e', w: 's' };
+  for (const facing of ['n', 'e', 's', 'w']) for (const hinge of ['l', 'r']) for (const open of [false, true]) {
+    const boxes = shapeBoxes({ shape: 'door', state: { half: 'upper', facing, hinge, open } });
+    const side = open ? (hinge === 'l' ? left : right)[facing] : facing;
+    assert.equal(boxes.length, 1);
+    assert.equal(boxes[0], PANEL[side], `${facing} ${hinge} ${open}: the shared ${side} panel`);
+    const [lo, hi] = boxes[0];
+    const size = [0, 1, 2].map((a) => hi[a] - lo[a]);
+    // Full height and width, 3/16 thick along one horizontal axis, against a cell edge.
+    assert.equal(size[1], 1);
+    const thin = size[0] < 1 ? 0 : 2;
+    assert.equal(size[thin], 3 / 16, `${facing} ${hinge} ${open}`);
+    assert.equal(size[2 - thin], 1);
+    assert.ok(lo[thin] === 0 || hi[thin] === 1, 'on a cell edge');
+  }
+  // Nothing attaches to a door, and it never counts as a whole face.
+  assert.equal(COVER[B.OAK_DOOR], 0);
+  for (let fi = 0; fi < 6; fi++) assert.equal(solidFace(B.OAK_DOOR, fi), false, `face ${fi}`);
+  assert.throws(() => shapeBoxes({ name: 'Odd Door', shape: 'door', state: { facing: 'up', hinge: 'l', open: false } }), /facing/);
+});
+
+// ---------- thin panels: trapdoors and ladders (section 5, task 5) ----------
+
+test('trapdoor boxes: a 3 px hatch on the bottom or top of the cell, the door panel of its facing when open', async () => {
+  const { PANEL } = await import('../../src/shapes.js');
+  const { COVER, solidFace } = await import('../../src/blocks.js');
+  const trap = (half, facing, open) => shapeBoxes({ shape: 'trapdoor', state: { half, facing, open } });
+  for (const facing of ['n', 'e', 's', 'w']) {
+    assert.deepEqual(plain(trap('bottom', facing, false)), [[[0, 0, 0], [1, 3 / 16, 1]]], `bottom ${facing}`);
+    assert.deepEqual(plain(trap('top', facing, false)), [[[0, 13 / 16, 0], [1, 1, 1]]], `top ${facing}`);
+    for (const half of ['bottom', 'top']) {
+      const open = trap(half, facing, true);
+      assert.equal(open.length, 1);
+      assert.equal(open[0], PANEL[facing], `${half} ${facing} open: the door panel of its facing`);
+    }
+  }
+  // The same def always gives the same array.
+  assert.equal(trap('bottom', 'n', false), trap('bottom', 'e', false));
+  // Registered blocks: their boxes, and nothing attaches to them.
+  assert.deepEqual(plain(BLOCKS[B.OAK_TRAPDOOR].state), { half: 'bottom', facing: 'n', open: false });
+  assert.deepEqual(plain(blockBoxes(B.OAK_TRAPDOOR)), [[[0, 0, 0], [1, 3 / 16, 1]]]);
+  assert.deepEqual(plain(blockBoxes(B.MAPLE_TRAPDOOR_TEO)), plain([PANEL.e]));
+  for (const id of [B.OAK_TRAPDOOR, B.OAK_TRAPDOOR_TNC, B.LADDER_N, B.LADDER_W]) {
+    assert.equal(COVER[id], 0);
+    for (let fi = 0; fi < 6; fi++) assert.equal(solidFace(id, fi), false, `${BLOCKS[id].name} face ${fi}`);
+  }
+  assert.throws(() => shapeBoxes({ name: 'Odd Trapdoor', shape: 'trapdoor', state: { half: 'middle', facing: 'n', open: false } }), /half/);
+  assert.throws(() => shapeBoxes({ name: 'Odd Trapdoor', shape: 'trapdoor', state: { half: 'top', facing: 'up', open: true } }), /facing/);
+});
+
+test('ladder boxes: a 3 px panel against the side its wall is on (an open trapdoor\'s thickness)', () => {
+  const want = {
+    n: [[0, 0, 0], [1, 1, 3 / 16]], e: [[13 / 16, 0, 0], [1, 1, 1]],
+    s: [[0, 0, 13 / 16], [1, 1, 1]], w: [[0, 0, 0], [3 / 16, 1, 1]],
+  };
+  for (const [f, box] of Object.entries(want)) {
+    assert.deepEqual(plain(shapeBoxes({ shape: 'ladder', facing: f })), [box], f);
+    const id = B[`LADDER_${f.toUpperCase()}`];
+    assert.deepEqual(plain(blockBoxes(id)), [box], `LADDER_${f.toUpperCase()}`);
+    assert.equal(SOLID[id], 1, 'a real panel: bodies stop at it');
+    assert.equal(OPAQUE[id], 0);
+    assert.equal(LIGHT_OP[id], 0);
+  }
+  assert.throws(() => shapeBoxes({ name: 'Odd Ladder', shape: 'ladder', facing: 'up' }), /facing/);
+});

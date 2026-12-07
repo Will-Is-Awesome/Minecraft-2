@@ -6,6 +6,8 @@ import { Body } from './physics.js';
 export const LAVA_DAMAGE = 4, LAVA_EVERY = 0.5;
 
 export const EYE = 1.62;
+/** Up or down a ladder, in blocks per second. */
+export const CLIMB_SPEED = 3;
 
 /**
  * Where a body loaded at pos ([x, y, z], feet) can safely be: pos itself unless the body
@@ -56,8 +58,11 @@ export class Player extends Body {
     this.dead = false;
     this.bob = 0;
     this.onHurt = null; // (amount) callback
+    this.armor = null;  // an Armor (armor.js) over the inventory's armor slots
+    this.onArmorBreak = null; // (stacks) callback: worn pieces that just broke
     this.onDeath = null;
     this.onLand = null;
+    this.onLadder = false; // the body is in the cell of a block with `climb`, not flying, not in a fluid
   }
 
   get survival() { return this.mode === 'survival'; }
@@ -72,20 +77,31 @@ export class Player extends Body {
     return [-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp];
   }
 
-  // force: lands even while invulnerable from another hurt (lava keeps its own clock).
+  /**
+   * A hit. cause: 'mob', 'fall', 'cactus', 'lava' (armor reduces these), 'drown', 'starve', 'void',
+   * or none (a mod's damage). force: lands even while invulnerable from another hurt (lava keeps its
+   * own clock). A hit the armor takes all of still knocks back, wears the armor and makes the player
+   * invulnerable for a moment, but does not flash or sound.
+   */
   damage(amount, knock, cause = null, force = false) {
     if (!this.survival || this.dead || (this.invuln > 1e-6 && !force) || amount <= 0) return;
+    let dealt = amount;
+    if (this.armor) {
+      const r = this.armor.absorb(amount, cause);
+      dealt = r.dealt;
+      if (r.broke.length && this.onArmorBreak) this.onArmorBreak(r.broke);
+    }
     this.deathCause = cause;
-    this.health = Math.max(0, this.health - amount);
+    this.health = Math.max(0, this.health - dealt);
     this.invuln = 0.5;
-    this.hurtTime = 0.4;
+    if (dealt > 0) this.hurtTime = 0.4;
     this.exhaustion += 0.1;
     if (knock) {
       this.vel[0] += knock[0] * 6;
       this.vel[2] += knock[2] * 6;
       this.vel[1] = Math.max(this.vel[1], 4.5);
     }
-    if (this.onHurt) this.onHurt(amount);
+    if (dealt > 0 && this.onHurt) this.onHurt(dealt);
     if (this.health <= 0) {
       this.dead = true;
       if (this.onDeath) this.onDeath();
@@ -95,6 +111,22 @@ export class Player extends Body {
   eat(food, sat) {
     this.hunger = Math.min(20, this.hunger + food);
     this.saturation = Math.min(this.hunger, this.saturation + sat);
+  }
+
+  // Does the body's box overlap the cell of a block with `climb` (a ladder), or of an open trapdoor
+  // straight above one (a roof hatch over a ladder, climbed through onto the roof)?
+  inClimbable() {
+    const [px, py, pz] = this.pos, h = this.half, w = this.world;
+    for (let y = Math.floor(py); y <= Math.floor(py + this.height - 1e-7); y++) {
+      for (let z = Math.floor(pz - h); z <= Math.floor(pz + h - 1e-7); z++) {
+        for (let x = Math.floor(px - h); x <= Math.floor(px + h - 1e-7); x++) {
+          const def = BLOCKS[w.getBlock(x, y, z)];
+          if (def.climb) return true;
+          if (def.shape === 'trapdoor' && def.state?.open && BLOCKS[w.getBlock(x, y - 1, z)].climb) return true;
+        }
+      }
+    }
+    return false;
   }
 
   respawnStats() {
@@ -122,6 +154,7 @@ export class Player extends Body {
     this.sprinting = canSprint && len > 0;
 
     const v = this.vel;
+    this.onLadder = !this.fly && !this.inWater && this.inClimbable();
     if (this.fly) {
       const speed = input.sprint ? 22 : 11;
       const k = Math.min(1, dt * 10);
@@ -143,6 +176,11 @@ export class Player extends Body {
         v[1] -= 9 * dt;
         v[1] *= Math.max(0, 1 - 2.5 * dt);
         if (input.jump) v[1] = this.hitWall ? 6 * swim : Math.min(v[1] + 26 * dt * swim, 3.4 * swim);
+      } else if (this.onLadder) {
+        // No gravity on a ladder: up while jumping or pushing forward against a wall, held while
+        // sneaking, else down; never a fall (climbing costs no hunger: only walking does).
+        v[1] = input.jump || (fwd > 0 && this.hitWall) ? CLIMB_SPEED : input.down ? 0 : -CLIMB_SPEED;
+        this.fallDist = 0;
       } else {
         v[1] -= 28 * dt;
         if (input.jump && this.onGround) {
@@ -165,6 +203,7 @@ export class Player extends Body {
     }
     if (this.fly && this.onGround && input.down) this.fly = false;
     if (this.fly) this.fallDist = 0;
+    if (this.onLadder) { this.fallDist = 0; this.landedFall = 0; }
 
     const moved = Math.hypot(this.pos[0] - before[0], this.pos[2] - before[1]);
     this.bob += moved * 1.6;
@@ -175,9 +214,9 @@ export class Player extends Body {
     if (!this.survival) { this.air = 10; return; }
 
     // Fall damage
-    if (this.landedFall > 3.4) this.damage(Math.floor(this.landedFall - 3));
+    if (this.landedFall > 3.4) this.damage(Math.floor(this.landedFall - 3), null, 'fall');
     // Cactus
-    if (this.touching(B.CACTUS)) this.damage(1);
+    if (this.touching(B.CACTUS)) this.damage(1, null, 'cactus');
     // Lava: at once on contact, then every LAVA_EVERY seconds, whatever else has just hurt.
     if (this.touchingLava()) {
       this.lavaTimer -= dt;
@@ -189,7 +228,7 @@ export class Player extends Body {
       if (this.air <= 0) {
         this.air = 0;
         this.drownTimer += dt;
-        if (this.drownTimer >= 1) { this.drownTimer = 0; this.damage(2); }
+        if (this.drownTimer >= 1) { this.drownTimer = 0; this.damage(2, null, 'drown'); }
       }
     } else {
       this.air = Math.min(10, this.air + dt * 5);
@@ -208,7 +247,7 @@ export class Player extends Body {
     } else this.regenTimer = 0;
     if (this.hunger <= 0) {
       this.starveTimer += dt;
-      if (this.starveTimer >= 4) { this.starveTimer = 0; if (this.health > 1) this.damage(1); }
+      if (this.starveTimer >= 4) { this.starveTimer = 0; if (this.health > 1) this.damage(1, null, 'starve'); }
     }
   }
 }

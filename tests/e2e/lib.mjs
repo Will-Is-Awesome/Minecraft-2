@@ -70,3 +70,16 @@ export function summary() {
   console.log(`${pass} passed, ${fail} failed${failed.length ? ': ' + failed.join('; ') : ''}`);
   process.exit(fail ? 1 : 0);
 }
+
+/** Where screenshots go: the BLOCKHAVEN_SHOTS folder, or null (then no screenshot is written). */
+export const SHOTS = process.env.BLOCKHAVEN_SHOTS || null;
+
+/** Screenshot `page` as `name` in SHOTS and say where; does nothing when BLOCKHAVEN_SHOTS is unset. */
+export async function shot(page, name, note = '') {
+  if (!SHOTS) return null;
+  fs.mkdirSync(SHOTS, { recursive: true });
+  const file = path.join(SHOTS, name);
+  await page.screenshot({ path: file });
+  console.log(`  screenshot: ${file}${note}`);
+  return file;
+}

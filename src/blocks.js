@@ -1,6 +1,6 @@
 // Block and texture-tile registry.
-import { shapeBoxes, coverMask, FACINGS } from './shapes.js';
-import { STONES as STONE_ROWS, WOODS, COLOURS, ORES, STORAGE, planksKey } from './content.js';
+import { shapeBoxes, coverMask, FACINGS, THIN } from './shapes.js';
+import { STONES as STONE_ROWS, WOODS, COLOURS, ORES, STORAGE, CROPS, planksKey } from './content.js';
 
 export const B = {
   AIR: 0, GRASS: 1, DIRT: 2, STONE: 3, SAND: 4, WATER: 5, LOG: 6, LEAVES: 7,
@@ -145,6 +145,7 @@ export const REPLACEABLE = new Uint8Array(BLOCK_ID_LIMIT);
 export const BOXES = new Array(BLOCK_ID_LIMIT).fill(null); // blockBoxes(id)
 // Sides a partial block (slab, stairs) covers completely, as bits 1 << face (mesher.js FACES order:
 // +x, -x, +y, -y, +z, -z); 63 for an opaque cube. A side covered completely holds up a torch.
+// Thin panels (shapes.js THIN: doors, trapdoors, ladders) cover nothing: 0.
 export const COVER = new Uint8Array(BLOCK_ID_LIMIT);
 const ONE_BOX = new WeakMap(); // a torch's or plant's box -> [box], so blockBoxes keeps returning the same array
 // What ores and caves treat as rock.
@@ -162,7 +163,7 @@ function refreshBlock(i) {
   const shaped = shapeBoxes(b), one = shaped ? null : blockBox(i);
   if (one && !ONE_BOX.has(one)) ONE_BOX.set(one, [one]);
   BOXES[i] = shaped || (one ? ONE_BOX.get(one) : null);
-  COVER[i] = shaped ? coverMask(shaped) : OPAQUE[i] ? 63 : 0;
+  COVER[i] = shaped ? (THIN.has(b.shape) ? 0 : coverMask(shaped)) : OPAQUE[i] ? 63 : 0;
 }
 export function refreshBlockTables() {
   for (let i = 0; i < BLOCK_ID_LIMIT; i++) refreshBlock(i);
@@ -511,6 +512,147 @@ export function litFurnace(id, lit) {
   return f === undefined ? id : BLOCKS[lit ? B.FURNACE_LIT : B.FURNACE].facings[f];
 }
 
+// ---------- farming (section 5) ----------
+// 9. Farmland (dry, then wet), the stages of each crop in CROPS, the Pumpkin, then the wild crops.
+// A crop's stages are blocks: `crop.next` is the block the stage grows into (null on the last).
+// Drops are items, set in items.js once the items exist. Growth is in farming.js.
+for (const [key, wet] of [['FARMLAND', false], ['FARMLAND_WET', true]]) {
+  addBlock(key, def('Farmland', newTile(key), T.DIRT, T.DIRT,
+    { hardness: 0.6, tool: 'shovel', sound: 'dirt', drop: B.DIRT, creative: false, farmland: true, ...(wet ? { wet: true } : {}) }));
+}
+for (const c of CROPS) {
+  const ids = [];
+  for (let stage = 0; stage < c.stages; stage++) {
+    const key = `${c.block}_${stage}`;
+    ids.push(addBlock(key, plant(c.key === 'PUMPKIN' ? 'Pumpkin Vine' : `${c.name} Crop`, newTile(key),
+      { support: false, replaceable: false, creative: false, category: 'plants', crop: { key: c.key, stage, next: null } })));
+  }
+  ids.forEach((id, i) => { if (i + 1 < ids.length) BLOCKS[id].crop.next = ids[i + 1]; });
+}
+{
+  const side = newTile('PUMPKIN_SIDE'), top = newTile('PUMPKIN_TOP');
+  addBlock('PUMPKIN', def('Pumpkin', top, side, top, { hardness: 1, tool: 'axe', sound: 'wood', category: 'plants' }));
+  BLOCKS[B[`${CROPS.find((c) => c.key === 'PUMPKIN').block}_2`]].crop.next = B.PUMPKIN;
+}
+for (const c of CROPS) if (c.wild !== 'PUMPKIN') newPlant(c.wild, `Wild ${c.name}`);
+
+// ---------- blocks with states (section 5) ----------
+/**
+ * Register one block for each combination of `fields`, a list of [name, values, letters] (letters:
+ * one per value, for the key). Blocks go in order with the last field changing fastest, keyed
+ * `<KEY>_<letters>` (OAK_DOOR_LNLC), and B[KEY] is the first. defFor(state) gives each def; every
+ * def gets `state` (field -> value) and the shared `variants` table ({ key, fields, ids }), which
+ * withState reads. Returns the first id.
+ */
+export function addStates(key, fields, defFor) {
+  const variants = { key, fields: fields.map(([name, values]) => [name, values]), ids: [] };
+  const count = fields.reduce((n, [, values]) => n * values.length, 1);
+  for (let i = 0; i < count; i++) {
+    const state = {};
+    let letters = '', rest = i;
+    for (let f = fields.length - 1; f >= 0; f--) {
+      const [name, values, ls] = fields[f];
+      const v = rest % values.length;
+      rest = Math.floor(rest / values.length);
+      state[name] = values[v];
+      letters = ls[v] + letters;
+    }
+    const ordered = Object.fromEntries(fields.map(([name]) => [name, state[name]]));
+    variants.ids.push(addBlock(`${key}_${letters}`, { ...defFor(ordered), state: Object.freeze(ordered), variants }));
+  }
+  Object.freeze(variants.ids);
+  Object.freeze(variants);
+  B[key] = variants.ids[0];
+  return variants.ids[0];
+}
+/**
+ * The block of the same kind as `id` with the `state` fields in `changes` changed (for any block
+ * with `variants`; any other block is returned as it is). An unknown field or value throws.
+ */
+export function withState(id, changes) {
+  const b = BLOCKS[id], v = b.variants;
+  if (!v) return id;
+  let i = 0;
+  for (const [name, values] of v.fields) {
+    const want = Object.hasOwn(changes, name) ? changes[name] : b.state[name];
+    const k = values.indexOf(want);
+    if (k < 0) throw new Error(`${b.name}: ${name} must be one of ${values.join(', ')}, not ${want}`);
+    i = i * values.length + k;
+  }
+  for (const name of Object.keys(changes)) if (!v.fields.some(([n]) => n === name)) throw new Error(`${b.name} has no ${name}`);
+  return v.ids[i];
+}
+
+// 10. Doors: two blocks tall, each half a thin panel (shapes.js) on the side it faces, turned by
+// its hinge when open. 32 states a door: half, facing, hinge, closed / open (see addDoor).
+const DOOR_FIELDS = [
+  ['half', ['lower', 'upper'], ['L', 'U']],
+  ['facing', FACINGS, ['N', 'E', 'S', 'W']],
+  ['hinge', ['l', 'r'], ['L', 'R']],
+  ['open', [false, true], ['C', 'O']],
+];
+/**
+ * Register a door's 32 states (addStates with DOOR_FIELDS) and two new tiles, <KEY>_UPPER and
+ * <KEY>_LOWER. `facing` is the side of the cell the closed door lies on (the side it was placed
+ * from); hinge 'l' or 'r' as seen from that side. Each def: `door`, `toggle`, `item` (the first
+ * id, which the inventory holds; lower halves drop it, upper halves nothing), `icon` (the upper
+ * tile); only the first is in the creative palette. opts: hardness, tool, sound, category.
+ */
+export function addDoor(key, name, opts) {
+  const upper = newTile(`${key}_UPPER`), lower = newTile(`${key}_LOWER`);
+  const first = nextHigh;
+  return addStates(key, DOOR_FIELDS, (st) => {
+    const t = st.half === 'upper' ? upper : lower;
+    return {
+      ...AIR_DEF, name, top: t, side: t, bottom: t, shape: 'door', opaque: false, solid: true, lightOp: 0,
+      replaceable: false, hardness: 1, tier: 0, ...opts,
+      door: true, toggle: true, item: first, icon: upper, drop: st.half === 'upper' ? null : first,
+      ...(st.half === 'lower' && st.facing === 'n' && st.hinge === 'l' && !st.open ? {} : { creative: false }),
+    };
+  });
+}
+const DOOR_WOOD = { hardness: 3, tool: 'axe', sound: 'wood', category: 'wood' };
+for (const w of WOODS) addDoor(`${w.key}_DOOR`, `${w.name} Door`, DOOR_WOOD);
+addDoor('IRON_DOOR', 'Iron Door', { hardness: 5, tool: 'pickaxe', sound: 'stone', category: 'utility' });
+
+// 11. Trapdoors: a thin hatch on the bottom or top half of a cell; open, it stands against its
+// facing side (shapes.js). 16 states a trapdoor: half, facing, closed / open (see addTrapdoor).
+// They need no support.
+const TRAPDOOR_FIELDS = [
+  ['half', ['bottom', 'top'], ['B', 'T']],
+  ['facing', FACINGS, ['N', 'E', 'S', 'W']],
+  ['open', [false, true], ['C', 'O']],
+];
+/**
+ * Register a trapdoor's 16 states (addStates with TRAPDOOR_FIELDS: half B / T, facing N / E / S / W,
+ * closed C / open O, keyed like OAK_TRAPDOOR_BNC) and one new tile, <KEY>. `facing` is the side the
+ * hatch stands against when open. Each def: `toggle`, `item` (the first id) and drop = item; only
+ * the first is in the creative palette. opts: hardness, tool, sound, category. Returns the first id.
+ */
+export function addTrapdoor(key, name, opts) {
+  const t = newTile(key);
+  const first = nextHigh;
+  return addStates(key, TRAPDOOR_FIELDS, (st) => ({
+    ...AIR_DEF, name, top: t, side: t, bottom: t, shape: 'trapdoor', opaque: false, solid: true, lightOp: 0,
+    replaceable: false, hardness: 1, tier: 0, ...opts,
+    toggle: true, item: first, drop: first,
+    ...(st.half === 'bottom' && st.facing === 'n' && !st.open ? {} : { creative: false }),
+  }));
+}
+for (const w of WOODS) addTrapdoor(`${w.key}_TRAPDOOR`, `${w.name} Trapdoor`, DOOR_WOOD);
+
+// 12. The Ladder: a 3 px panel hung on the side of a whole block, named by the side its wall is on
+// (LADDER_N's wall is north of it). It needs its wall, as wall torches do (`attach`), and bodies in
+// its cell climb it (`climb`, player.js).
+{
+  const t = newTile('LADDER');
+  const ATTACH = { n: [0, -1], e: [1, 0], s: [0, 1], w: [-1, 0] };
+  addFacing('LADDER', (f) => def('Ladder', t, t, t, {
+    shape: 'ladder', opaque: false, cutout: true, solid: true, lightOp: 0,
+    hardness: 0.4, tool: 'axe', sound: 'wood', category: 'utility', attach: ATTACH[f], climb: true,
+  }));
+}
+
 refreshBlockTables();
 
 // Template for new cube blocks (used by mods).
@@ -530,6 +672,16 @@ export function blockDrops(id, rnd = Math.random) {
     return out;
   }
   if (d === 'deadbush') return rnd() < 0.5 ? [[256, 1]] : [];
+  if (d.rolls) {
+    // [[id, min, max, chance = 1], ...]: each roll that passes its chance gives min..max (none if 0).
+    const out = [];
+    for (const [rid, min, max, chance = 1] of d.rolls) {
+      if (chance < 1 && rnd() >= chance) continue;
+      const n = min + Math.floor(rnd() * (max - min + 1));
+      if (n > 0) out.push([rid, n]);
+    }
+    return out;
+  }
   if (Array.isArray(d)) return d; // [[itemId, count], ...] (mods)
   return [[d, 1]];
 }

@@ -310,13 +310,20 @@ function decoratedBlocks() {
   return [...out];
 }
 
-// Close `have` over crafting and smelting (any fuel smelts anything, and coal comes from coal ore).
-// Returns true when something new was added.
+// Close `have` over crafting, smelting (any fuel smelts anything, and coal comes from coal ore) and
+// planting: an item that plants a crop gives what every stage of the crop drops (the pumpkin vine's
+// last stage grows into the Pumpkin block). Returns true when something new was added.
 function closeOverRecipes(have) {
   const ids = (ing) => (typeof ing === 'number' ? [ing] : ing.any);
   let any = false;
   for (let grew = true; grew;) {
     grew = false;
+    for (const it of Object.values(ITEMS)) {
+      if (it.plants === undefined || !have.has(it.id)) continue;
+      for (let id = it.plants; id !== null && id !== undefined; id = BLOCKS[id].crop ? BLOCKS[id].crop.next : null) {
+        for (const rnd of [() => 0, () => 0.999]) for (const [d] of blockDrops(id, rnd)) if (!have.has(d)) { have.add(d); grew = true; }
+      }
+    }
     for (const r of RECIPES) {
       if (have.has(r.out[0]) || !r.in.every(([ing]) => ids(ing).some((id) => have.has(id)))) continue;
       have.add(r.out[0]); grew = true;
@@ -325,12 +332,17 @@ function closeOverRecipes(have) {
       if (have.has(s.out[0]) || !ids(s.in).some((id) => have.has(id))) continue;
       have.add(s.out[0]); grew = true;
     }
+    // An empty bucket fills from the water and lava in the world: it gives every full bucket.
+    for (const it of Object.values(ITEMS)) {
+      if (!it.scoops || !have.has(it.id)) continue;
+      for (const full of Object.values(ITEMS)) if (full.pours !== undefined && !have.has(full.id)) { have.add(full.id); grew = true; }
+    }
     any ||= grew;
   }
   return any;
 }
 // What mobs drop when killed (entities.js killMob).
-const MOB_DROPS = [I.MEAT_RAW, I.ESSENCE, I.COAL];
+const MOB_DROPS = [I.MEAT_RAW, I.ESSENCE, I.COAL, I.HIDE];
 
 test('recipes use known items, and every family member can be made from natural blocks', () => {
   const ids = (ing) => (typeof ing === 'number' ? [ing] : ing.any);
@@ -558,7 +570,7 @@ test('the crafting table, furnace and chest blocks', () => {
   for (const id of [B.FURNACE_N, B.FURNACE_LIT_N, B.CHEST_N]) assert.ok(BLOCKS[id].front !== BLOCKS[id].side, BLOCKS[id].name);
   assert.notEqual(BLOCKS[B.FURNACE_LIT_N].front, BLOCKS[B.FURNACE_N].front);
   // The creative palette gains exactly these three.
-  const added = creativeItems().map((e) => e.id).filter((id) => id > B.EMBERGLASS && id < 65536 && !ITEMS[id]);
+  const added = creativeItems().map((e) => e.id).filter((id) => id > B.EMBERGLASS && id <= B.CHEST_W && !ITEMS[id]);
   assert.deepEqual(added, [B.CRAFTING_TABLE, B.FURNACE, B.CHEST]);
 });
 
@@ -578,7 +590,89 @@ test('every survival thing is still obtainable', () => {
     if (k && id !== B.AIR && !BLOCKS[id].mod && BLOCKS[id].creative !== false && !breaksInto.has(id) && !have.has(id)) missing.push(`B.${k}`);
   });
   for (const it of Object.values(ITEMS)) if (!it.mod && it.creative !== false && !have.has(it.id)) missing.push(`I.${Object.keys(I).find((k) => I[k] === it.id)}`);
-  // Water is a fluid; Emberglass forms where water meets lava; nothing drops Hide yet, so no Leather.
-  assert.deepEqual(missing, ['B.WATER', 'B.EMBERGLASS', 'I.HIDE', 'I.LEATHER']);
+  // Water is a fluid; Emberglass forms where water meets lava. A Bramblebuck drops Hide, so Leather
+  // and leather armor can be made.
+  // Pumpkin Seeds come from a wild Pumpkin, crafted (a vine only gives back the seeds it grew from).
+  assert.deepEqual(missing, ['B.WATER', 'B.EMBERGLASS']);
+  // An Iron Bucket is crafted from iron ingots and fills with water or lava.
+  for (const k of ['BUCKET', 'WATER_BUCKET', 'LAVA_BUCKET']) assert.ok(have.has(I[k]), k);
+  const justBucket = new Set([I.BUCKET]);
+  closeOverRecipes(justBucket);
+  assert.ok(justBucket.has(I.WATER_BUCKET) && justBucket.has(I.LAVA_BUCKET), 'an Iron Bucket gives both full buckets');
+  for (const k of ['LEATHER', 'HELMET_LEATHER', 'BOOTS_COPPER', 'CHESTPLATE_SKY', 'LEGGINGS_EMBER']) assert.ok(have.has(I[k]), k);
+  assert.equal(I.HELMET_LEATHER, 339);
+  assert.equal(I.BOOTS_EMBER, 362);
+  for (const k of ['PUMPKIN_SEEDS', 'BREAD', 'BAKED_POTATO', 'ROASTED_CARROT', 'BOWL', 'TOMATO_SOUP', 'PUMPKIN_PIE']) assert.ok(have.has(I[k]), k);
   for (const id of [B.CRAFTING_TABLE, B.FURNACE, B.CHEST]) assert.ok(have.has(id), BLOCKS[id].name);
+  // Wild crops give the first seeds; planting them gives the rest.
+  for (const k of ['WHEAT_SEEDS', 'WHEAT', 'CARROT', 'POTATO', 'TOMATO_SEEDS', 'TOMATO', 'FLAX_SEEDS', 'FLAX_FIBRE']) assert.ok(have.has(I[k]), k);
+  assert.ok(have.has(B.PUMPKIN), 'Pumpkin');
+});
+
+// ---------- farming (section 5, task 1) ----------
+
+test('farming: the creative palette gains the Pumpkin, the five wild crops and the nine items', () => {
+  const vanilla = creativeItems().filter((e) => !(BLOCKS[e.id]?.mod || ITEMS[e.id]?.mod)).map((e) => e.id);
+  // (Up to the wild crops: the doors that follow them are checked in registry.test.mjs.)
+  const blocks = vanilla.filter((id) => id > B.CHEST_W && id <= B.WILD_FLAX && !ITEMS[id]);
+  assert.deepEqual(blocks, [B.PUMPKIN, B.WILD_WHEAT, B.WILD_CARROT, B.WILD_POTATO, B.WILD_TOMATO, B.WILD_FLAX]);
+  const items = vanilla.filter((id) => ITEMS[id] && id > I.HOE_SKY && id <= I.PUMPKIN_SEEDS);
+  assert.deepEqual(items, ['WHEAT_SEEDS', 'WHEAT', 'CARROT', 'POTATO', 'TOMATO_SEEDS', 'TOMATO', 'FLAX_SEEDS', 'FLAX_FIBRE', 'PUMPKIN_SEEDS'].map((k) => I[k]));
+  // Farmland and every crop stage are hidden.
+  for (const k of ['FARMLAND', 'FARMLAND_WET', 'WHEAT_CROP_0', 'WHEAT_CROP_3', 'PUMPKIN_VINE_2']) assert.equal(BLOCKS[B[k]].creative, false, k);
+  assert.deepEqual([ITEMS[I.CARROT].food, ITEMS[I.CARROT].sat, ITEMS[I.POTATO].food, ITEMS[I.POTATO].sat, ITEMS[I.TOMATO].food, ITEMS[I.TOMATO].sat],
+    [2, 1.2, 1, 0.6, 2, 1.2]);
+  assert.equal(ITEMS[I.WHEAT_SEEDS].plants, B.WHEAT_CROP_0);
+  assert.equal(ITEMS[I.CARROT].plants, B.CARROT_CROP_0);
+  assert.equal(ITEMS[I.PUMPKIN_SEEDS].plants, B.PUMPKIN_VINE_0);
+  assert.equal(ITEMS[I.WHEAT].plants, undefined);
+});
+
+// ---------- foods (section 5, task 2) ----------
+
+test('foods: six items follow the Pumpkin Seeds, in order, with their food values', () => {
+  const keys = ['BREAD', 'BAKED_POTATO', 'ROASTED_CARROT', 'BOWL', 'TOMATO_SOUP', 'PUMPKIN_PIE'];
+  keys.forEach((k, i) => assert.equal(I[k], 333 + i, `I.${k}`));
+  const values = (k) => [ITEMS[I[k]].food, ITEMS[I[k]].sat];
+  assert.deepEqual(values('BREAD'), [5, 6]);
+  assert.deepEqual(values('BAKED_POTATO'), [5, 5]);
+  assert.deepEqual(values('ROASTED_CARROT'), [4, 4.8]);
+  assert.deepEqual(values('TOMATO_SOUP'), [7, 8.4]);
+  assert.deepEqual(values('PUMPKIN_PIE'), [8, 6.4]);
+  assert.equal(ITEMS[I.BOWL].food, undefined);
+  assert.equal(ITEMS[I.BOWL].category, 'materials');
+  assert.equal(ITEMS[I.TOMATO_SOUP].stack, 16);
+  assert.equal(ITEMS[I.TOMATO_SOUP].returns, I.BOWL);
+  assert.equal(ITEMS[I.BREAD].stack, 64);
+  for (const k of keys) if (k !== 'TOMATO_SOUP') assert.equal(ITEMS[I[k]].returns, undefined, k);
+  for (const k of keys) if (k !== 'BOWL') assert.equal(ITEMS[I[k]].category, 'food', k);
+  // Each has its own sprite, after the Pumpkin Seeds'.
+  keys.forEach((k, i) => assert.equal(ITEMS[I[k]].tile, ITEMS[I.PUMPKIN_SEEDS].tile + 1 + i, `${k} tile`));
+});
+
+// ---------- armor (section 5, task 3) ----------
+
+test('armor: the creative palette gains exactly the 24 pieces, under Tools, after the foods', async () => {
+  const { ARMOR_SETS, ARMOR_PIECES } = await import('../../src/content.js');
+  const vanilla = creativeItems().filter((e) => !(BLOCKS[e.id]?.mod || ITEMS[e.id]?.mod));
+  const added = vanilla.filter((e) => ITEMS[e.id] && e.id > I.PUMPKIN_PIE && e.id <= I.BOOTS_EMBER);
+  const want = ARMOR_SETS.flatMap((s) => ARMOR_PIECES.map((p) => I[`${p}_${s.key}`]));
+  assert.deepEqual(added.map((e) => e.id), want);
+  assert.equal(want.length, 24);
+  assert.ok(added.every((e) => e.category === 'tools'));
+  assert.deepEqual(ARMOR_SETS.map((s) => [s.key, s.name, s.material, s.points.join(','), s.dur]), [
+    ['LEATHER', 'Leather', 'LEATHER', '1,2,2,1', 50],
+    ['COPPER', 'Copper', 'COPPER_INGOT', '1,3,3,1', 90],
+    ['BRONZE', 'Bronze', 'BRONZE_INGOT', '2,4,3,1', 140],
+    ['IRON', 'Iron', 'IRON_INGOT', '2,5,4,2', 200],
+    ['SKY', 'Skyglass', 'SHARD', '3,6,5,2', 340],
+    ['EMBER', 'Emberforged', 'EMBERSTEEL_INGOT', '4,7,6,3', 520],
+  ]);
+  assert.deepEqual(ARMOR_PIECES, ['HELMET', 'CHESTPLATE', 'LEGGINGS', 'BOOTS']);
+});
+
+test('buckets: the creative palette gains the three buckets under Tools, after the armor, with sprites from 856', () => {
+  const added = creativeItems().filter((e) => ITEMS[e.id] && !ITEMS[e.id].mod && e.id > I.BOOTS_EMBER);
+  assert.deepEqual(added.map((e) => [e.id, e.category]), [[I.BUCKET, 'tools'], [I.WATER_BUCKET, 'tools'], [I.LAVA_BUCKET, 'tools']]);
+  assert.deepEqual([I.BUCKET, I.WATER_BUCKET, I.LAVA_BUCKET].map((id) => ITEMS[id].tile), [856, 857, 858]);
 });

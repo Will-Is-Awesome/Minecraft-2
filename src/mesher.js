@@ -9,7 +9,7 @@ import { CS, SH, WH, idx } from './consts.js';
 import { tileU, tileV } from './textures.js';
 import { BLOCKS, B, OPAQUE, OCCLUDES, LIGHT_OP, EMIT, BLOCK_ID_LIMIT, waterLevel, lavaLevel, wallTorchTilt } from './blocks.js';
 import { fromFrameInto } from './tilt.js';
-import { shapeBoxes, shapeFaces, coverMask, OPPOSITE } from './shapes.js';
+import { shapeBoxes, shapeFaces, coverMask, OPPOSITE, THIN } from './shapes.js';
 
 const ZERO_EMIT = new Uint8Array(BLOCK_ID_LIMIT);
 const ZERO_SET = new Uint16Array(BLOCK_ID_LIMIT);
@@ -98,7 +98,8 @@ function torch(out, t, wx, y, wz, sk, attach) {
 const vert = (out, x, y, z, u, v, s, sk, bl, an, r = 1, g = 1, b = 1) => out.push(x, y, z, u, v, s, sk, bl, an, r, g, b);
 
 // Shapes, as numbers so the defs clone cheaply.
-const SHAPE = { none: 0, cube: 1, cross: 2, torch: 3, wallTorch: 4, fluid: 5, slab: 6, stairs: 6 };
+// Slabs, stairs and the thin panels (shapes.js THIN) all take the boxed path.
+const SHAPE = { none: 0, cube: 1, cross: 2, torch: 3, wallTorch: 4, fluid: 5, slab: 6, stairs: 6, door: 6, trapdoor: 6, ladder: 6 };
 // The face (FACES order: +x, -x, +y, -y, +z, -z) a block facing n, e, s or w has its front on.
 const FRONT_FACE = { e: 0, w: 1, s: 4, n: 5 };
 const NONE = 0, CROSS = 2, TORCH = 3, WALL_TORCH = 4, FLUID = 5, BOXED = 6;
@@ -124,9 +125,9 @@ export function blockDefsForMesher() {
     opaque: new Uint8Array(n), occludes: new Uint8Array(n), lightOp: new Uint8Array(n), cutout: new Uint8Array(n),
     attachX: new Int8Array(n), attachZ: new Int8Array(n), level: new Uint8Array(n), tint: new Uint8Array(n),
     emit: new Uint8Array(n), lava: new Uint8Array(n), // lava level (4 source, 3..1 flowing), else 0
-    // Slabs and stairs: shapeSet[id] - 1 indexes shapes, a face list from shapeFaces();
+    // Slabs, stairs and thin panels: shapeSet[id] - 1 indexes shapes, a face list from shapeFaces();
     // cover[id] has bit fi when the block covers its side fi completely; hides[id] when that
-    // side hides a neighbour's face (the shape's material is opaque).
+    // side hides a neighbour's face (the shape's material is opaque). Thin panels have neither.
     shapeSet: new Uint16Array(n), shapes: [], cover: new Uint8Array(n), hides: new Uint8Array(n),
     // Cubes with a front (furnace, chest): its tile, drawn on face frontFace[id] - 1 (0: none).
     front: new Uint16Array(n), frontFace: new Uint8Array(n),
@@ -152,6 +153,7 @@ export function blockDefsForMesher() {
     if (boxes) {
       if (!sets.has(boxes)) { d.shapes.push(shapeFaces(boxes)); sets.set(boxes, d.shapes.length); }
       d.shapeSet[id] = sets.get(boxes);
+      if (THIN.has(b.shape)) continue; // cover and hides stay 0
       d.cover[id] = coverMask(boxes);
       const base = BLOCKS[b.base];
       d.hides[id] = !base || (base.opaque && !base.cutout) ? 1 : 0;
@@ -337,7 +339,7 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
     }
 
     if (shape === BOXED) {
-      // Slabs and stairs: each face of the shape (shapes.js), lit flat. A face on the block's side
+      // Slabs, stairs and thin panels: each face of the shape (shapes.js), lit flat. A face on the block's side
       // is hidden by an opaque cube or a partial block covering it, and takes that neighbour's
       // light; faces inside the cell take the brightest of the six neighbours (the cell itself is dark).
       let bs = 0, bb = 0;

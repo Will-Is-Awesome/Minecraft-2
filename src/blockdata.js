@@ -4,7 +4,7 @@
 import { LIT, ckey } from './consts.js';
 import { litFurnace } from './blocks.js';
 import { stackLimit, loadStack } from './items.js';
-import { SMELTS, smeltResult, fuelTime, SMELT_SECONDS } from './recipes.js';
+import { SMELTS, smeltResult, fuelTime, fuelReturn, SMELT_SECONDS } from './recipes.js';
 
 export const CHEST_SLOTS = 27;
 const TYPES = new Set(['furnace', 'chest']);
@@ -37,14 +37,22 @@ function canSmelt(f) {
   return r;
 }
 
-// Lights the next fuel item if the furnace is not burning and the fuel burns at all.
+// Lights the next fuel item if the furnace is not burning and the fuel burns at all. A fuel that
+// returns a container (a Lava Bucket) lights only from a stack of one, and the fuel slot then
+// holds the container (one Iron Bucket), so it is neither lost nor doubled.
 function light(f) {
   if (f.burn > 0 || !f.fuel) return;
   const t = fuelTime(f.fuel.id);
-  if (t > 0) {
+  if (!(t > 0)) return;
+  const back = fuelReturn(f.fuel.id);
+  if (back !== null) {
+    if (f.fuel.count !== 1) return;
     f.burn = f.burnMax = t;
-    if (--f.fuel.count <= 0) f.fuel = null;
+    f.fuel = { id: back, count: 1 };
+    return;
   }
+  f.burn = f.burnMax = t;
+  if (--f.fuel.count <= 0) f.fuel = null;
 }
 
 // One step of at most 1 s. When the fuel runs out with smelting still to do, the next fuel item

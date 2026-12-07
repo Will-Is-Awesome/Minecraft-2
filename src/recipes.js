@@ -1,8 +1,8 @@
 // Crafting recipes as grid patterns, the grid matcher, smelting and fuels.
 // Loaded after items.js (it imports from it); items.js does not import this module.
 import { B, BLOCKS, BLOCK_KEYS } from './blocks.js';
-import { I, matches } from './items.js';
-import { STONES, WOODS, COLOURS, STORAGE, SMELTING, TIERS, GOLD_TOOLS, TOOL_TYPES, toolKey, planksKey } from './content.js';
+import { I, ITEMS, matches } from './items.js';
+import { STONES, WOODS, COLOURS, STORAGE, SMELTING, TIERS, GOLD_TOOLS, TOOL_TYPES, ARMOR_SETS, toolKey, planksKey, armorKey } from './content.js';
 
 // ---------- ingredients ----------
 // An ingredient is an item or block id, or { any: [ids], label }.
@@ -42,6 +42,13 @@ for (const t of [...TIERS, GOLD_TOOLS]) {
   const mat = TOOL_MATERIAL[material] ?? I[material];
   for (const type of TOOL_TYPES) toolRecipes.push(shaped([I[toolKey(type, t)], 1], TOOL_SHAPES[type], { M: mat, S: I.STICK }));
 }
+
+// Armor, in slot order: helmet, chestplate, leggings, boots. Leather pieces put one Flax Fibre in a gap.
+const ARMOR_SHAPES = [['MMM', 'M M'], ['M M', 'MMM', 'MMM'], ['MMM', 'M M', 'M M'], ['M M', 'M M']];
+const LEATHER_SHAPES = [['LLL', 'LFL'], ['LFL', 'LLL', 'LLL'], ['LLL', 'LFL', 'L L'], ['LFL', 'L L']];
+const armorRecipes = ARMOR_SETS.flatMap((set) => [0, 1, 2, 3].map((slot) => (set.key === 'LEATHER'
+  ? shaped([I[armorKey(slot, set)], 1], LEATHER_SHAPES[slot], { L: I.LEATHER, F: I.FLAX_FIBRE })
+  : shaped([I[armorKey(slot, set)], 1], ARMOR_SHAPES[slot], { M: I[set.material] }))));
 
 // The Crafting Table, Furnace and Chest (registered in blocks.js).
 const tableRecipes = [
@@ -101,6 +108,21 @@ export const RECIPES = [
   square2([B.ICE_BRICKS, 4], B.PACKED_ICE),
   shapeless([B.GLOW_LAMP, 1], [[B.GLASS, 1], [B.GLOWCAP_CAP, 1]]),
   ...metalRecipes,
+  // Foods the crops make (section 5, task 2).
+  shaped([I.BREAD, 1], ['WWW'], { W: I.WHEAT }),
+  shaped([I.BOWL, 4], ['P P', ' P '], { P: ANY_PLANKS }),
+  shapeless([I.TOMATO_SOUP, 1], [[I.BOWL, 1], [I.TOMATO, 3]]),
+  shapeless([I.PUMPKIN_PIE, 1], [[B.PUMPKIN, 1], [I.WHEAT, 2]]),
+  shapeless([I.PUMPKIN_SEEDS, 4], [[B.PUMPKIN, 1]]),
+  ...armorRecipes,
+  // Doors (section 5, task 4): two columns of three, one species' planks or iron ingots.
+  ...WOODS.map((w) => shaped([B[`${w.key}_DOOR`], 3], ['PP', 'PP', 'PP'], { P: B[planksKey(w)] })),
+  shaped([B.IRON_DOOR, 3], ['PP', 'PP', 'PP'], { P: I.IRON_INGOT }),
+  // Trapdoors and the ladder (section 5, task 5).
+  ...WOODS.map((w) => shaped([B[`${w.key}_TRAPDOOR`], 2], ['PPP', 'PPP'], { P: B[planksKey(w)] })),
+  shaped([B.LADDER, 3], ['S S', 'SSS', 'S S'], { S: I.STICK }),
+  // The bucket (section 5, task 6): the Bowl's shape in iron ingots.
+  shaped([I.BUCKET, 1], ['I I', ' I '], { I: I.IRON_INGOT }),
 ];
 
 // ---------- sizes ----------
@@ -204,6 +226,8 @@ export const SMELTS = [
   { in: I.MEAT_RAW, out: [I.MEAT_COOKED, 1] },
   { in: B.SANDSTONE, out: [B.POLISHED_SANDSTONE, 1] },
   { in: B.RED_SANDSTONE, out: [B.POLISHED_RED_SANDSTONE, 1] },
+  { in: I.POTATO, out: [I.BAKED_POTATO, 1] },
+  { in: I.CARROT, out: [I.ROASTED_CARROT, 1] },
 ];
 /** What one of an item smelts into, as [id, count], or null. */
 export function smeltResult(id) {
@@ -220,5 +244,9 @@ for (const w of WOODS) {
   FUELS.set(B[`${w.key}_SAPLING`], 2);
 }
 FUELS.set(I.STICK, 2);
+// A Lava Bucket burns longest of all (a Block of Coal is 576) and leaves its bucket in the fuel slot.
+FUELS.set(I.LAVA_BUCKET, 800);
 /** Seconds an item burns for; 0 when it is not a fuel. */
 export const fuelTime = (id) => FUELS.get(id) || 0;
+/** What a fuel leaves behind in the fuel slot once lit (the item's `returns`: a Lava Bucket's bucket), or null. */
+export const fuelReturn = (id) => ITEMS[id]?.returns ?? null;

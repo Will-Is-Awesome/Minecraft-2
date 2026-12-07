@@ -1,6 +1,6 @@
 // Items (tools, food, materials) and the inventory model. Recipes are in recipes.js.
-import { B, BLOCKS, BLOCK_KEYS, isBlockId } from './blocks.js';
-import { TIERS, GOLD_TOOLS, TOOL_TYPES, TOOL_LABEL, ORES, toolKey, toolStats } from './content.js';
+import { B, BLOCKS, BLOCK_KEYS, isBlockId, isTorch } from './blocks.js';
+import { TIERS, GOLD_TOOLS, TOOL_TYPES, TOOL_LABEL, ORES, CROPS, ARMOR_SETS, ARMOR_LABEL, toolKey, toolStats, armorKey, armorStats } from './content.js';
 
 export const I = {
   STICK: 256, COAL: 257, SHARD: 258, APPLE: 259, MEAT_RAW: 260, MEAT_COOKED: 261, ESSENCE: 262,
@@ -97,6 +97,15 @@ export function loadStack(s) {
 
 export const isFood = (id) => !!(!isBlockId(id) && ITEMS[id]?.food);
 
+/** A tool's or an armor piece's full durability; undefined for anything that does not wear. */
+export function maxDur(id) {
+  if (isBlockId(id)) return undefined;
+  const it = ITEMS[id];
+  return it?.tool?.dur ?? it?.armor?.dur;
+}
+/** Is this item armor worn in armor slot `slot` (0 helmet .. 3 boots)? */
+export const isArmorFor = (id, slot) => !isBlockId(id) && ITEMS[id]?.armor?.slot === slot;
+
 // Items added in 2.5, in this order (ids from 275, sprites from 768).
 addItem('CLAY_BALL', 'Clay Ball');
 addItem('BRICK_ITEM', 'Brick');
@@ -123,6 +132,53 @@ for (const t of FIRST_TIERS) addItem(toolKey('hoe', t), `${t.name} ${TOOL_LABEL.
 // Ores drop their item, in either rock.
 for (const o of ORES) for (const k of [o.block, o.deep]) if (k) BLOCKS[B[k]].drop = I[o.drop];
 
+// Farming (section 5): seeds and crops. An item that plants a crop has `plants` (its stage 0 block).
+addItem('WHEAT_SEEDS', 'Wheat Seeds');
+addItem('WHEAT', 'Wheat');
+addItem('CARROT', 'Carrot', { food: 2, sat: 1.2 });
+addItem('POTATO', 'Potato', { food: 1, sat: 0.6 });
+addItem('TOMATO_SEEDS', 'Tomato Seeds');
+addItem('TOMATO', 'Tomato', { food: 2, sat: 1.2 });
+addItem('FLAX_SEEDS', 'Flax Seeds');
+addItem('FLAX_FIBRE', 'Flax Fibre');
+addItem('PUMPKIN_SEEDS', 'Pumpkin Seeds');
+{
+  const rolls = (drops) => ({ rolls: drops.map(([k, min, max]) => [I[k], min, max]) });
+  for (const c of CROPS) {
+    ITEMS[I[c.seed]].plants = B[`${c.block}_0`];
+    for (let stage = 0; stage < c.stages; stage++) {
+      BLOCKS[B[`${c.block}_${stage}`]].item = I[c.seed]; // what picking the crop (middle-click) gives
+      const ripe = stage === c.stages - 1 && c.ripe;
+      BLOCKS[B[`${c.block}_${stage}`]].drop = rolls(ripe ? c.ripe : c.young);
+    }
+    if (c.wildDrops) BLOCKS[B[c.wild]].drop = rolls(c.wildDrops);
+  }
+  // Tall grass now and then gives wheat seeds.
+  BLOCKS[B.TALL_GRASS].drop = { rolls: [[I.WHEAT_SEEDS, 1, 1, 0.12]] };
+}
+
+// Foods the crops make (section 5, task 2). An item with `returns` leaves that item behind when
+// one is used up (the soup's bowl).
+addItem('BREAD', 'Bread', { food: 5, sat: 6 });
+addItem('BAKED_POTATO', 'Baked Potato', { food: 5, sat: 5 });
+addItem('ROASTED_CARROT', 'Roasted Carrot', { food: 4, sat: 4.8 });
+addItem('BOWL', 'Bowl');
+addItem('TOMATO_SOUP', 'Tomato Soup', { food: 7, sat: 8.4, stack: 16, returns: I.BOWL });
+addItem('PUMPKIN_PIE', 'Pumpkin Pie', { food: 8, sat: 6.4 });
+
+// Armor (section 5, task 3): set by set, piece by piece. A piece has `armor: { slot, points, dur }`.
+for (const set of ARMOR_SETS) {
+  for (let slot = 0; slot < 4; slot++) {
+    addItem(armorKey(slot, set), `${set.name} ${ARMOR_LABEL[slot]}`, { stack: 1, category: 'tools', armor: armorStats(slot, set) });
+  }
+}
+
+// Buckets (section 5, task 6). An empty bucket `scoops` a water or lava source; a full one `pours`
+// its fluid and `returns` the empty bucket.
+addItem('BUCKET', 'Iron Bucket', { stack: 16, scoops: true, category: 'tools' });
+addItem('WATER_BUCKET', 'Water Bucket', { stack: 1, returns: I.BUCKET, pours: B.WATER, category: 'tools' });
+addItem('LAVA_BUCKET', 'Lava Bucket', { stack: 1, returns: I.BUCKET, pours: B.LAVA, category: 'tools' });
+
 // ---------- Crafting ----------
 // Recipes live in recipes.js (which imports this module). A recipe input is
 // [itemId or { any: [ids], label }, count].
@@ -131,11 +187,30 @@ export function matches(ing, id) {
 }
 
 export class Inventory {
-  /** saved: the slots from a save; seen: item ids ever held (save.seen), or none to seed it from the slots. */
-  constructor(saved, seen) {
+  /**
+   * saved: the slots from a save; seen: item ids ever held (save.seen), or none to seed it from the
+   * slots; armor: the four armor slots from a save (save.armor), or none.
+   */
+  constructor(saved, seen, armor) {
     this.slots = new Array(36).fill(null);
     // Skip things that no longer exist (e.g. from a mod that was removed).
     if (Array.isArray(saved)) saved.forEach((s, i) => { if (i < 36) this.slots[i] = loadStack(s); });
+    // The worn armor: helmet, chestplate, leggings, boots. Separate from the 36 slots: take, remove
+    // and countOf never touch it. What a save had in an armor slot that is not armor for that slot
+    // goes to `misplaced`, for the caller to give back.
+    this.armor = [null, null, null, null];
+    this.misplaced = [];
+    if (Array.isArray(armor)) {
+      armor.slice(0, 4).forEach((saved, i) => {
+        const s = loadStack(saved);
+        if (!s) return;
+        if (!isArmorFor(s.id, i)) { this.misplaced.push(s); return; }
+        if (typeof s.dur === 'number' && s.dur <= 0) return; // saved worn out: it broke, so it is gone
+        const dur = typeof s.dur === 'number' && s.dur > 0 ? s.dur : maxDur(s.id);
+        this.armor[i] = { ...s, count: 1, dur };
+        if (s.count > 1) this.misplaced.push({ ...s, count: s.count - 1, dur });
+      });
+    }
     // Every item id ever held, for recipe discovery. Saved separately as save.seen.
     this.seen = new Set();
     if (Array.isArray(seen)) for (const id of seen) { if (isKnownItem(id)) this.seen.add(id); }
@@ -144,8 +219,11 @@ export class Inventory {
 
   serialize() { return this.slots.map((s) => (s ? { ...s } : null)); }
 
-  /** Add everything the slots hold now to `seen`. */
-  noteHeld() { for (const s of this.slots) if (s) this.seen.add(s.id); }
+  /** The four armor slots, for save.armor. */
+  serializeArmor() { return this.armor.map((s) => (s ? { ...s } : null)); }
+
+  /** Add everything the slots and the armor slots hold now to `seen`. */
+  noteHeld() { for (const s of [...this.slots, ...(this.armor || [])]) if (s) this.seen.add(s.id); }
 
   /** How many of an item would fit. */
   room(id) {
@@ -199,8 +277,8 @@ export class Inventory {
     }
     for (let i = 0; i < 36 && count > 0; i++) {
       if (!this.slots[i]) {
-        const tool = ITEMS[id]?.tool;
-        this.slots[i] = { id, count: 1, ...(tool ? { dur: dur ?? tool.dur } : {}) };
+        const full = maxDur(id);
+        this.slots[i] = { id, count: 1, ...(full !== undefined ? { dur: dur ?? full } : {}) };
         count--;
       }
     }
@@ -232,6 +310,25 @@ export class Inventory {
     r.in.forEach(([ing, n]) => this.remove(ing, n));
     const left = this.add(r.out[0], r.out[1]);
     return left > 0 ? [r.out[0], left] : [r.out[0], 0];
+  }
+
+  /**
+   * Use up one item from a slot (eating it). What the item returns (a bowl) goes into that slot
+   * when it is now empty, else anywhere in the inventory; gives back what did not fit, or null.
+   */
+  useUp(slot) {
+    const s = this.slots[slot];
+    if (!s) return null;
+    const back = isBlockId(s.id) ? undefined : ITEMS[s.id]?.returns;
+    this.takeOne(slot);
+    if (back === undefined || !isKnownItem(back)) return null;
+    if (!this.slots[slot]) {
+      this.slots[slot] = { id: back, count: 1 };
+      this.seen.add(back);
+      return null;
+    }
+    const left = this.add(back, 1);
+    return left > 0 ? { id: back, count: left } : null;
   }
 
   takeOne(slot) {
@@ -271,3 +368,16 @@ export function creativeItems() {
  * add (modding.js pushes here). New code uses creativeItems().
  */
 export const CREATIVE_ITEMS = vanillaCreative().map((e) => e.id);
+
+/**
+ * What picking block `id` (middle-click) gives: grass and snowy turf give dirt in Survival; a wall
+ * torch the torch; a block with `item` (a door's halves and states, a crop's stages) that item; a
+ * top slab or turned stairs the block they drop; anything else itself.
+ */
+export function pickItem(id, survival) {
+  if (id === B.GRASS || id === B.SNOW) return survival ? B.DIRT : id;
+  if (isTorch(id)) return B.TORCH;
+  if (BLOCKS[id].item !== undefined) return BLOCKS[id].item;
+  if (BLOCKS[id].base !== undefined && isBlockId(BLOCKS[id].drop)) return BLOCKS[id].drop;
+  return id;
+}

@@ -1,12 +1,7 @@
 // Boots a world and checks the basic block and light behaviour, the world's
 // height limits and how much memory the loaded chunks use.
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { startGame, check, summary } from './lib.mjs';
+import { startGame, check, summary, shot } from './lib.mjs';
 
-// Where the screenshot of the natural blocks goes (outside the repo).
-const SHOTS = process.env.BLOCKHAVEN_SHOTS || path.join(os.tmpdir(), 'blockhaven-e2e');
 
 const g = await startGame({ query: '?seed=e2e' });
 try {
@@ -84,11 +79,8 @@ try {
   });
   check('48 natural blocks place and read back', nat.count === 48 && nat.bad.length === 0, nat.bad.join(','));
   check('meshes settle after placing them', nat.clean);
-  fs.mkdirSync(SHOTS, { recursive: true });
-  const shot = path.join(SHOTS, 'task2-natural-blocks.png');
   await g.page.evaluate(() => document.querySelectorAll('.overlay').forEach((e) => { e.hidden = true; })); // the pause menu
-  await g.page.screenshot({ path: shot });
-  console.log(`  screenshot: ${shot}`);
+  await shot(g.page, 'task2-natural-blocks.png');
 
   // Biome tints: a fresh mesh of the section under the player has 12 floats per vertex, some tinted.
   const tint = await g.page.evaluate(async () => {
@@ -111,9 +103,7 @@ try {
     player.pitch = -0.35;
     for (let n = 0; n < 20; n++) await new Promise((res) => requestAnimationFrame(res));
   });
-  const shot2 = path.join(SHOTS, 'task5-grass-tint.png');
-  await g.page.screenshot({ path: shot2 });
-  console.log(`  screenshot: ${shot2}`);
+  await shot(g.page, 'task5-grass-tint.png');
 
   // Every block in the creative palette, placed in walls of 72 (18 by 4) in front of the player:
   // each reads back, and each wall is photographed (BLOCKHAVEN_SHOTS) to look at the textures.
@@ -156,9 +146,7 @@ try {
       return { bad };
     }, ids);
     allBad.push(...res.bad);
-    const wshot = path.join(SHOTS, `s3-task3-blocks-${w + 1}.png`);
-    await g.page.screenshot({ path: wshot });
-    console.log(`  screenshot: ${wshot}`);
+    await shot(g.page, `s3-task3-blocks-${w + 1}.png`);
     await g.page.evaluate(() => {
       const { player } = window.game, b = window.__back;
       document.getElementById('hud').style.visibility = '';
@@ -205,12 +193,9 @@ try {
   const sel2 = await g.page.evaluate(() => window.game.ui.game.getSelected());
   check('typing in the search field does not trigger key bindings', typed.open && sel2 === sel
     && (await g.page.inputValue('#palette-search')) === 'birch e3', `open ${typed.open}, slot ${sel} -> ${sel2}`);
-  fs.mkdirSync(SHOTS, { recursive: true });
   await g.page.fill('#palette-search', '');
   await g.page.click('#palette-tabs button[data-category="wood"]');
-  const shot3 = path.join(SHOTS, 's3-task1-creative-palette.png');
-  await g.page.screenshot({ path: shot3 });
-  console.log(`  screenshot: ${shot3}`);
+  await shot(g.page, 's3-task1-creative-palette.png');
   await g.page.keyboard.press('Escape');
 
   // The tool ladder in survival: a wooden pickaxe gets nothing from Copper Ore (and says so once),

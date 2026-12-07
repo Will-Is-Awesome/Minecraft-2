@@ -381,3 +381,57 @@ test('chest shift-click moves both ways, merging first', () => {
   assert.equal(inv.countOf(D), 64 + 50);
   assert.equal(chest.slots.filter(Boolean).length, 1);
 });
+
+// ---------- useUp (section 5, task 2) ----------
+
+test('useUp: the last soup leaves its bowl in the slot', () => {
+  const inv = new Inventory();
+  inv.slots[4] = { id: I.TOMATO_SOUP, count: 1 };
+  assert.equal(inv.useUp(4), null);
+  assert.deepEqual(inv.slots[4], { id: I.BOWL, count: 1 });
+  assert.ok(inv.seen.has(I.BOWL));
+});
+
+test('useUp: soup from a stack puts the bowl elsewhere', () => {
+  const inv = new Inventory();
+  inv.slots[0] = { id: I.TOMATO_SOUP, count: 3 };
+  assert.equal(inv.useUp(0), null);
+  assert.deepEqual(inv.slots[0], { id: I.TOMATO_SOUP, count: 2 });
+  assert.deepEqual(tally(inv), [[I.BOWL, 1], [I.TOMATO_SOUP, 2]].sort((a, b) => a[0] - b[0]));
+  // A second bowl joins the first.
+  inv.useUp(0);
+  assert.equal(inv.countOf(I.BOWL), 2);
+  assert.equal(inv.slots.filter((s) => s?.id === I.BOWL).length, 1);
+});
+
+test('useUp: with no room the bowl is given back', () => {
+  const inv = new Inventory();
+  inv.slots[0] = { id: I.TOMATO_SOUP, count: 3 };
+  fillWith(inv, B.DIRT);
+  assert.deepEqual(inv.useUp(0), { id: I.BOWL, count: 1 });
+  assert.deepEqual(inv.slots[0], { id: I.TOMATO_SOUP, count: 2 });
+  assert.equal(inv.countOf(I.BOWL), 0);
+});
+
+test('useUp: an apple leaves nothing behind, and an empty slot gives nothing', () => {
+  const inv = new Inventory();
+  inv.slots[2] = { id: I.APPLE, count: 1 };
+  assert.equal(inv.useUp(2), null);
+  assert.equal(inv.slots[2], null);
+  assert.deepEqual(tally(inv), []);
+  inv.slots[3] = { id: I.APPLE, count: 5 };
+  assert.equal(inv.useUp(3), null);
+  assert.deepEqual(inv.slots[3], { id: I.APPLE, count: 4 });
+  assert.equal(inv.useUp(9), null);
+});
+
+test('a crafted or added armor piece comes at full durability; a worn one keeps its own', () => {
+  const g = new CraftGrid(3);
+  for (const i of [0, 2, 3, 5]) g.cells[i] = { id: I.IRON_INGOT, count: 2 };
+  assert.deepEqual(g.result()?.out, [I.BOOTS_IRON, 1]);
+  const inv = new Inventory();
+  assert.equal(g.takeAll(inv), 2);
+  assert.deepEqual(inv.slots.filter(Boolean), [{ id: I.BOOTS_IRON, count: 1, dur: 220 }, { id: I.BOOTS_IRON, count: 1, dur: 220 }]);
+  inv.add(I.HELMET_SKY, 1, 5);
+  assert.deepEqual(inv.slots.filter(Boolean)[2], { id: I.HELMET_SKY, count: 1, dur: 5 });
+});

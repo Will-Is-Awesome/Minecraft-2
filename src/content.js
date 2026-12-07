@@ -127,6 +127,31 @@ export const STORAGE = [
   { key: 'EMBERSTEEL_BLOCK', name: 'Block of Embersteel', item: 'EMBERSTEEL_INGOT', tier: 6 },
 ];
 
+// ---------- farming (section 5) ----------
+
+/**
+ * Crops. `block` is the B-key prefix of the stage blocks (<block>_0 .. <block>_<stages - 1>);
+ * `seed` the I key of the item that plants stage 0. Drops are [I key, min, max]: `ripe` from the
+ * last stage, `young` from the others. `wild` is the B key of the form found growing in the
+ * world, which drops `wildDrops`. The pumpkin has no ripe stage (ripe: null): its last vine stage
+ * grows into the Pumpkin block, which is also its wild form and drops itself (wildDrops: null).
+ */
+export const CROPS = [
+  { key: 'WHEAT', name: 'Wheat', block: 'WHEAT_CROP', stages: 4, seed: 'WHEAT_SEEDS',
+    ripe: [['WHEAT', 1, 1], ['WHEAT_SEEDS', 1, 3]], young: [['WHEAT_SEEDS', 1, 1]], wild: 'WILD_WHEAT', wildDrops: [['WHEAT_SEEDS', 1, 2]] },
+  { key: 'CARROT', name: 'Carrot', block: 'CARROT_CROP', stages: 4, seed: 'CARROT',
+    ripe: [['CARROT', 2, 4]], young: [['CARROT', 1, 1]], wild: 'WILD_CARROT', wildDrops: [['CARROT', 1, 2]] },
+  { key: 'POTATO', name: 'Potato', block: 'POTATO_CROP', stages: 4, seed: 'POTATO',
+    ripe: [['POTATO', 2, 4]], young: [['POTATO', 1, 1]], wild: 'WILD_POTATO', wildDrops: [['POTATO', 1, 2]] },
+  { key: 'TOMATO', name: 'Tomato', block: 'TOMATO_CROP', stages: 4, seed: 'TOMATO_SEEDS',
+    ripe: [['TOMATO', 2, 3], ['TOMATO_SEEDS', 1, 2]], young: [['TOMATO_SEEDS', 1, 1]], wild: 'WILD_TOMATO',
+    wildDrops: [['TOMATO', 1, 1], ['TOMATO_SEEDS', 1, 2]] },
+  { key: 'FLAX', name: 'Flax', block: 'FLAX_CROP', stages: 4, seed: 'FLAX_SEEDS',
+    ripe: [['FLAX_FIBRE', 1, 2], ['FLAX_SEEDS', 1, 3]], young: [['FLAX_SEEDS', 1, 1]], wild: 'WILD_FLAX', wildDrops: [['FLAX_SEEDS', 1, 2]] },
+  { key: 'PUMPKIN', name: 'Pumpkin', block: 'PUMPKIN_VINE', stages: 3, seed: 'PUMPKIN_SEEDS',
+    ripe: null, young: [['PUMPKIN_SEEDS', 1, 1]], wild: 'PUMPKIN', wildDrops: null },
+];
+
 /** I-key prefix of each tool type: PICK_COPPER, AXE_BRONZE, HOE_EMBER, SWORD_GOLD. */
 export const TOOL_PREFIX = { pickaxe: 'PICK', axe: 'AXE', shovel: 'SHOVEL', sword: 'SWORD', hoe: 'HOE' };
 export const TOOL_LABEL = { pickaxe: 'Pickaxe', axe: 'Axe', shovel: 'Shovel', sword: 'Sword', hoe: 'Hoe' };
@@ -139,3 +164,28 @@ export function toolStats(type, t) {
     dmg: type === 'hoe' ? 1 : (type === 'sword' ? 4 : 2) + t.dmg,
   };
 }
+
+// ---------- armor (section 5, task 3) ----------
+
+/** The four armor pieces, in armor-slot order; each set's items are <PIECE>_<set key>. */
+export const ARMOR_PIECES = ['HELMET', 'CHESTPLATE', 'LEGGINGS', 'BOOTS'];
+export const ARMOR_LABEL = ['Helmet', 'Chestplate', 'Leggings', 'Boots'];
+/** A piece's durability is its set's `dur` times its factor, rounded. */
+export const ARMOR_DUR_FACTOR = [1, 1.5, 1.3, 1.1];
+/**
+ * Armor sets, weakest first. `material` is the I key the pieces are crafted from (leather pieces
+ * also take one Flax Fibre); `points` per piece in slot order (each point takes 4% off a hit);
+ * `dur` is the helmet's durability.
+ */
+export const ARMOR_SETS = [
+  { key: 'LEATHER', name: 'Leather', material: 'LEATHER', points: [1, 2, 2, 1], dur: 50 },
+  { key: 'COPPER', name: 'Copper', material: 'COPPER_INGOT', points: [1, 3, 3, 1], dur: 90 },
+  { key: 'BRONZE', name: 'Bronze', material: 'BRONZE_INGOT', points: [2, 4, 3, 1], dur: 140 },
+  { key: 'IRON', name: 'Iron', material: 'IRON_INGOT', points: [2, 5, 4, 2], dur: 200 },
+  { key: 'SKY', name: 'Skyglass', material: 'SHARD', points: [3, 6, 5, 2], dur: 340 },
+  { key: 'EMBER', name: 'Emberforged', material: 'EMBERSTEEL_INGOT', points: [4, 7, 6, 3], dur: 520 },
+];
+/** The I key of a set's piece: armorKey(0, ARMOR_SETS[0]) === 'HELMET_LEATHER'. */
+export const armorKey = (slot, set) => `${ARMOR_PIECES[slot]}_${set.key}`;
+/** A piece's stats: its slot, armor points and durability. */
+export const armorStats = (slot, set) => ({ slot, points: set.points[slot], dur: Math.round(set.dur * ARMOR_DUR_FACTOR[slot]) });

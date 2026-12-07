@@ -504,3 +504,76 @@ test('serialize leaves out containers that hold nothing and furnaces that are id
   assert.deepEqual(Object.keys(d.serialize()).sort(), [`2,${Y},0`, `3,${Y},0`, `4,${Y},0`, `5,${Y},0`]);
   assert.deepEqual(d.serialize()[`4,${Y},0`].burn, 5);
 });
+
+test('a lava bucket burns 800 s and leaves the bucket', () => {
+  const f = furnace({ input: { id: I.RAW_IRON, count: 1 }, fuel: { id: I.LAVA_BUCKET, count: 1 } });
+  run(f, 8);
+  assert.deepEqual(f.output, { id: I.IRON_INGOT, count: 1 });
+  assert.deepEqual(f.fuel, { id: I.BUCKET, count: 1 });
+  assert.equal(f.burn, 792);
+  assert.equal(f.burnMax, 800);
+  // The bucket is not a fuel: once the burn runs out it stays in the fuel slot, once.
+  f.input = { id: I.RAW_IRON, count: 1 };
+  run(f, 800);
+  assert.deepEqual(f.fuel, { id: I.BUCKET, count: 1 });
+  assert.equal(f.burn, 0);
+  // Removing the furnace hands back the bucket once.
+  const w = flatWorld();
+  const calls = watch(w);
+  w.setBlock(3, Y, 3, B.FURNACE_S);
+  Object.assign(w.dataAt(3, Y, 3), { input: { id: I.RAW_IRON, count: 3 }, fuel: { id: I.LAVA_BUCKET, count: 1 } });
+  w.tickFurnaces(1); w.tickFurnaces(1);
+  assert.equal(w.getBlock(3, Y, 3), B.FURNACE_LIT_S);
+  w.setBlock(3, Y, 3, B.AIR);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(sortStacks(calls[0].stacks), sortStacks([{ id: I.RAW_IRON, count: 3 }, { id: I.BUCKET, count: 1 }]));
+  // A furnace with nothing to smelt does not light the bucket; with a full output neither.
+  const idle = furnace({ fuel: { id: I.LAVA_BUCKET, count: 1 } });
+  assert.equal(run(idle, 20), false);
+  assert.deepEqual(idle.fuel, { id: I.LAVA_BUCKET, count: 1 });
+  const full = furnace({ input: { id: I.RAW_IRON, count: 1 }, fuel: { id: I.LAVA_BUCKET, count: 1 }, output: { id: I.IRON_INGOT, count: 64 } });
+  assert.equal(run(full, 20), false);
+  assert.deepEqual(full.fuel, { id: I.LAVA_BUCKET, count: 1 });
+  // A stack of more than one (only from a save or a mod) is not lit: no bucket is made or lost.
+  const two = furnace({ input: { id: I.RAW_IRON, count: 1 }, fuel: { id: I.LAVA_BUCKET, count: 2 } });
+  assert.equal(run(two, 10), false);
+  assert.deepEqual(two.fuel, { id: I.LAVA_BUCKET, count: 2 });
+});
+
+test('a lava bucket burning: serialize and load mid-burn keep the bucket and the burn', () => {
+  const w = flatWorld();
+  w.setBlock(3, Y, 3, B.FURNACE_S);
+  const f = w.dataAt(3, Y, 3);
+  Object.assign(f, { input: { id: I.RAW_IRON, count: 5 }, fuel: { id: I.LAVA_BUCKET, count: 1 } });
+  w.tickFurnaces(1); w.tickFurnaces(1); w.tickFurnaces(1.5);
+  const w2 = new World(5, JSON.parse(JSON.stringify(w.serializeMods())), { type: 'flat' }, JSON.parse(JSON.stringify(w.data.serialize())));
+  w2.ensure(0, 0, LIT);
+  const f2 = w2.data.get(3, Y, 3);
+  assert.deepEqual(f2, f);
+  assert.deepEqual(f2.fuel, { id: I.BUCKET, count: 1 });
+  assert.equal(f2.burn, 796.5); assert.equal(f2.burnMax, 800); assert.equal(f2.cook, 3.5);
+  assert.equal(w2.getBlock(3, Y, 3), B.FURNACE_LIT_S);
+  w2.tickFurnaces(4.5);
+  assert.deepEqual(f2.output, { id: I.IRON_INGOT, count: 1 });
+  assert.equal(f2.burn, 792);
+  assert.deepEqual(f2.fuel, { id: I.BUCKET, count: 1 });
+});
+
+test('one lava bucket smelts 100 items', () => {
+  const f = furnace({ input: { id: I.RAW_IRON, count: 64 }, fuel: { id: I.LAVA_BUCKET, count: 1 } });
+  run(f, 512);
+  assert.deepEqual(f.output, { id: I.IRON_INGOT, count: 64 });
+  assert.equal(f.input, null);
+  assert.equal(f.burn, 288);
+  f.output = null;
+  f.input = { id: I.RAW_IRON, count: 36 };
+  run(f, 288);
+  assert.deepEqual(f.output, { id: I.IRON_INGOT, count: 36 });
+  assert.equal(f.input, null);
+  assert.equal(f.burn, 0);
+  assert.deepEqual(f.fuel, { id: I.BUCKET, count: 1 });
+  // One more would need more fuel.
+  f.input = { id: I.RAW_IRON, count: 1 };
+  assert.equal(run(f, 8), false);
+  assert.deepEqual(f.output, { id: I.IRON_INGOT, count: 36 });
+});

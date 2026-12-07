@@ -1,13 +1,17 @@
-// HUD (hotbar, hearts, hunger, air), the inventory / crafting screen, and the crafting table,
+// HUD (hotbar, armor, hearts, hunger, air), the inventory / crafting screen, and the crafting table,
 // furnace and chest screens.
 import { itemIcon, hudIcon } from './textures.js';
-import { itemDef, ITEMS, creativeItems, ingredientIcon, ingredientLabel, matches } from './items.js';
+import { itemDef, ITEMS, I, creativeItems, ingredientIcon, ingredientLabel, matches, maxDur, isArmorFor } from './items.js';
+import { armorPoints } from './armor.js';
+import { ARMOR_LABEL } from './content.js';
 import { RECIPES, needsTable, isBulk, discovered, SMELT_SECONDS } from './recipes.js';
 import { CraftGrid, clickSlot, quickMove, canMake, makeStack, furnaceSlots, furnaceTargets, chestSlots } from './screens.js';
 import { BLOCKS } from './blocks.js';
 
 const $ = (id) => document.getElementById(id);
 const SCREEN_TITLES = { table: 'Crafting Table', furnace: 'Furnace', chest: 'Chest' };
+// The piece whose outline shows in an empty armor slot.
+const ARMOR_GHOST = [I.HELMET_IRON, I.CHESTPLATE_IRON, I.LEGGINGS_IRON, I.BOOTS_IRON];
 
 // Creative palette tabs: [category, label]. 'all' shows everything.
 const PALETTE_TABS = [['all', 'All'], ['natural', 'Natural'], ['stone', 'Stone'], ['wood', 'Wood'], ['ores', 'Ores'],
@@ -75,9 +79,9 @@ export class UI {
     if (!s) return '';
     let html = `<img src="${this.icon(s.id)}" alt="">`;
     if (showCount && s.count > 1) html += `<b>${s.count}</b>`;
-    const tool = ITEMS[s.id]?.tool;
-    if (tool && s.dur !== undefined && s.dur < tool.dur) {
-      const f = s.dur / tool.dur;
+    const full = maxDur(s.id);
+    if (full !== undefined && s.dur !== undefined && s.dur < full) {
+      const f = Math.max(0, s.dur / full);
       html += `<i class="dur"><i style="width:${Math.round(f * 100)}%;background:hsl(${Math.round(f * 120)},80%,50%)"></i></i>`;
     }
     return html;
@@ -107,7 +111,8 @@ export class UI {
   renderStats() {
     const p = this.game.player;
     const survival = this.game.mode() === 'survival';
-    const key = `${survival}|${p.health}|${p.hunger}|${Math.ceil(p.air)}|${p.headInWater}`;
+    const armor = armorPoints(this.game.inv.armor);
+    const key = `${survival}|${p.health}|${p.hunger}|${Math.ceil(p.air)}|${p.headInWater}|${armor}`;
     if (key === this.lastStats) return;
     this.lastStats = key;
     $('stats').hidden = !survival;
@@ -117,10 +122,13 @@ export class UI {
       for (let i = 0; i < 10; i++) {
         const v = value - i * 2;
         const fill = v >= 2 ? 'full' : v === 1 ? 'half' : 'empty';
-        h += `<img src="${hudIcon(kind, fill)}" alt="">`;
+        h += `<img src="${hudIcon(kind, fill)}" alt="" data-fill="${fill}">`;
       }
       return reverse ? `<span class="rev">${h}</span>` : h;
     };
+    // Armor: ten shields of two points each above the hearts, none at all without armor.
+    $('armor').hidden = armor === 0;
+    $('armor').innerHTML = armor ? row('shield', armor) : '';
     $('hearts').innerHTML = row('heart', p.health);
     $('food').innerHTML = row('food', p.hunger, true);
     const showAir = p.headInWater || p.air < 10;
@@ -260,6 +268,12 @@ export class UI {
     return out;
   }
 
+  /** The armor slot i (0 helmet .. 3 boots): it takes only armor for that slot. */
+  armorRef(i) {
+    const inv = this.game.inv;
+    return { get: () => inv.armor[i], set: (s) => { inv.armor[i] = s; }, accepts: (s) => isArmorFor(s.id, i) };
+  }
+
   cellRef(grid, i) { return { get: () => grid.cells[i], set: (s) => { grid.cells[i] = s; } }; }
 
   outRef(grid) {
@@ -315,6 +329,22 @@ export class UI {
     $('palette-bar').hidden = !creative;
     $('palette-empty').hidden = true;
     const main = this.invRefs(9, 36), hot = this.invRefs(0, 9);
+    // The armor column, left of the grid: survival only (worn armor stays on in creative).
+    const armor = [0, 1, 2, 3].map((i) => this.armorRef(i));
+    $('armor-slots').hidden = creative;
+    if (creative) $('armor-slots').innerHTML = '';
+    else {
+      $('armor-slots').replaceChildren(...armor.map((ref, i) => {
+        const el = this.refSlotEl(ref, [...main, ...hot]);
+        el.classList.add('armor-slot');
+        if (!ref.get()) {
+          el.title = ARMOR_LABEL[i];
+          // A faint outline of the piece that goes here.
+          el.innerHTML = `<img class="ghost" src="${this.icon(ARMOR_GHOST[i])}" alt="">`;
+        }
+        return el;
+      }));
+    }
     if (creative) {
       for (const b of $('palette-tabs').children) b.setAttribute('aria-pressed', String(b.dataset.category === this.paletteTab));
       const entries = this.paletteEntries();
@@ -336,7 +366,7 @@ export class UI {
       }
       grid.scrollTop = scroll;
     } else {
-      main.forEach((ref) => grid.appendChild(this.refSlotEl(ref, hot)));
+      main.forEach((ref) => grid.appendChild(this.refSlotEl(ref, [...armor, ...hot])));
     }
     const hb = $('inv-hotbar');
     hb.innerHTML = '';
@@ -348,7 +378,7 @@ export class UI {
         el.innerHTML = this.slotHTML(inv.slots[i]);
         if (inv.slots[i]) el.title = itemDef(inv.slots[i].id).name;
         el.addEventListener('mousedown', () => { this.game.setSelected(i); this.renderInventory(); });
-      } else el = this.refSlotEl(hot[i], main);
+      } else el = this.refSlotEl(hot[i], [...armor, ...main]);
       if (i === this.game.getSelected()) el.classList.add('selected');
       hb.appendChild(el);
     }

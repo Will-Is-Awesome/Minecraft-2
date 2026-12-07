@@ -145,7 +145,10 @@ export class EntityManager {
   killMob(m) {
     this.mobs.splice(this.mobs.indexOf(m), 1);
     const [x, y, z] = m.pos;
-    if (m.type === 'buck') this.spawnItem(I.MEAT_RAW, 1 + Math.floor(Math.random() * 2), x, y + 0.5, z);
+    if (m.type === 'buck') {
+      this.spawnItem(I.MEAT_RAW, 1 + Math.floor(Math.random() * 2), x, y + 0.5, z);
+      this.spawnItem(I.HIDE, 1 + Math.floor(Math.random() * 2), x, y + 0.5, z);
+    }
     if (m.type === 'hollow') {
       if (Math.random() < 0.6) this.spawnItem(I.ESSENCE, 1, x, y + 0.8, z);
       if (Math.random() < 0.3) this.spawnItem(I.COAL, 1, x, y + 0.8, z);
@@ -194,7 +197,7 @@ export class EntityManager {
         mx = dx / (dist || 1); mz = dz / (dist || 1);
         if (dist < 1.3 && Math.abs(dy) < 1.6 && m.attackCd <= 0) {
           m.attackCd = 1;
-          p.damage(ctx.mobDamage ?? 3, [mx, 0, mz]);
+          p.damage(ctx.mobDamage ?? 3, [mx, 0, mz], 'mob');
           this.audio.play('hollowAttack', { pos: m.pos });
         }
         if (dist < 0.9) { mx = 0; mz = 0; }
@@ -387,7 +390,7 @@ export class EntityManager {
         box([-0.125, 0, -0.125], [0.125, 0.25, 0.125], { top: def.top, bottom: def.bottom, side: def.side, front: def.front },
           ([x, y, z]) => [b.pos[0] + x * ca + z * sa, b.pos[1] + bob + y, b.pos[2] - x * sa + z * ca], sk, bl, 0, false, itemTint(it.id));
       } else {
-        const tile = isBlockId(it.id) ? BLOCKS[it.id].side : ITEMS[it.id].tile;
+        const tile = isBlockId(it.id) ? BLOCKS[it.id].icon ?? BLOCKS[it.id].side : ITEMS[it.id].tile; // a door shows its upper tile
         const s = 0.22, cy0 = b.pos[1] + bob, cy1 = cy0 + s * 2;
         const L = [b.pos[0] - rx * s, b.pos[2] - rz * s], R = [b.pos[0] + rx * s, b.pos[2] + rz * s];
         const q = [[L[0], cy1, L[1], 0, 0], [R[0], cy1, R[1], 16, 0], [R[0], cy0, R[1], 16, 16], [L[0], cy0, L[1], 0, 16]];

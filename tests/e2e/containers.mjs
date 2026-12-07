@@ -1,12 +1,8 @@
 // The crafting table, furnace and chest screens, played through the page: opening them with a
 // right-click, crafting at a table, smelting, storing, saving, breaking, walking away. Every
 // scenario checks that no item is made or lost.
-import fs from 'node:fs';
-import path from 'node:path';
-import { startGame, check, summary } from './lib.mjs';
+import { startGame, check, summary, shot as shotOf } from './lib.mjs';
 
-const SHOTS = '/tmp/claude-0/s/212804747954/scratchpad/s4';
-fs.mkdirSync(SHOTS, { recursive: true });
 const g = await startGame({ query: '?seed=e2e-containers&mode=survival' });
 const { page } = g;
 const ids = await page.evaluate(async () => {
@@ -15,15 +11,11 @@ const ids = await page.evaluate(async () => {
   return {
     AIR: B.AIR, STONE: B.STONE, COBBLE: B.COBBLE, DIRT: B.DIRT, PLANKS: B.PLANKS, TABLE: B.CRAFTING_TABLE, FURNACE: B.FURNACE,
     FURNACE_LIT: B.FURNACE_LIT, CHEST: B.CHEST, STICK: I.STICK, PICK: I.PICK_WOOD, COAL: I.COAL, RAW_IRON: I.RAW_IRON, INGOT: I.IRON_INGOT,
-    SAND: B.SAND,
+    SAND: B.SAND, HELMET: I.HELMET_IRON, BOOTS: I.BOOTS_LEATHER, BUCKET: I.BUCKET, WATER_BUCKET: I.WATER_BUCKET, LAVA_BUCKET: I.LAVA_BUCKET,
   };
 });
 
-const shot = async (name) => {
-  const f = path.join(SHOTS, name);
-  await page.screenshot({ path: f });
-  console.log(`  screenshot: ${f}`);
-};
+const shot = (name, note) => shotOf(page, name, note);
 const frames = (n = 5) => page.evaluate((n) => new Promise((r) => { let k = 0; const f = () => (++k >= n ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); }), n);
 const play = async () => {
   await page.evaluate(() => { document.getElementById('menu').hidden = false; });
@@ -45,12 +37,12 @@ const open = async (p) => {
   await page.waitForFunction(() => window.game.state === 'inventory', null, { timeout: 10000 });
   return ok;
 };
-// Every item anywhere: inventory, both grids, the cursor, loose items, and every furnace and chest.
+// Every item anywhere: inventory, worn armor, both grids, the cursor, loose items, and every furnace and chest.
 const total = () => page.evaluate(() => {
   const { inv, ui, entities, world } = window.game;
   const m = {};
   const put = (s) => { if (s) m[s.id] = (m[s.id] || 0) + s.count; };
-  inv.slots.forEach(put); ui.grid.cells.forEach(put); ui.tableGrid.cells.forEach(put); put(ui.cursor); entities.items.forEach(put);
+  inv.slots.forEach(put); inv.armor.forEach(put); ui.grid.cells.forEach(put); ui.tableGrid.cells.forEach(put); put(ui.cursor); entities.items.forEach(put);
   for (const d of world.data.map.values()) {
     if (d.type === 'furnace') [d.input, d.fuel, d.output].forEach(put);
     else d.slots.forEach(put);
@@ -341,13 +333,18 @@ await page.evaluate(([t, c, ids]) => {
   window.game.world.setBlock(...t, ids.TABLE);
   window.game.world.setBlock(...c, ids.CHEST);
 }, [T2, C3, ids]);
-const home = () => page.evaluate(([x, y, z]) => {
-  const { player, entities, ui } = window.game;
+// The player also wears an iron helmet and leather boots, part worn: they must come through too.
+const home = () => page.evaluate(([[x, y, z], ids]) => {
+  const { player, entities, ui, inv } = window.game;
   player.pos = [x + 0.5, y + 0.01, z + 0.5];
   player.vel = [0, 0, 0];
   entities.items.length = 0;
   ui.grid.cells.fill(null); // what an earlier reload put back in the inventory's grid
-}, base);
+  inv.armor[0] = { id: ids.HELMET, count: 1, dur: 123 };
+  inv.armor[1] = inv.armor[2] = null;
+  inv.armor[3] = { id: ids.BOOTS, count: 1, dur: 7 };
+}, [base, ids]);
+const worn = () => page.evaluate(() => JSON.stringify(window.game.inv.armor));
 // Opens the table with 10 cobblestone and 5 sticks: 3 cobblestone and 2 sticks go in the grid by
 // hand, 7 cobblestone stay on the cursor, then the inventory's free slots fill up with dirt.
 const tableSetup = async () => {
@@ -357,6 +354,9 @@ const tableSetup = async () => {
     for (let i = 0; i < 36; i++) inv.slots[i] = { id: ids.DIRT, count: 64 };
     inv.slots[9] = { id: ids.STICK, count: 5 };
     inv.slots[10] = { id: ids.COBBLE, count: 10 };
+    // Buckets, empty and full, are counted with everything else.
+    inv.slots[11] = { id: ids.WATER_BUCKET, count: 1 };
+    inv.slots[12] = { id: ids.BUCKET, count: 3 };
   }, ids);
   await open(T2);
   await page.click(invSlot(9));
@@ -381,6 +381,8 @@ const chestSetup = async () => {
     d.slots.fill(null);
     d.slots[0] = { id: ids.COBBLE, count: 12 };
     d.slots[4] = { id: ids.PLANKS, count: 30 };
+    d.slots[8] = { id: ids.LAVA_BUCKET, count: 1 };
+    inv.slots[11] = { id: ids.WATER_BUCKET, count: 1 };
   }, [C3, ids]);
   await open(C3);
   await page.click('#bs-chest .slot:nth-child(5)');
@@ -414,11 +416,15 @@ const events = {
 for (const [what, setup] of [['table', tableSetup], ['chest', chestSetup]]) {
   for (const ev of ['reload', 'quit', 'death']) {
     const held = await setup();
-    const ready = what === 'table' ? held.grid === 5 && held.cursor === 7 : held.cursor === 30;
-    const was = await total();
+    const was = await total(), wornBefore = await worn();
+    const buckets = was[ids.WATER_BUCKET] === 1 && (what === 'table' ? was[ids.BUCKET] === 3 : was[ids.LAVA_BUCKET] === 1);
+    const ready = buckets && (what === 'table' ? held.grid === 5 && held.cursor === 7 : held.cursor === 30);
     const { closed, t } = await events[ev]();
-    check(`${ev} with the ${what} screen open (grid and cursor items, full inventory) keeps every item`,
+    const wornAfter = await worn();
+    check(`${ev} with the ${what} screen open (grid and cursor items, buckets, full inventory) keeps every item`,
       ready && closed && same(t, was), JSON.stringify({ held, was, t }));
+    check(`${ev} with the ${what} screen open keeps the worn armor, with its durability`,
+      wornAfter === wornBefore && wornBefore.includes('"dur":123') && wornBefore.includes('"dur":7'), `${wornBefore} / ${wornAfter}`);
     if (ev !== 'death') await play();
     else { await page.evaluate(() => document.getElementById('respawn').click()); await resume(); }
   }

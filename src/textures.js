@@ -6,7 +6,7 @@ import { mulberry32 } from './noise.js';
 import { T, BLOCKS, BOXES, isBlockId } from './blocks.js';
 import { I, ITEMS, TOOL_TIERS } from './items.js';
 import { BIOMES, BIOME } from './biomes.js';
-import { STONES, WOODS, COLOURS, ORES, STORAGE, TOOL_TYPES, planksKey, toolKey } from './content.js';
+import { STONES, WOODS, COLOURS, ORES, STORAGE, TOOL_TYPES, CROPS, ARMOR_SETS, planksKey, toolKey, armorKey } from './content.js';
 
 export const TILE = 32;
 // The atlas is ATLAS_TILES x ATLAS_TILES tiles: 4096 in all, room for plenty of mods.
@@ -1874,6 +1874,73 @@ export function buildAtlas() {
     }
   }
 
+  // Armor (section 5, task 3): four pieces seen from the front, in each set's colours. A shape
+  // gives each pixel a part: 'body', 'trim' (a lighter band or edge), 'seam' (a dark line) or null.
+  const ARMOR_PAL = {
+    LEATHER: [[66, 38, 20], [100, 60, 32], [134, 86, 50], [166, 116, 74], [198, 152, 106]],
+    COPPER: MP.copper, BRONZE: MP.bronze, IRON: MP.iron, SKY: P.sky, EMBER: MP.ember,
+  };
+  const ARMOR_SHAPES = [
+    (dx, py) => {                                   // helmet: a dome with a brow band, cheek guards round an open face
+      const ax = Math.abs(dx);
+      if (py <= 19) {
+        if ((dx / 12) ** 2 + ((py - 19) / 13) ** 2 > 1) return null;
+        if (py > 15.5) return 'trim';
+        return ax < 0.8 && py > 8 ? 'seam' : 'body';
+      }
+      if (py > 27 || ax < 6.5 || ax > 12 - (py - 19) * 0.35) return null;
+      return ax < 7.6 ? 'trim' : 'body';
+    },
+    (dx, py) => {                                   // chestplate: shoulders, a scooped neck, a tapered body
+      const ax = Math.abs(dx);
+      if (py < 4 || py > 28) return null;
+      if ((dx / 5.5) ** 2 + ((py - 4) / 4.5) ** 2 < 1) return null;            // neck
+      if (py < 12 && ax <= 14.5 - Math.max(0, py - 9) * 0.6) {                  // shoulders
+        if (ax > 10.5 && py > 10) return null;
+        return py < 5.6 || ax > 13 ? 'trim' : ax > 9.5 && ax < 10.5 ? 'seam' : 'body';
+      }
+      const half = 10.5 - Math.max(0, py - 20) * 0.25;
+      if (ax > half) return null;
+      if (py > 26.4) return 'trim';
+      return ax < 0.6 ? 'seam' : 'body';
+    },
+    (dx, py) => {                                   // leggings: a waistband, two legs with a gap between
+      const ax = Math.abs(dx);
+      if (py < 4 || py > 29) return null;
+      if (py < 8.5) return ax <= 11 ? 'trim' : null;
+      if (ax > 11 - (py - 8.5) * 0.08) return null;
+      if (py > 12 && ax < 1.6 + (py - 12) * 0.05) return null;
+      if (py > 27) return 'trim';
+      return ax > 5.8 && ax < 6.6 && py > 13 ? 'seam' : 'body';
+    },
+    (dx, py) => {                                   // boots: a pair, toes outwards, cuffs at the top
+      const ax = Math.abs(dx);
+      if (py < 8 || py > 28) return null;
+      if (py < 20) {
+        if (ax < 3.5 || ax > 11.5) return null;
+        return py < 10.5 ? 'trim' : 'body';
+      }
+      const toe = 15 - Math.max(0, py - 24) * 0.6 - (py < 22 ? (22 - py) * 1.2 : 0);
+      if (ax < 3.5 || ax > toe) return null;
+      return py > 26.4 ? 'seam' : 'body';
+    },
+  ];
+  for (const set of ARMOR_SETS) {
+    const pal = ARMOR_PAL[set.key];
+    ARMOR_SHAPES.forEach((shape, slot) => sprite(I[armorKey(slot, set)], (px, py) => {
+      const dx = px - 16, part = shape(dx, py);
+      if (!part) return null;
+      // Lit from the top left, rounded towards the edges.
+      let f = 0.55 - dx * 0.018 - (py - 16) * 0.012 + rnd() * 0.05;
+      if (part === 'trim') f += 0.2;
+      else if (part === 'seam') f -= 0.3;
+      if (set.key === 'LEATHER' && part === 'trim' && Math.floor(px) % 3 === 0) return [222, 200, 160];       // stitching
+      if (set.key === 'SKY' && part === 'body' && Math.abs(((px + py) % 9) - 4.5) < 0.6) f += 0.3;            // glints in the glass
+      if (set.key === 'EMBER' && part === 'seam') return ramp(pal, 0.92);                                      // glowing seams
+      return ramp(pal, clamp(f));
+    }));
+  }
+
   // Lava: molten orange churning around darker crusted patches, with bright seams.
   tile(T.LAVA, (s) => {
     const LAVA_PAL = [[120, 26, 6], [186, 56, 10], [232, 104, 18], [252, 160, 40], [255, 222, 120]];
@@ -2015,6 +2082,451 @@ export function buildAtlas() {
     for (let y = 2; y < N - 2; y++) for (const x of [9, 22]) { ironPx(x, y, 0.55); ironPx(x + 1, y, 0.3); }   // straps
   });
 
+  // ---------- farming (section 5) ----------
+  // Farmland: dirt raked into four ridges and furrows running across the tile; the wet one darker
+  // and cooler, with a sheen of water in the furrows.
+  const farmland = (s, wet) => {
+    each((x, y, px, py) => {
+      const r = (y + 2) & 7;                           // 0..7 across one ridge
+      const ridge = Math.sin((r + 0.5) / 8 * Math.PI); // 0 in the furrow, 1 on the crest
+      let c = ramp(P.dirt, clamp(0.18 + ridge * 0.55 + (fbm(px, py, 8, 2, s) - 0.5) * 0.35 + rnd() * 0.12));
+      if (r === 7 || r === 0) c = mul3(c, 0.74);       // the furrow's floor in shadow
+      else if (r === 3) c = mul3(c, 1.08);             // light on the crest
+      if (wet) {
+        c = mix3(mul3(c, 0.58), [34, 30, 34], 0.18);
+        if ((r === 7 || r === 0) && fbm(px, py, 4, 2, s + 3) > 0.52) c = mix3(c, [70, 84, 104], 0.35);
+      }
+      set(x, y, grain(c, 4));
+    });
+    for (let k = 0; k < 14; k++) {                     // clods and pebbles on the crests
+      const x = ri(N), y = ((ri(4) * 8) + 1) & 31;
+      set(x, y, grain(mul3(ramp(P.dirt, 0.85), wet ? 0.6 : 1), 6)); scale(x, y + 1, 0.8);
+    }
+  };
+  tile(T.FARMLAND, (s) => farmland(s, false));
+  tile(T.FARMLAND_WET, (s) => farmland(s, true));
+
+  // Crops: four stages each, from a sprout to the ripe plant, every stage taller than the last.
+  const LEAF = [[38, 70, 26], [52, 94, 34], [70, 118, 44], [94, 142, 60], [124, 166, 82]];
+  const STRAW = [[118, 90, 36], [156, 122, 50], [196, 160, 72], [222, 192, 100], [240, 218, 140]];
+  const HEIGHTS = [8, 14, 21, 28];
+  // A stalk from (x, bottom) up h px, leaning; calls at(x, y, t) at each step (t: 0 at the foot, 1 at the tip).
+  const stalk = (x, h, lean, pal, f0, at) => {
+    for (let k = 0; k < h; k++) {
+      const t = k / Math.max(1, h - 1), xx = Math.round(x + lean * t * t * h * 0.12), y = N - 1 - k;
+      put(xx, y, grain(ramp(pal, f0 + t * 0.3 + rnd() * 0.08), 4));
+      if (at) at(xx, y, t);
+    }
+  };
+  const blade = (x0, y0, dir, len, pal, f0, droop = 0.25) => {
+    let x = x0, y = y0, dy = -1;
+    for (let i = 0; i < len; i++) {
+      put(Math.round(x), Math.round(y), grain(ramp(pal, f0 + (i / len) * 0.3 + rnd() * 0.08), 4));
+      x += dir; y += dy; dy += droop;
+      if (dy > 0.6) dy = 0.6;
+    }
+  };
+  const blob = (cx, cy, r, pal, f0) => {
+    for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+      const d = Math.hypot(x, y);
+      if (d > r + 0.3) continue;
+      put(Math.round(cx + x), Math.round(cy + y), grain(ramp(pal, clamp(f0 + (-x - y) / (r * 3) - d / (r * 6))), 4));
+    }
+  };
+  const CROP_DRAW = {
+    WHEAT: (stage, h) => {
+      const ripe = stage === 3;
+      const pal = ripe ? STRAW : stage === 2 ? LEAF.map((c, i) => mix3(c, STRAW[i], 0.3)) : LEAF;
+      for (let k = 0; k < 7; k++) {
+        const x = 4 + k * 4 + ri(2), hh = h - ri(4);
+        stalk(x, hh, (rnd() - 0.5) * 2, pal, 0.2, null);
+        if (stage >= 2) {                                // the ear: a plump head of grains
+          const top = N - hh;
+          for (let i = 0; i < 6; i++) {
+            const y = top + i, f = 0.55 - i * 0.04 + rnd() * 0.1;
+            put(x - 1 + (i & 1), y, grain(ramp(pal, f), 5)); put(x + (i & 1), y, grain(ramp(pal, f + 0.15), 5));
+          }
+          if (ripe) for (let i = 0; i < 3; i++) put(x + (i % 2 ? 1 : -1), top - 1 - i, grain(ramp(STRAW, 0.9), 3));   // awns
+        } else blade(x, N - 1 - Math.floor(hh / 2), k % 2 ? 1 : -1, 3 + stage * 2, pal, 0.3);
+      }
+    },
+    CARROT: (stage, h) => {
+      // Feathery leaves in a fan; the ripe carrot's orange shoulder shows at the soil.
+      for (let k = 0; k < 5 + stage * 2; k++) {
+        const x = 8 + rnd() * 16, a = (rnd() - 0.5) * 3, hh = h - ri(5);
+        stalk(x, hh, a, LEAF, 0.25, (xx, y, t) => {
+          if (t > 0.35 && rnd() < 0.55) { put(xx - 1, y, grain(ramp(LEAF, 0.6 + rnd() * 0.2), 4)); put(xx + 1, y - 1, grain(ramp(LEAF, 0.5), 4)); }
+        });
+      }
+      if (stage === 3) {
+        const ORANGE = [[150, 60, 14], [196, 88, 22], [228, 122, 36], [244, 158, 70]];
+        for (const cx of [11, 20]) for (let y = 27; y < N; y++) for (let x = -2; x <= 2; x++) if (Math.abs(x) <= 2 - (y - 27) * 0.3) put(cx + x, y, grain(ramp(ORANGE, 0.5 - x * 0.12), 4));
+      }
+    },
+    POTATO: (stage, h) => {
+      // A bushy plant of round leaves; the ripe one in flower.
+      const n = 3 + stage * 3;
+      for (let k = 0; k < n; k++) {
+        const x = 9 + rnd() * 14, hh = Math.max(4, h - ri(7));
+        stalk(x, hh, (rnd() - 0.5) * 3, LEAF, 0.15, null);
+        blob(x + (rnd() - 0.5) * 3, N - hh + 1, 2 + (stage > 1 ? 1 : 0), LEAF, 0.45 + rnd() * 0.1);
+      }
+      if (stage === 3) for (let k = 0; k < 5; k++) {
+        const x = 8 + ri(16), y = N - h + ri(6);
+        for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]) put(x + dx, y + dy, grain(dx || dy ? [214, 206, 226] : [232, 196, 60], 4));
+      }
+    },
+    TOMATO: (stage, h) => {
+      // A climbing vine round a stake; green fruit, red when ripe.
+      for (let y = N - h; y < N; y++) { put(15, y, grain(ramp(P.wood, 0.55), 4)); put(16, y, grain(ramp(P.wood, 0.3), 4)); }
+      for (let side = -1; side <= 1; side += 2) {
+        stalk(15.5 + side * 2, h - 2, side * 2, LEAF, 0.2, (xx, y, t) => {
+          if (rnd() < 0.3) blade(xx, y, side, 3 + stage, LEAF, 0.4, 0.4);
+        });
+      }
+      if (stage >= 2) {
+        const RED = [[120, 20, 18], [176, 36, 28], [214, 62, 44], [238, 112, 90]];
+        const GREEN = [[60, 100, 30], [88, 132, 42], [122, 160, 60], [160, 190, 96]];
+        for (const [x, y] of [[10, N - h + 8], [21, N - h + 11], [12, N - h + 16], [20, N - h + 4]]) blob(x, y, 2, stage === 3 ? RED : GREEN, 0.5);
+      }
+    },
+    FLAX: (stage, h) => {
+      // Many slender straight stems with narrow leaves; pale blue flowers when ripe.
+      for (let k = 0; k < 9; k++) {
+        const x = 3 + k * 3.2 + rnd(), hh = h - ri(4);
+        stalk(x, hh, (rnd() - 0.5) * 1.2, LEAF, 0.3, (xx, y, t) => { if (t > 0.2 && rnd() < 0.18) put(xx + (rnd() < 0.5 ? -1 : 1), y, grain(ramp(LEAF, 0.55), 4)); });
+        if (stage === 3) {
+          const y = N - hh, BLUE = [[70, 96, 170], [104, 132, 206], [150, 176, 232], [200, 216, 246]];
+          for (const [dx, dy] of [[0, -1], [-1, 0], [1, 0], [0, 1]]) put(Math.round(x) + dx, y + dy, grain(ramp(BLUE, 0.5 + rnd() * 0.3), 4));
+          put(Math.round(x), y, [236, 222, 140]);
+        } else if (stage === 2) put(Math.round(x), N - hh - 1, grain(ramp(LEAF, 0.85), 3));     // buds
+      }
+    },
+  };
+  for (const c of CROPS) {
+    if (c.key === 'PUMPKIN') continue;
+    for (let stage = 0; stage < c.stages; stage++) tile(T[`${c.block}_${stage}`], () => { clear(); CROP_DRAW[c.key](stage, HEIGHTS[stage]); });
+  }
+  // Pumpkin vines: low and spreading, with broad lobed leaves; the last stage sets a small fruit.
+  const PUMPKIN = [[150, 70, 12], [196, 100, 20], [226, 132, 30], [242, 166, 60], [250, 200, 110]];
+  for (let stage = 0; stage < 3; stage++) {
+    tile(T[`PUMPKIN_VINE_${stage}`], () => {
+      clear();
+      const spread = 5 + stage * 5, h = 7 + stage * 5;
+      for (let side = -1; side <= 1; side += 2) {     // runners along the ground
+        for (let i = 0; i < spread; i++) put(16 + side * i, N - 1 - Math.round(Math.sin(i * 0.6) * 0.8), grain(ramp(LEAF, 0.3), 4));
+      }
+      for (let k = 0; k < 2 + stage * 2; k++) {
+        const x = 16 + (rnd() - 0.5) * spread * 1.6, hh = Math.max(4, h - ri(5));
+        stalk(x, hh, (rnd() - 0.5) * 2, LEAF, 0.2, null);
+        blob(x, N - hh + 2, 3 + Math.min(stage, 1), LEAF, 0.35 + rnd() * 0.15);
+      }
+      if (stage === 2) blob(16, N - 5, 4, PUMPKIN.map((c) => mix3(c, LEAF[2], 0.3)), 0.5);
+    });
+  }
+  // The Pumpkin: deep orange ribs down the sides; the top with its ribs meeting at a woody stalk.
+  tile(T.PUMPKIN_SIDE, (s) => each((x, y, px, py) => {
+    const rib = Math.abs(Math.sin((px + 2) / 32 * Math.PI * 5));      // five ribs across
+    let f = 0.2 + rib * 0.55 + (fbm(px, py, 4, 2, s) - 0.5) * 0.2 + rnd() * 0.06;
+    if (y < 2 || y > N - 3) f -= 0.12;
+    set(x, y, grain(ramp(PUMPKIN, clamp(f)), 4));
+  }));
+  tile(T.PUMPKIN_TOP, (s) => {
+    each((x, y, px, py) => {
+      const dx = px - 16, dy = py - 16, a = Math.atan2(dy, dx), r = Math.hypot(dx, dy);
+      const rib = Math.abs(Math.sin(a * 5));
+      set(x, y, grain(ramp(PUMPKIN, clamp(0.25 + rib * 0.45 - r / 70 + (fbm(px, py, 4, 2, s) - 0.5) * 0.15 + rnd() * 0.05)), 4));
+    });
+    const STALK = [[58, 50, 26], [84, 74, 38], [112, 100, 54], [140, 126, 72]];
+    for (let y = -3; y <= 3; y++) for (let x = -3; x <= 3; x++) if (x * x + y * y <= 9) put(16 + x, 16 + y, grain(ramp(STALK, 0.5 - (x + y) * 0.08), 5));
+  });
+  // Wild crops: a loose, untidy clump of the ripe plant among grass.
+  for (const c of CROPS) {
+    if (c.key === 'PUMPKIN') continue;
+    tile(T[c.wild], () => {
+      clear();
+      for (let k = 0; k < 6; k++) stalk(3 + rnd() * 26, 5 + ri(9), (rnd() - 0.5) * 3, P.grass, 0.25, null);
+      CROP_DRAW[c.key](3, 22 + ri(5));
+    });
+  }
+
+  // Seeds and crop items.
+  const SEED_SPOTS = [[16, 16], [9, 12], [23, 11], [10, 22], [22, 22], [16, 7], [16, 26], [5, 17], [27, 17]];
+  const seeds = (pal, w, h, n, spots) => (px, py) => {
+    for (let k = 0; k < n; k++) {
+      const [cx, cy] = SEED_SPOTS[k], t = 0.6 + k * 1.1;
+      const dx = px - cx, dy = py - cy, u = dx * Math.cos(t) + dy * Math.sin(t), v = -dx * Math.sin(t) + dy * Math.cos(t);
+      if ((u / w) ** 2 + (v / h) ** 2 < 1) return ramp(pal, clamp(0.55 - v / h * 0.3 - u / w * 0.1 + (spots && (Math.floor(px + py) % 5 === 0) ? -0.25 : 0)));
+    }
+    return null;
+  };
+  sprite(I.WHEAT_SEEDS, seeds(STRAW.map((c) => mul3(c, 0.85)), 2.6, 1.4, 7));
+  sprite(I.TOMATO_SEEDS, seeds([[170, 150, 100], [196, 178, 124], [220, 204, 150], [238, 226, 182]], 2.4, 1.8, 6));
+  sprite(I.FLAX_SEEDS, seeds([[56, 34, 20], [86, 54, 30], [120, 78, 44], [168, 120, 76]], 2.2, 1.3, 8));
+  sprite(I.PUMPKIN_SEEDS, seeds([[176, 166, 130], [206, 198, 166], [228, 222, 196], [246, 242, 224]], 3.6, 2.2, 5));
+  sprite(I.WHEAT, (px, py, u, v) => {
+    // A sheaf: stalks bound with a band, ears at the top right.
+    if (u > 6 && u < 31 && Math.abs(v) < 4) {
+      if (u > 15 && u < 18) return ramp(P.wood, 0.3);
+      if (u > 22) return ramp(STRAW, 0.55 + Math.sin(u * 2.4 + v) * 0.15 + rnd() * 0.08);
+      return Math.round(v + 4) % 2 ? ramp(STRAW, 0.45 + rnd() * 0.08) : ramp(STRAW, 0.25);
+    }
+    return null;
+  });
+  sprite(I.CARROT, (px, py, u, v) => {
+    if (u > 22 && u < 30 && Math.abs(v + (u - 26) * 0.4) < 1.2 + (u > 26 ? 1 : 0) * Math.abs(Math.sin(u))) return ramp(LEAF, 0.5 + rnd() * 0.2);
+    const half = Math.max(0, (u - 3) / 19 * 4.2);
+    if (u > 3 && u < 23 && Math.abs(v) < half) {
+      const ring = Math.floor(u) % 4 === 0 ? -0.15 : 0;
+      return ramp([[150, 60, 14], [196, 88, 22], [228, 122, 36], [244, 158, 70]], clamp(0.55 - v / half * 0.3 + ring));
+    }
+    return null;
+  });
+  sprite(I.POTATO, (px, py, u, v, s) => {
+    const dx = px - 16, dy = py - 17, r = 10 + Math.sin(Math.atan2(dy, dx) * 3) * 1.2;
+    if ((dx / r) ** 2 + (dy / (r * 0.75)) ** 2 > 1) return null;
+    const eye = vnoise(px, py, 6, 6, s) > 0.78 ? -0.25 : 0;
+    return ramp([[112, 82, 44], [148, 112, 64], [184, 146, 92], [214, 180, 128]], clamp(0.55 - dx * 0.025 - dy * 0.03 + eye + rnd() * 0.06));
+  });
+  sprite(I.TOMATO, (px, py) => {
+    const star = Math.abs(px - 16) + Math.abs(py - 8) * 1.8;
+    if (star < 4 && py < 10) return ramp(LEAF, 0.55);
+    const l = sphere(px, py * 1.12, 16, 19 * 1.12, 10);
+    return l === null ? null : ramp([[110, 18, 16], [168, 34, 26], [210, 58, 40], [236, 104, 82], [250, 180, 160]], 0.1 + l * 0.85);
+  });
+  sprite(I.FLAX_FIBRE, (px, py, u, v) => {
+    // A twisted hank of pale fibre, tied in the middle.
+    if (u < 3 || u > 29) return null;
+    const w = 3.2 + Math.sin(u * 0.4) * 0.6;
+    if (Math.abs(v) > w) return null;
+    if (u > 15 && u < 17.5) return [138, 116, 80];
+    return ramp([[150, 140, 112], [186, 176, 146], [214, 206, 178], [236, 230, 208]], clamp(0.5 + Math.sin((v + u * 0.6) * 1.8) * 0.2 + rnd() * 0.06));
+  });
+
+  // Foods the crops make (section 5, task 2).
+  const CRUST = [[120, 64, 22], [164, 98, 36], [200, 136, 58], [226, 174, 96], [244, 214, 150]];
+  sprite(I.BREAD, (px, py, u, v) => {
+    // A long loaf lying corner to corner, its crust slashed three times across the top.
+    const lu = u - 16, half = 6.2 * Math.sqrt(Math.max(0, 1 - (lu / 13) ** 2));
+    if (Math.abs(lu) > 13 || Math.abs(v) > half) return null;
+    const slash = Math.abs(((lu + 13) % 7.5) - 3.75) < 0.9 && v < half * 0.5 && v > -half * 0.7;
+    return ramp(CRUST, clamp(0.62 - v / half * 0.32 - Math.abs(lu) * 0.012 + (slash ? 0.3 : 0) + rnd() * 0.05));
+  });
+  sprite(I.BAKED_POTATO, (px, py, u, v, s) => {
+    // A browned skin split open along the top, the soft inside showing.
+    const dx = px - 16, dy = py - 17, r = 10 + Math.sin(Math.atan2(dy, dx) * 3) * 1.2;
+    if ((dx / r) ** 2 + (dy / (r * 0.75)) ** 2 > 1) return null;
+    const split = Math.abs(dy + 2 + dx * 0.1) < 2.2 - Math.abs(dx) * 0.2;
+    if (split) return ramp([[214, 186, 110], [234, 210, 136], [246, 230, 170], [252, 244, 206]], clamp(0.6 - (dy + 2) * 0.15 + rnd() * 0.08));
+    const fleck = vnoise(px, py, 6, 6, s) > 0.8 ? -0.2 : 0;
+    return ramp([[78, 48, 22], [112, 72, 34], [146, 100, 52], [178, 132, 76]], clamp(0.55 - dx * 0.025 - dy * 0.03 + fleck + rnd() * 0.06));
+  });
+  sprite(I.ROASTED_CARROT, (px, py, u, v) => {
+    // The carrot's shape, its top trimmed, glazed deep orange with browned rings.
+    const half = Math.max(0, (u - 3) / 19 * 4.2);
+    if (u > 22 && u < 24.5 && Math.abs(v) < 2.6) return ramp([[70, 56, 24], [96, 80, 36], [124, 104, 50]], 0.5);
+    if (u > 3 && u < 23 && Math.abs(v) < half) {
+      const ring = Math.floor(u) % 4 === 0 ? -0.3 : 0;
+      return ramp([[110, 38, 10], [156, 62, 16], [196, 92, 26], [226, 130, 52], [246, 186, 110]], clamp(0.55 - v / half * 0.35 + ring + rnd() * 0.05));
+    }
+    return null;
+  });
+  // A wooden bowl seen from above the rim: a dark opening, a grained side. fill: the contents' ramp.
+  const BOWL_WOOD = [[84, 52, 26], [116, 76, 40], [148, 102, 58], [178, 132, 82], [204, 162, 110]];
+  const bowl = (fill) => (px, py) => {
+    const cx = 16, top = 13, rx = 13, ry = 4.5;
+    const dx = (px - cx) / rx, dt = (py - top) / ry;
+    const grain4 = Math.sin(px * 0.9 + py * 0.25) * 0.06;
+    if (dx * dx + dt * dt <= 1) {
+      // Rim and opening.
+      if (dx * dx + dt * dt > 0.7) return ramp(BOWL_WOOD, clamp(0.75 - dt * 0.15 + grain4));
+      if (fill) return ramp(fill, clamp(0.55 - dt * 0.2 - dx * 0.15 + (Math.hypot(px - 12, py - 12) < 1.6 ? 0.35 : 0) + rnd() * 0.05));
+      return ramp(BOWL_WOOD, clamp(0.12 + dt * 0.25 + grain4));
+    }
+    // The side, a half ellipse below the rim.
+    const depth = 13, dy = (py - top) / depth;
+    if (py > top && dx * dx + dy * dy <= 1) return ramp(BOWL_WOOD, clamp(0.55 - dx * 0.25 - dy * 0.3 + grain4 + rnd() * 0.04));
+    return null;
+  };
+  sprite(I.BOWL, bowl(null));
+  sprite(I.TOMATO_SOUP, bowl([[120, 22, 14], [168, 40, 22], [204, 66, 36], [230, 108, 70], [246, 170, 140]]));
+  sprite(I.PUMPKIN_PIE, (px, py) => {
+    // A round pie tilted towards you: a crimped crust rim round orange filling, the crust's side below.
+    const cx = 16, top = 13, rx = 14, ry = 8;
+    const dx = (px - cx) / rx, dt = (py - top) / ry, q = dx * dx + dt * dt;
+    if (q <= 1) {
+      if (q > 0.62) {
+        const crimp = Math.sin(Math.atan2(dt, dx) * 14) * 0.15;
+        return ramp(CRUST, clamp(0.6 - dt * 0.15 + crimp + rnd() * 0.04));
+      }
+      return ramp(PUMPKIN, clamp(0.45 - dt * 0.2 - dx * 0.1 + (Math.hypot(px - 12, py - 10) < 1.8 ? 0.4 : 0) + rnd() * 0.05));
+    }
+    if (py > top && Math.abs(dx) <= 1 && (py - top - 6) <= ry * Math.sqrt(Math.max(0, 1 - dx * dx))) {
+      return ramp(CRUST, clamp(0.35 - dx * 0.2 + (Math.floor(px) % 3 === 0 ? -0.08 : 0) + rnd() * 0.04));
+    }
+    return null;
+  });
+
+  // Buckets (section 5, task 6): an iron pail seen from a little above, its handle arched over the
+  // rim, two ribs round its tapering side. fill: the contents' ramp in the opening, or null (empty:
+  // the dark inside); glow: brighter flecks in the fill (lava).
+  const bucket = (fill, glow) => (px, py, u, v, s) => {
+    const cx = 16, rim = 11, rx = 11, ry = 3.6, bottom = 28;
+    const dx = (px - cx) / rx, dt = (py - rim) / ry, q = dx * dx + dt * dt;
+    // The handle: a thin arch over the opening, behind it at the ends.
+    const hx = (px - cx) / 11.6, hy = (py - rim) / 9.5, hq = Math.sqrt(hx * hx + hy * hy);
+    if (q <= 1) {
+      if (q > 0.6) return ramp(MP.iron, clamp(0.78 - dt * 0.2 - dx * 0.12 + rnd() * 0.04));
+      if (fill) {
+        const fleck = glow && vnoise(px, py, 5, 5, s) > 0.72 ? 0.35 : 0;
+        return ramp(fill, clamp(0.5 - dt * 0.25 - dx * 0.15 + fleck + (Math.hypot(px - 12.5, py - 10) < 1.5 ? 0.35 : 0) + rnd() * 0.05));
+      }
+      return ramp([[34, 32, 30], [52, 50, 47], [74, 71, 67], [96, 92, 88]], clamp(0.25 + dt * 0.3 + dx * 0.1 + rnd() * 0.05));
+    }
+    if (py < rim && hq > 0.93 && hq < 1.07) return ramp(MP.iron, clamp(0.5 - hx * 0.25 + rnd() * 0.04));
+    // The side: from the rim down to a narrower base, its bottom edge curved.
+    if (py > rim && py < bottom + 2.2) {
+      const t = (py - rim) / (bottom - rim), half = rx - t * 3;
+      const ex = (px - cx) / half;
+      if (Math.abs(ex) > 1) return null;
+      if (py > bottom && ((py - bottom) / 2.2) ** 2 + ex * ex > 1) return null;
+      const rib = Math.abs(py - 16) < 0.9 || Math.abs(py - 23) < 0.9 ? 0.16 : 0;
+      return ramp(MP.iron, clamp(0.62 - ex * 0.3 - ex * ex * 0.12 - t * 0.1 + rib + rnd() * 0.04));
+    }
+    return null;
+  };
+  sprite(I.BUCKET, bucket(null));
+  sprite(I.WATER_BUCKET, bucket([[20, 52, 116], [32, 80, 164], [50, 116, 204], [94, 158, 228], [170, 210, 246]]));
+  sprite(I.LAVA_BUCKET, bucket([[132, 30, 8], [190, 62, 12], [232, 112, 22], [250, 172, 52], [255, 232, 140]], true));
+
+  // ---------- doors (section 5, task 4) ----------
+  // Each door is two tiles, upper over lower, that meet at a lock rail across the middle. The art is
+  // symmetric left to right (the pull is centred; no hinge is drawn), because the boxed mesh maps a
+  // tile by position and so shows it mirrored from the other side or with the hinge the other way.
+  // Wood: a frame of darker boards round vertical boards; a window of four panes above (see-through:
+  // the solid pass cuts out clear pixels), a raised panel below. Iron: riveted plate with a barred
+  // slit window above and two ribs below.
+  const doorWood = (s, pal, o, upper) => {
+    planks(s, shade(pal, 0.96), { ...o, vertical: true });
+    const FRAME = shade(pal, 0.7);
+    const frame = (x, y, lit) => set(x, y, grain(ramp(FRAME, clamp(0.45 + lit + (fbm(x + 0.5, y + 0.5, 4, 2, s + 9) - 0.5) * 0.3 + rnd() * 0.08)), 4));
+    // Stiles down both sides; rails across the top, the bottom, and where the halves meet (the
+    // lock rail: the upper tile's bottom rows and the lower tile's top rows).
+    each((x, y) => {
+      const stile = x < 3 || x > 28, rail = y < 3 || y > 28;
+      if (!stile && !rail) return;
+      // Bevels: the door's outer edge dark; a rail's lower edge in shadow and its upper edge lit.
+      let lit = 0;
+      if (x === 0 || x === 31 || (upper && y === 0) || (!upper && y === 31)) lit = -0.3;
+      else if (!stile && y === 2) lit = -0.18;
+      else if (!stile && y === 29) lit = 0.15;
+      else if (!rail && (x === 2 || x === 29)) lit = -0.15;
+      frame(x, y, lit);
+    });
+    if (upper) {
+      // The window: four clear panes in a frame with a cross of glazing bars.
+      for (let y = 6; y <= 25; y++) for (let x = 6; x <= 25; x++) {
+        const edge = x === 6 || x === 25 || y === 6 || y === 25, bar = x === 15 || x === 16 || y === 15 || y === 16;
+        if (edge || bar) frame(x, y, edge && y === 25 ? 0.12 : edge && y === 6 ? -0.2 : 0);
+        else set(x, y, [0, 0, 0], 0);
+      }
+    } else {
+      // A raised panel: lit along its top, in shadow along its bottom, the same on both sides.
+      for (let y = 7; y <= 24; y++) for (let x = 7; x <= 24; x++) {
+        const e = Math.min(x - 7, 24 - x, y - 7, 24 - y);
+        if (e === 0) scale(x, y, y === 7 ? 1.18 : y === 24 ? 0.66 : 0.82);
+        else if (e === 1) scale(x, y, y === 8 ? 1.08 : y === 23 ? 0.8 : 0.92);
+      }
+      // The pull, centred on the lock rail: a dark iron bar on two posts.
+      for (let x = 12; x <= 19; x++) put(x, 1, grain(ramp(MP.iron, x === 12 || x === 19 ? 0.3 : 0.15 + (x - 12) * 0.02), 3));
+      for (const x of [12, 19]) { put(x, 0, grain(ramp(MP.iron, 0.4), 3)); put(x, 2, grain(ramp(MP.iron, 0.05), 3)); }
+    }
+  };
+  const doorIron = (s, upper) => {
+    each((x, y, px, py) => {
+      // Plate brushed across, darker towards its edges.
+      const e = Math.min(x, 31 - x, upper ? y : 99, upper ? 99 : 31 - y);
+      let f = 0.5 + (fbm(px * 0.25, py * 3, 4, 2, s) - 0.5) * 0.18 + rnd() * 0.05;
+      if (e === 0) f = 0.12; else if (e === 1) f -= 0.12;
+      if (upper ? y === 31 : y === 0) f = 0.2; // the seam between the halves
+      set(x, y, grain(ramp(MP.iron, clamp(f)), 3));
+    });
+    const rivet = (x, y) => { put(x, y, grain(ramp(MP.iron, 0.9), 3)); put(x, y + 1, grain(ramp(MP.iron, 0.18), 3)); };
+    for (let y = 4; y < 30; y += 6) { rivet(3, y); rivet(28, y); }
+    if (upper) {
+      // A slit window with two bars.
+      for (let y = 7; y <= 18; y++) for (let x = 8; x <= 23; x++) {
+        const e = Math.min(x - 8, 23 - x, y - 7, 18 - y);
+        if (e === 0) put(x, y, grain(ramp(MP.iron, y === 18 ? 0.8 : 0.15), 3));
+        else if (x === 13 || x === 18) put(x, y, grain(ramp(MP.iron, 0.45), 3));
+        else set(x, y, [0, 0, 0], 0);
+      }
+    } else {
+      // Two raised ribs and the centred pull.
+      for (const ry of [11, 21]) for (let x = 6; x <= 25; x++) {
+        put(x, ry, grain(ramp(MP.iron, 0.82), 3)); put(x, ry + 1, grain(ramp(MP.iron, 0.6), 3)); put(x, ry + 2, grain(ramp(MP.iron, 0.22), 3));
+      }
+      for (let x = 12; x <= 19; x++) put(x, 3, grain(ramp(MP.iron, 0.08), 3));
+      for (const x of [12, 19]) { put(x, 2, grain(ramp(MP.iron, 0.3), 3)); put(x, 4, grain(ramp(MP.iron, 0.05), 3)); }
+    }
+  };
+  for (const w of WOODS) {
+    const pal = w.key === 'OAK' ? P.planks : WOOD[w.key].planks, o = w.key === 'OAK' ? {} : WOOD[w.key].o;
+    tile(T[`${w.key}_DOOR_UPPER`], (s) => doorWood(s, pal, o, true));
+    tile(T[`${w.key}_DOOR_LOWER`], (s) => doorWood(s, pal, o, false));
+  }
+  tile(T.IRON_DOOR_UPPER, (s) => doorIron(s, true));
+  tile(T.IRON_DOOR_LOWER, (s) => doorIron(s, false));
+
+  // ---------- trapdoors and the ladder (section 5, task 5) ----------
+  // A trapdoor: boards across inside a darker frame, two iron straps over them and two small clear
+  // spy-holes between the straps (cut out, so you see through). Symmetric both ways, as the boxed
+  // mesh may show it mirrored or turned.
+  const trapdoor = (s, pal, o) => {
+    planks(s, shade(pal, 0.94), { ...o, vertical: false });
+    const FRAME = shade(pal, 0.68);
+    each((x, y) => {
+      const e = Math.min(x, y, 31 - x, 31 - y);
+      if (e > 2) return;
+      const lit = e === 0 ? -0.3 : e === 2 ? (x <= 2 || y <= 2 ? 0.12 : -0.15) : 0;
+      set(x, y, grain(ramp(FRAME, clamp(0.45 + lit + (fbm(x + 0.5, y + 0.5, 4, 2, s + 9) - 0.5) * 0.3 + rnd() * 0.08)), 4));
+    });
+    // The straps: dark iron, lit along the top row, a rivet near each end and at the middle.
+    for (const sy of [6, 24]) {
+      for (let x = 3; x <= 28; x++) {
+        put(x, sy, grain(ramp(MP.iron, 0.55), 3));
+        put(x, sy + 1, grain(ramp(MP.iron, 0.3), 3));
+      }
+      for (const rx of [5, 15, 16, 26]) put(rx, sy, grain(ramp(MP.iron, 0.9), 3));
+    }
+    // The spy-holes: 4 x 4, each framed by a rim one pixel wide, darkened all round.
+    for (const hx of [9, 19]) {
+      for (let y = 13; y <= 18; y++) for (let x = hx - 1; x <= hx + 4; x++) {
+        const inner = x >= hx && x <= hx + 3 && y >= 14 && y <= 17;
+        if (inner) set(x, y, [0, 0, 0], 0);
+        else scale(x, y, 0.62);
+      }
+    }
+  };
+  for (const w of WOODS) {
+    const pal = w.key === 'OAK' ? P.planks : WOOD[w.key].planks, o = w.key === 'OAK' ? {} : WOOD[w.key].o;
+    tile(T[`${w.key}_TRAPDOOR`], (s) => trapdoor(s, pal, o));
+  }
+  // The ladder: two rails and four rungs on a clear tile (the wall shows between them). Rails are
+  // lit on their left and shaded on their right; rungs lit on top; a dark peg where each rung meets
+  // a rail.
+  tile(T.LADDER, (s) => {
+    clear();
+    const pal = shade(P.planks, 0.92);
+    const wood = (x, y, f) => set(x, y, grain(ramp(pal, clamp(f + (fbm(x * 0.4 + 0.5, y + 0.5, 3, 2, s) - 0.5) * 0.35 + rnd() * 0.06)), 4));
+    for (const [r0, r1] of [[4, 7], [24, 27]]) {
+      for (let y = 0; y < N; y++) for (let x = r0; x <= r1; x++) wood(x, y, x === r0 ? 0.62 : x === r1 ? 0.2 : 0.45);
+    }
+    for (const ry of [2, 10, 18, 26]) {
+      for (let x = 8; x <= 23; x++) for (let y = ry; y <= ry + 2; y++) wood(x, y, y === ry ? 0.66 : y === ry + 2 ? 0.18 : 0.46);
+      for (const px of [6, 25]) put(px, ry + 1, ramp(shade(pal, 0.5), 0.1));
+    }
+  });
 
   // Tiles supplied by mods: 32x32 RGBA pixel arrays keyed by tile index.
   for (const [i, px] of EXTRA_TILES) {
@@ -2101,6 +2613,11 @@ export function itemIcon(atlas, id, size = 64) {
       part(tiles.right, [k, -k / 2, 0, k, s / 2 * z1, s / 4 + s / 4 * z1], x0 * N, (1 - y1) * N, (x1 - x0) * N, (y1 - y0) * N);
       part(tiles.top, [k, -k / 2, k, k / 2, 0, s / 4 + s / 2 * (1 - y1)], x0 * N, z0 * N, (x1 - x0) * N, (z1 - z0) * N);
     }
+  } else if (isBlockId(id) && BLOCKS[id].icon !== undefined) {
+    // A door: flat, its upper tile (def.icon) over its lower tile (def.side), half as wide as tall.
+    const def = BLOCKS[id];
+    g.drawImage(tileCanvas(atlas, def.icon, 1), size / 4, 0, size / 2, size / 2);
+    g.drawImage(tileCanvas(atlas, def.side, 1), size / 4, size / 2, size / 2, size / 2);
   } else {
     const tile = isBlockId(id) ? BLOCKS[id].side : ITEMS[id].tile;
     g.drawImage(tileCanvas(atlas, tile, 1, isBlockId(id) ? BLOCKS[id].tint : undefined), 0, 0, size, size);
@@ -2110,11 +2627,12 @@ export function itemIcon(atlas, id, size = 64) {
   return url;
 }
 
-// Small vector HUD icons (health, hunger, air).
+// Small vector HUD icons (health, hunger, air, armor).
 const HUD_STYLE = {
   heart: { fill: ['#d8675c', '#a63a33'] },
   food: { fill: ['#d9a066', '#9c6234'] },
   air: { fill: ['rgba(190,222,245,.9)', 'rgba(110,160,205,.9)'] },
+  shield: { fill: ['#d6dde4', '#7f8c99'] },
 };
 function hudPath(g, kind) {
   g.beginPath();
@@ -2134,6 +2652,14 @@ function hudPath(g, kind) {
     g.quadraticCurveTo(28, 26, 26, 26);
     g.lineTo(6, 26);
     g.quadraticCurveTo(4, 26, 4, 24);
+  } else if (kind === 'shield') {
+    // a heater shield: flat top with rounded corners, sides curving to a point
+    g.moveTo(16, 3.5);
+    g.lineTo(26, 5.5);
+    g.quadraticCurveTo(28, 6, 28, 8.5);
+    g.bezierCurveTo(28, 18, 23, 24.5, 16, 29);
+    g.bezierCurveTo(9, 24.5, 4, 18, 4, 8.5);
+    g.quadraticCurveTo(4, 6, 6, 5.5);
   } else {
     g.arc(16, 16, 11, 0, Math.PI * 2);
   }
@@ -2160,6 +2686,10 @@ export function hudIcon(kind, fill) {
     if (kind === 'food') {
       g.strokeStyle = 'rgba(90,50,20,.55)'; g.lineWidth = 1.6;
       for (const x of [11, 16, 21]) { g.beginPath(); g.moveTo(x - 2, 13); g.lineTo(x + 2, 18); g.stroke(); }
+    }
+    if (kind === 'shield') {
+      g.strokeStyle = 'rgba(255,255,255,.6)'; g.lineWidth = 1.6;
+      g.beginPath(); g.moveTo(16, 7); g.lineTo(16, 24); g.stroke();
     }
     if (kind === 'air') {
       g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 2;

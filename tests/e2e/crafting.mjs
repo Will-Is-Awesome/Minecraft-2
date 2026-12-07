@@ -1,10 +1,7 @@
 // The inventory's 2×2 crafting grid and recipe book, played through the page: laying out a
 // recipe, taking the output, and closing the screen without losing anything.
-import fs from 'node:fs';
-import path from 'node:path';
-import { startGame, check, summary } from './lib.mjs';
+import { startGame, check, summary, shot as shotOf } from './lib.mjs';
 
-const SHOTS = '/tmp/claude-0/s/212804747954/scratchpad/s4';
 const g = await startGame({ query: '?seed=e2e-crafting&mode=survival' });
 const { page } = g;
 const ids = await page.evaluate(async () => {
@@ -65,10 +62,7 @@ check('the book has a search box and the notes are there', await page.evaluate((
 await page.click(`#recipes .recipe[data-out="${ids.PLANKS}"]`);
 const laid = await state();
 check('clicking Planks lays the log in the grid', laid.grid.filter(Boolean).length === 1 && laid.grid.find(Boolean)[0] === ids.LOG, JSON.stringify(laid.grid));
-fs.mkdirSync(SHOTS, { recursive: true });
-const shot = path.join(SHOTS, 'task3-inventory-crafting.png');
-await page.screenshot({ path: shot });
-console.log(`  screenshot: ${shot}`);
+await shotOf(page, 'task3-inventory-crafting.png');
 await page.click('#craft-out .slot');
 await page.click(invSlot(20));
 check('taking the output gives 4 planks', await page.evaluate((id) => window.game.inv.countOf(id), ids.PLANKS) === 4
