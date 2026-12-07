@@ -206,6 +206,8 @@ function createApi(mod, base, pending) {
     if (!Array.isArray(output) || output.length < 1 || output.length > 2 || !isRef(output[0])) fail(where, 'must be a name or [name, count]');
     return [output[0], output[1]];
   };
+  /** The count of a strict (1.3) output: absent (a bare ref or [ref]) means 1; anything given is checked, null included. */
+  const countAt = (where, output, n) => intAt(where, Array.isArray(output) && output.length === 2 ? n : 1, 1, 64);
   /** An ingredient, a ref or a list of refs (any of them): returns a late step that resolves it. */
   const ingredientAt = (where, spec) => {
     if (isRef(spec)) return () => refAt(where, spec);
@@ -217,22 +219,27 @@ function createApi(mod, base, pending) {
     };
   };
   // Shapeless, as before 1.3: checked and resolved once init has finished; counts stay lenient.
+  // A mod written before 1.3 keeps the old name check too: any id resolves (air, or a number
+  // nothing has, loads as a recipe that never matches), as it did before 1.3.
+  const shapelessRef = old ? (where, ref) => {
+    try { return resolve(ref); } catch (e) { return fail(where, e.message); }
+  } : refAt;
   const addShapeless = (where, recipe) => late(() => {
     const [outRef, outN] = outputAt(`${where}.output`, recipe.output);
-    const out = [refAt(`${where}.output`, outRef), outN | 0 || 1];
+    const out = [shapelessRef(`${where}.output`, outRef), outN | 0 || 1];
     if (!Array.isArray(recipe.inputs)) fail(`${where}.inputs`, 'must be a list of [name, count]');
     const inputs = recipe.inputs.map((e, j) => {
       const at = `${where}.inputs[${j}]`;
       if (!Array.isArray(e)) fail(at, 'must be [name, count]');
       const [r, n] = e;
-      return [Array.isArray(r) ? { any: r.map((x) => refAt(at, x)), label: `any of ${r.length}` } : refAt(at, r), n | 0 || 1];
+      return [Array.isArray(r) ? { any: r.map((x) => shapelessRef(at, x)), label: `any of ${r.length}` } : shapelessRef(at, r), n | 0 || 1];
     });
     RECIPES.push({ out, in: inputs, mod: mod.id });
   });
   // Shaped (1.3): the pattern and key are checked now, names once init has finished.
   const addShaped = (where, recipe) => {
     const [outRef, outN] = outputAt(`${where}.output`, recipe.output);
-    const count = intAt(`${where}.output`, outN ?? 1, 1, 64);
+    const count = countAt(`${where}.output`, recipe.output, outN);
     const pattern = recipe.pattern;
     if (!Array.isArray(pattern) || pattern.length < 1 || pattern.length > 3) fail(`${where}.pattern`, 'must be 1 to 3 rows');
     if (pattern.some((row) => typeof row !== 'string' || row.length < 1 || row.length > 3)) fail(`${where}.pattern`, 'a row must be 1 to 3 characters');
@@ -250,6 +257,7 @@ function createApi(mod, base, pending) {
     const keyAt = chars.map((ch) => [ch, ingredientAt(`${where}.key.${ch}`, key[ch])]);
     late(() => {
       const out = [refAt(`${where}.output`, outRef), count];
+      intAt(`${where}.output`, count, 1, Math.min(64, stackLimit(out[0])));
       const keyIds = Object.fromEntries(keyAt.map(([ch, get]) => [ch, get()]));
       RECIPES.push({ ...shaped(out, rows, keyIds), mod: mod.id });
     });
@@ -321,7 +329,10 @@ function createApi(mod, base, pending) {
         for (const [sfx] of forms) if (names.has(full + sfx)) throw new Error(`${full + sfx} is already registered`);
         const part = forms.length > 1;
         if (part && def.transparent) fail(`blocks.${key}.transparent`, 'slabs and stairs cannot be transparent');
-        if (def.full !== undefined && shape !== 'slab') fail(`blocks.${key}.full`, 'only slabs have a full block');
+        // Before 1.3 neither key meant anything, so an old mod's stray `full` is ignored as it was.
+        const fullRef = shape === 'slab' || !old ? def.full : undefined;
+        if (fullRef !== undefined && shape !== 'slab') fail(`blocks.${key}.full`, 'only slabs have a full block');
+        if (part && def.gravity) fail(`blocks.${key}.gravity`, 'slabs and stairs cannot fall');
         if (def.tool != null && !TOOLS.includes(def.tool)) throw new Error(`${full}: tool must be one of ${TOOLS.join(', ')}`);
         const tier = tierOf(`blocks.${key}.tier`, def.tier, 0);
         const tx = def.textures || { all: def.texture || '#ff00ff' };
@@ -366,8 +377,8 @@ function createApi(mod, base, pending) {
             for (const b of blocks) b.drop = drop;
           });
         }
-        if (def.full !== undefined) {
-          const ref = def.full;
+        if (fullRef !== undefined) {
+          const ref = fullRef;
           late(() => {
             const id = refAt(`blocks.${key}.full`, ref);
             if (!isBlockId(id) || id === B.AIR || BLOCKS[id].shape !== 'cube') fail(`blocks.${key}.full`, 'must be a full cube block');
@@ -402,7 +413,7 @@ function createApi(mod, base, pending) {
         const full = qualify(key);
         if (names.has(full)) throw new Error(`${full} is already registered`);
         let armor = null;
-        if (def.armor != null) {
+        if (def.armor != null && !old) { // before 1.3 `armor` meant nothing and is ignored, as it was
           const at = `items.${key}.armor`, a = def.armor;
           if (def.tool) fail(at, 'an item cannot be both armor and a tool');
           if (typeof a !== 'object' || Array.isArray(a)) fail(at, 'must be { slot, points, durability }');
@@ -445,9 +456,12 @@ function createApi(mod, base, pending) {
 
     recipes: {
       /**
-       * Add a crafting recipe. Shaped (1.3): { output: ref | [ref, count 1-64], pattern: 1-3 rows of
-       * 1-3 characters (space = empty), key: { <char>: ref | [refs] } }. Shapeless: { output,
-       * inputs: [[ref | [refs], count], ...] }.
+       * Add a crafting recipe. Shaped (1.3): { output: ref | [ref, count], pattern: 1-3 rows of
+       * 1-3 characters (space = empty), key: { <char>: ref | [refs] } }; the count is 1-64 and at
+       * most the output's stack. Shapeless: { output, inputs: [[ref | [refs], count], ...] }.
+       * A shaped recipe with the same layout and ingredients as an earlier one (the game's, or a
+       * mod loaded before) is added, but the crafting grid always makes the earlier one; the
+       * recipe book can still pick this one and craft it.
        */
       add(recipe) {
         const where = `recipes[${recipeCount++}]`;
@@ -464,7 +478,7 @@ function createApi(mod, base, pending) {
         if (!s || typeof s !== 'object') fail(where, 'must be { input, output }');
         const input = ingredientAt(`${where}.input`, s.input);
         const [outRef, outN] = outputAt(`${where}.output`, s.output);
-        const count = intAt(`${where}.output`, outN ?? 1, 1, 64);
+        const count = countAt(`${where}.output`, s.output, outN);
         late(() => {
           const ing = input();
           const out = refAt(`${where}.output`, outRef);

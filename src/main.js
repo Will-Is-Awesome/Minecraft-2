@@ -1074,9 +1074,10 @@ function placement(b, id) {
     const d = ladderPlacement(world, b, id);
     return d && { p: d.p, id: d.id, def: BLOCKS[d.id] };
   }
-  // A slab onto the inner face of the same kind of slab fills that block (only slabs with a full block, def.base).
+  // A slab onto the inner face of the same kind of slab (the same halves, def.slabs) fills that
+  // block, if it has one (def.base): a mod slab whose full block is Stone does not join Stone Slab.
   const hitDef = BLOCKS[b.id];
-  if (def.shape === 'slab' && hitDef.shape === 'slab' && def.base !== undefined && hitDef.base === def.base && b.normal[1] === (hitDef.half === 'bottom' ? 1 : -1)) {
+  if (def.shape === 'slab' && def.base !== undefined && hitDef.slabs === def.slabs && b.normal[1] === (hitDef.half === 'bottom' ? 1 : -1)) {
     return { p: b.hit, id: def.base, def: BLOCKS[def.base], merge: true };
   }
   let p = b.hit.map((v, i) => v + b.normal[i]);
@@ -1088,7 +1089,7 @@ function placement(b, id) {
     const up = b.normal[1] < 0 || (b.normal[1] === 0 && b.point && b.point[1] - b.hit[1] > 0.5);
     placeId = def.slabs[up ? 'top' : 'bottom'];
     const curDef = BLOCKS[cur];
-    if (curDef.shape === 'slab' && def.base !== undefined && curDef.base === def.base && curDef.half !== BLOCKS[placeId].half) {
+    if (def.base !== undefined && curDef.slabs === def.slabs && curDef.half !== BLOCKS[placeId].half) {
       return { p, id: def.base, def: BLOCKS[def.base], merge: true };
     }
     def = BLOCKS[placeId];

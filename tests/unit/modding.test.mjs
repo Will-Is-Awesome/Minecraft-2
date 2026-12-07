@@ -758,3 +758,94 @@ test('a world that earned a removed mod\'s achievement', () => {
   const title = viewRows({ 'gone:pearl': { world: 'Home', at: 5 } }, null);
   assert.deepEqual([title.total, title.earned], [50, 0]);
 });
+
+// ---------- Fixes from the reviews of Tasks 3 and 4 ----------
+test('a mod written before 1.3 keeps its old leniency', async () => {
+  // Old-form recipes: air or a numeric id nothing has loads, as a recipe that never matches.
+  const r = await loadMod('lax', withApi('lax', `
+    api.blocks.register('rock', { texture: '#556655', full: 'STONE' });
+    api.items.register('cap', { texture: '#556656', armor: { slot: 'hat' } });
+    api.recipes.add({ output: ['AIR', 1], inputs: [['DIRT', 1]] });
+    api.recipes.add({ output: ['STONE', 1], inputs: [[999999, 1], [['SAND', 888888], 1]] });
+  `), { modApi: '^1.2.0' });
+  assert.equal(r.ok, true, r.error);
+  const api = apiOf('lax');
+  assert.equal(BLOCKS[api.id('lax:rock')].base, undefined);
+  assert.equal(ITEMS[api.id('lax:cap')].armor, undefined);
+  assert.equal(ITEMS[api.id('lax:cap')].stack, 64);
+  assert.deepEqual(recipesOf('lax').map((x) => [x.out, x.in]), [
+    [[B.AIR, 1], [[B.DIRT, 1]]],
+    [[B.STONE, 1], [[999999, 1], [{ any: [B.SAND, 888888], label: 'any of 2' }, 1]]],
+  ]);
+  // An unknown name is still an error, as it always was.
+  const name = await loadMod('m', `export default (api) => { /* lax */ api.recipes.add({ output: ['nope', 1], inputs: [['DIRT', 1]] }); }`, { modApi: '^1.2.0' });
+  assert.equal(name.error, 'm: recipes[0].output: Unknown block/item "nope"');
+  leftNothing('m');
+  // A 1.3 mod stays strict on all three.
+  const strict = [
+    ["api.recipes.add({ output: ['AIR', 1], inputs: [['DIRT', 1]] });", 'm: recipes[0].output: no such block or item'],
+    ["api.recipes.add({ output: ['STONE', 1], inputs: [[999999, 1]] });", 'm: recipes[0].inputs[0]: no such block or item'],
+    ["api.blocks.register('rock', { full: 'STONE' });", 'm: blocks.rock.full: only slabs have a full block'],
+    ["api.items.register('cap', { armor: { slot: 'hat' } });", 'm: items.cap.armor.slot: must be helmet, chestplate, leggings or boots'],
+  ];
+  for (const [body, error] of strict) {
+    const bad = await loadMod('m', `export default (api) => { /* strict */ ${body} }`);
+    assert.equal(bad.error, error, body);
+    leftNothing('m');
+  }
+});
+
+test('a strict output count must be given as a whole number', async () => {
+  const shapedNull = await loadMod('m', `export default (api) => { api.recipes.add({ output: ['STONE', null], pattern: ['I'], key: { I: 'IRON_INGOT' } }); }`);
+  assert.equal(shapedNull.error, 'm: recipes[0].output: must be a whole number from 1 to 64');
+  const smeltNull = await loadMod('m', `export default (api) => { api.recipes.addSmelting({ input: 'GRAVEL', output: ['STONE', null] }); }`);
+  assert.equal(smeltNull.error, 'm: smelting[0].output: must be a whole number from 1 to 64');
+  leftNothing('m');
+  // A bare name or [name] still means one.
+  const one = await loadMod('one', `export default (api) => { api.recipes.add({ output: ['STONE'], pattern: ['II', 'I '], key: { I: 'IRON_INGOT' } }); }`);
+  assert.equal(one.ok, true, one.error);
+  assert.deepEqual(recipesOf('one')[0].out, [B.STONE, 1]);
+});
+
+test('a shaped recipe\'s count is at most its output\'s stack', async () => {
+  const big = await loadMod('m', `export default (api) => { api.recipes.add({ output: ['LAVA_BUCKET', 2], pattern: ['I'], key: { I: 'IRON_INGOT' } }); }`);
+  assert.equal(big.error, 'm: recipes[0].output: must be a whole number from 1 to 1');
+  leftNothing('m');
+  const ok = await loadMod('stk', `export default (api) => { api.recipes.add({ output: ['LAVA_BUCKET', 1], pattern: ['I', 'I'], key: { I: 'IRON_INGOT' } }); }`);
+  assert.equal(ok.ok, true, ok.error);
+});
+
+test('a mod slab is its own kind of slab', async () => {
+  const r = await loadMod('kind', withApi('kind', `api.blocks.register('step', { shape: 'slab', texture: '#7f7f7f', full: 'STONE' });`));
+  assert.equal(r.ok, true, r.error);
+  const b = BLOCKS[apiOf('kind').id('kind:step')];
+  // Placing joins two slabs only when they share one slabs table (main.js placement).
+  assert.equal(b.base, B.STONE);
+  assert.equal(b.base, BLOCKS[B.STONE_SLAB].base);
+  assert.notEqual(b.slabs, BLOCKS[B.STONE_SLAB].slabs);
+  assert.equal(BLOCKS[apiOf('kind').id('kind:step~top')].slabs, b.slabs);
+});
+
+test('slabs and stairs cannot fall', async () => {
+  for (const shape of ['slab', 'stairs']) {
+    const r = await loadMod('m', `export default (api) => { api.blocks.register('x', { shape: '${shape}', gravity: true }); }`);
+    assert.equal(r.error, 'm: blocks.x.gravity: slabs and stairs cannot fall');
+    leftNothing('m');
+  }
+  const sand = await loadMod('fall', withApi('fall', `api.blocks.register('grit', { texture: '#ccbb99', gravity: true });`));
+  assert.equal(sand.ok, true, sand.error);
+  assert.equal(BLOCKS[apiOf('fall').id('fall:grit')].gravity, true);
+});
+
+test('a shaped recipe with an earlier recipe\'s layout', async () => {
+  // Four planks in a square make a crafting table; a mod adds the same layout.
+  const r = await loadMod('same', withApi('same', `
+    api.items.register('board', { name: 'Board', texture: '#aa8844' });
+    api.recipes.add({ output: 'same:board', pattern: ['PP', 'PP'], key: { P: 'PLANKS' } });`));
+  assert.equal(r.ok, true, r.error);
+  const grid = [B.PLANKS, B.PLANKS, B.PLANKS, B.PLANKS];
+  const mine = recipesOf('same')[0];
+  assert.deepEqual(matchGrid(grid, 2).out, [B.CRAFTING_TABLE, 1]);
+  assert.notEqual(matchGrid(grid, 2), mine);
+  assert.equal(recipeMatches(mine, grid, 2), true);
+});
