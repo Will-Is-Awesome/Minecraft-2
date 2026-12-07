@@ -219,8 +219,9 @@ function createApi(mod, base, pending) {
     };
   };
   // Shapeless, as before 1.3: checked and resolved once init has finished; counts stay lenient.
-  // A mod written before 1.3 keeps the old name check too: any id resolves (air, or a number
-  // nothing has, loads as a recipe that never matches), as it did before 1.3.
+  // A mod written before 1.3 keeps the old name check too: any id resolves, so air or a number
+  // nothing has still loads the mod, as before 1.3. Such a recipe is left out (warned): the
+  // screens cannot draw an item that does not exist. An unknown name is still an error.
   const shapelessRef = old ? (where, ref) => {
     try { return resolve(ref); } catch (e) { return fail(where, e.message); }
   } : refAt;
@@ -234,6 +235,11 @@ function createApi(mod, base, pending) {
       const [r, n] = e;
       return [Array.isArray(r) ? { any: r.map((x) => shapelessRef(at, x)), label: `any of ${r.length}` } : shapelessRef(at, r), n | 0 || 1];
     });
+    const ids = [out[0], ...inputs.flatMap(([ing]) => (typeof ing === 'number' ? [ing] : ing.any))];
+    if (old && !ids.every(isKnownItem)) {
+      console.warn(`[${mod.id}] ${where}: names no block or item (${ids.filter((id) => !isKnownItem(id)).join(', ')}); left out`);
+      return;
+    }
     RECIPES.push({ out, in: inputs, mod: mod.id });
   });
   // Shaped (1.3): the pattern and key are checked now, names once init has finished.
@@ -466,7 +472,8 @@ function createApi(mod, base, pending) {
       add(recipe) {
         const where = `recipes[${recipeCount++}]`;
         if (!recipe || typeof recipe !== 'object') fail(where, 'must be { output, inputs } or { output, pattern, key }');
-        if (recipe.pattern !== undefined) addShaped(where, recipe);
+        // Before 1.3 `pattern` meant nothing: an old mod's recipe with inputs stays shapeless.
+        if (recipe.pattern !== undefined && !(old && recipe.inputs !== undefined)) addShaped(where, recipe);
         else addShapeless(where, recipe);
       },
       /**

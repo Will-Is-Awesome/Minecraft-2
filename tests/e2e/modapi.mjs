@@ -104,7 +104,7 @@ try {
     const api = window.__api13.api;
     const out = {};
     for (const k of ['pearl_brick', 'pearl_step', 'pearl_step~top', 'pearl_stairs', 'pearl_stairs~e', 'pearl_stairs~s', 'pearl_stairs~w', 'pearl_ore',
-      'pearl', 'reed_seed', 'reed_fibre', 'pearl_helm', 'pearl_hoe', 'tidereed', 'tidereed~1', 'tidereed~2', 'loose_step']) out[k] = api.id(`api13:${k}`);
+      'pearl', 'pearl_dust', 'reed_seed', 'reed_fibre', 'pearl_helm', 'pearl_hoe', 'tidereed', 'tidereed~1', 'tidereed~2', 'loose_step']) out[k] = api.id(`api13:${k}`);
     for (const k of ['old_rock', 'old_pick']) out[k] = api.id(`api12:${k}`);
     for (const k of ['AIR', 'STONE', 'GRASS', 'DIRT', 'WATER', 'GRAVEL', 'FARMLAND', 'FARMLAND_WET', 'STONE_SLAB', 'CRAFTING_TABLE', 'FURNACE']) out[k] = B[k];
     for (const k of ['STICK', 'BUCKET', 'WATER_BUCKET']) out[k] = I[k];
@@ -189,6 +189,7 @@ try {
     inv.slots.fill(null);
     inv.armor.fill(null);
     inv.slots[9] = { id: ids.pearl, count: 4 };
+    inv.slots[15] = { id: ids.DIRT, count: 1 }; // Dirt seen: api12's left-out recipe would be listed
   }, ids);
   await play();
 
@@ -206,6 +207,19 @@ try {
   }, ids);
   check('the recipe book lists Pearl Brick, its name as text', book.row && book.rname?.startsWith('<b>Pearl</b> Brick ×4') && book.markup.length === 0, JSON.stringify(book));
   check('its ingredient\'s title is the pearl\'s name as text, with "<img src=x"', book.ingTitle === 'Pearl <img src=x onerror="window.__xss=1">' && book.imgs === 0, JSON.stringify(book));
+  // An output named with an <img onerror>: the row's name shows it letter for letter. (Wait a
+  // moment so an <img> created from markup would have failed to load and run its onerror.)
+  await page.waitForTimeout(500);
+  const dust = await page.evaluate((ids) => {
+    const row = document.querySelector(`#recipes .recipe[data-out="${ids.pearl_dust}"]`);
+    return { rname: row?.querySelector('.rname')?.textContent, imgs: document.querySelectorAll('img[src="x"]').length, xss: window.__xss ?? null };
+  }, ids);
+  check('a recipe whose output is named "Dust <img src=x onerror=…>" shows the name as text; no img, no script', dust.rname === 'Dust <img src=x onerror="window.__xss=1"> ×2'
+    && dust.imgs === 0 && dust.xss === null, JSON.stringify(dust));
+  const surv = await page.evaluate((ids) => ({ rows: document.querySelectorAll('#recipes .recipe').length, slots: document.querySelectorAll('#inv-grid .slot').length,
+    dirtSeen: window.game.inv.seen.has(ids.DIRT) }), ids);
+  check('in Survival with Dirt seen the book renders (api12\'s recipe naming id 999999 is left out)', surv.dirtSeen && surv.rows >= 2 && surv.slots === 27 && strayErrors(g.errors).length === 0,
+    JSON.stringify({ ...surv, errors: strayErrors(g.errors).slice(0, 2) }));
   await page.click(invSlot(9));
   for (const n of [1, 2, 3, 4]) await page.click(`#craft-grid .slot:nth-child(${n})`, { button: 'right' });
   const square = await page.evaluate(() => { const r = window.game.ui.grid.result(); return r && r.out; });
@@ -248,6 +262,20 @@ try {
   check('two hoes taken', await count(ids.pearl_hoe) === 2);
   await closeScreen();
   check('closing the table puts the three pearls back', await count(ids.pearl) === 3);
+  // In Creative the table's book lists every recipe: api12's left-out ones must not be among them.
+  await page.evaluate(() => { window.game.player.mode = 'creative'; });
+  const ce = g.errors.length;
+  await openAt(TABLE);
+  await frames(3);
+  const creativeTable = await page.evaluate(() => ({
+    rows: document.querySelectorAll('#bs-recipes .recipe').length, inv: document.querySelectorAll('#bs-inv .slot').length,
+    hot: document.querySelectorAll('#bs-hotbar .slot').length,
+  }));
+  await page.click('#bs-grid .slot:nth-child(1)');
+  check('in Creative a crafting table opens with api12 loaded: no error, the book has rows, the inventory slots are drawn',
+    g.errors.length === ce && creativeTable.rows > 50 && creativeTable.inv === 27 && creativeTable.hot === 9, JSON.stringify({ ...creativeTable, errors: g.errors.slice(ce, ce + 2) }));
+  await closeScreen();
+  await page.evaluate(() => { window.game.player.mode = 'survival'; });
 
   // ---------- the furnace ----------
   const FURN = [px - 4, y0 + 1, pz + 6];
@@ -588,11 +616,12 @@ try {
     return {
       count: root.querySelector('.ach-count')?.textContent, h3: [...root.querySelectorAll('h3')].map((h) => h.textContent),
       pearl: r && { cls: r.className, name: r.querySelector('.ach-name').firstChild.textContent },
+      afterMods: !!r && [...root.querySelectorAll('h3')].some((h) => h.textContent === 'Mods' && (h.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING)),
       markup: [...root.querySelectorAll('b, i')].map((e) => e.textContent).filter((t) => t === 'Pearl'),
     };
   });
   check('the title Achievements panel has a Mods heading and reads "1 of 52"', tpanel.h3.at(-1) === 'Mods' && tpanel.count === '1 of 52', JSON.stringify(tpanel));
-  check('its Pearl Diver row is earned and named as text', tpanel.pearl?.cls === 'ach-row earned' && tpanel.pearl.name === '<i>Pearl</i> Diver' && tpanel.markup.length === 0, JSON.stringify(tpanel.pearl));
+  check('its Pearl Diver row comes after the Mods heading, earned and named as text', tpanel.pearl?.cls === 'ach-row earned' && tpanel.pearl.name === '<i>Pearl</i> Diver' && tpanel.afterMods && tpanel.markup.length === 0, JSON.stringify(tpanel.pearl));
   await page.click('#t-ach .back');
   check('the title screen logs only the broken mod\'s lines', strayErrors(g.errors.slice(e1)).length === 0 && g.errors.slice(e1).length > 0, g.errors.slice(e1).map((e) => e.split('\n')[0]).join(' | '));
 

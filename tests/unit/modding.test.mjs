@@ -761,21 +761,29 @@ test('a world that earned a removed mod\'s achievement', () => {
 
 // ---------- Fixes from the reviews of Tasks 3 and 4 ----------
 test('a mod written before 1.3 keeps its old leniency', async () => {
-  // Old-form recipes: air or a numeric id nothing has loads, as a recipe that never matches.
-  const r = await loadMod('lax', withApi('lax', `
-    api.blocks.register('rock', { texture: '#556655', full: 'STONE' });
-    api.items.register('cap', { texture: '#556656', armor: { slot: 'hat' } });
-    api.recipes.add({ output: ['AIR', 1], inputs: [['DIRT', 1]] });
-    api.recipes.add({ output: ['STONE', 1], inputs: [[999999, 1], [['SAND', 888888], 1]] });
-  `), { modApi: '^1.2.0' });
+  // Old-form recipes naming air or a numeric id nothing has: the mod loads, the recipe is left
+  // out with a warning (the screens cannot draw a missing item); its good recipes go in.
+  let r;
+  const warned = await warnings(async () => {
+    r = await loadMod('lax', withApi('lax', `
+      api.blocks.register('rock', { texture: '#556655', full: 'STONE' });
+      api.items.register('cap', { texture: '#556656', armor: { slot: 'hat' } });
+      api.recipes.add({ output: ['AIR', 1], inputs: [[999999, 1]] });
+      api.recipes.add({ output: [999999, 1], inputs: [['DIRT', 1]] });
+      api.recipes.add({ output: ['STONE', 1], inputs: [[['SAND', 888888], 1]] });
+      api.recipes.add({ output: ['STONE', 2], inputs: [['DIRT', 2]] });
+    `), { modApi: '^1.2.0' });
+  });
   assert.equal(r.ok, true, r.error);
   const api = apiOf('lax');
   assert.equal(BLOCKS[api.id('lax:rock')].base, undefined);
   assert.equal(ITEMS[api.id('lax:cap')].armor, undefined);
   assert.equal(ITEMS[api.id('lax:cap')].stack, 64);
-  assert.deepEqual(recipesOf('lax').map((x) => [x.out, x.in]), [
-    [[B.AIR, 1], [[B.DIRT, 1]]],
-    [[B.STONE, 1], [[999999, 1], [{ any: [B.SAND, 888888], label: 'any of 2' }, 1]]],
+  assert.deepEqual(recipesOf('lax').map((x) => [x.out, x.in]), [[[B.STONE, 2], [[B.DIRT, 2]]]]);
+  assert.deepEqual(warned, [
+    '[lax] recipes[0]: names no block or item (0, 999999); left out',
+    '[lax] recipes[1]: names no block or item (999999); left out',
+    '[lax] recipes[2]: names no block or item (888888); left out',
   ]);
   // An unknown name is still an error, as it always was.
   const name = await loadMod('m', `export default (api) => { /* lax */ api.recipes.add({ output: ['nope', 1], inputs: [['DIRT', 1]] }); }`, { modApi: '^1.2.0' });
@@ -848,4 +856,19 @@ test('a shaped recipe with an earlier recipe\'s layout', async () => {
   assert.deepEqual(matchGrid(grid, 2).out, [B.CRAFTING_TABLE, 1]);
   assert.notEqual(matchGrid(grid, 2), mine);
   assert.equal(recipeMatches(mine, grid, 2), true);
+});
+
+test('an old mod\'s recipe with inputs and a stray pattern stays shapeless', async () => {
+  const r = await loadMod('stray', `export default (api) => {
+    api.recipes.add({ output: ['STONE', 1], inputs: [['DIRT', 2]], pattern: ['nonsense here'] });
+  }`, { modApi: '^1.2.0' });
+  assert.equal(r.ok, true, r.error);
+  const [x] = recipesOf('stray');
+  assert.equal(x.pattern, undefined);
+  assert.deepEqual(x.in, [[B.DIRT, 2]]);
+  // A 1.3 mod's pattern makes it shaped (and this one is checked as such).
+  const strict = await loadMod('m', `export default (api) => { /* stray */ api.recipes.add({ output: ['STONE', 1], inputs: [['DIRT', 2]], pattern: ['DD'], key: { D: 'DIRT' } }); }`);
+  assert.equal(strict.ok, true, strict.error);
+  assert.deepEqual(recipesOf('m').map((y) => y.pattern), [['DD']]);
+  for (let i = RECIPES.length - 1; i >= 0; i--) if (RECIPES[i].mod === 'm') RECIPES.splice(i, 1);
 });

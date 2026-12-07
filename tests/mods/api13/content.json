@@ -7,6 +7,7 @@
   },
   "items": {
     "pearl": { "name": "Pearl <img src=x onerror=\"window.__xss=1\">", "texture": "#f4f0fa" },
+    "pearl_dust": { "name": "Dust <img src=x onerror=\"window.__xss=1\">", "texture": "#f0ecf6" },
     "reed_seed": { "name": "Tidereed Seeds", "texture": "#3f6a3a" },
     "reed_fibre": { "name": "Reed Fibre", "texture": "#b8c48a" },
     "pearl_helm": { "name": "Pearl Helm", "texture": "#ece8f6", "armor": { "slot": "helmet", "points": 2, "durability": 80 } },
@@ -15,7 +16,8 @@
   "recipes": [
     { "output": ["api13:pearl_brick", 4], "pattern": ["PP", "PP"], "key": { "P": "api13:pearl" } },
     { "output": "api13:pearl_hoe", "pattern": ["PP", " S", " S"], "key": { "P": "api13:pearl", "S": "STICK" } },
-    { "output": ["api13:pearl_step", 6], "inputs": [["api13:pearl_brick", 3]] }
+    { "output": ["api13:pearl_step", 6], "inputs": [["api13:pearl_brick", 3]] },
+    { "output": ["api13:pearl_dust", 2], "inputs": [["api13:pearl", 1]] }
   ],
   "smelting": [{ "input": "GRAVEL", "output": "api13:pearl" }],
   "fuels": [{ "item": "api13:reed_fibre", "seconds": 16 }],

@@ -9,7 +9,8 @@
   },
   "recipes": [
     { "output": ["api12:old_pick", 1], "inputs": [["api12:old_rock", 3], ["STICK", 2]] },
-    { "output": ["AIR", 1], "inputs": [[999999, 1]] }
+    { "output": ["AIR", 1], "inputs": [[999999, 1]] },
+    { "output": [999999, 1], "inputs": [["DIRT", 1]] }
   ],
   "ores": [{ "block": "api12:old_rock", "minY": 4, "maxY": 40 }]
 }
