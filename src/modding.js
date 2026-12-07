@@ -2,7 +2,7 @@
 //
 // Mods are loaded by boot.js before the game starts, in the order the launcher
 // resolved (dependencies first). A mod can provide:
-//   - entrypoints.content: a JSON file with { blocks, items, recipes, smelting, fuels, ores, crops }
+//   - entrypoints.content: a JSON file with { blocks, items, recipes, smelting, fuels, ores, crops, achievements }
 //   - entrypoints.main:    an ES module exporting `default` or `init`, called with the API
 // Full documentation: the Minecraft-2-Modding-Support repository (docs/api.md).
 import { B, BLOCKS, FLOW_BASE, defineBlock, refreshBlockTables, isBlockId, MOD_HIGH_BLOCK_IDS, VANILLA_TILES } from './blocks.js';
@@ -17,7 +17,7 @@ import { modTier } from './content.js';
 import { FACINGS } from './shapes.js';
 import { tickCrop } from './farming.js';
 import { modStoreKey } from './worlds.js';
-import { removeModAchievements, UNDER_KEYS } from './achievements.js';
+import { removeModAchievements, registerAchievement, achievementById, UNDER_KEYS } from './achievements.js';
 
 export const MOD_API_VERSION = '1.3.0';
 
@@ -656,6 +656,43 @@ function createApi(mod, base, pending) {
       wearTool: (n = 1) => need().wearTool(n),
     },
 
+    /**
+     * Achievements (1.3): a mod's own, listed under Mods on the achievement screens while the mod is
+     * loaded, and earned only when the mod grants them (in Survival). `key` in grant and has is this
+     * mod's key or its full id 'mod:key'.
+     */
+    achievements: (() => {
+      const MAX = 100;
+      let count = 0;
+      const isText = (v, max) => typeof v === 'string' && v.trim() !== '' && v.length <= max;
+      // This mod's full id for `key`, or an error: another mod's, the game's or an unknown one.
+      const own = (key) => {
+        const id = typeof key === 'string' && key.startsWith(`${mod.id}:`) ? key : `${mod.id}:${key}`;
+        if (typeof key !== 'string' || achievementById(id)?.mod !== mod.id) fail('achievements', `unknown achievement "${key}"`);
+        return id;
+      };
+      return {
+        /** Add one: { name (1-40 characters), hint (1-80), hidden? (true: '???' until earned) }. Returns 'mod:key'. */
+        register(key, def) {
+          const at = `achievements.${key}`;
+          if (typeof key !== 'string' || !KEY_RE.test(key)) fail(at, 'Invalid key (use lowercase letters, digits and _)');
+          if (achievementById(`${mod.id}:${key}`)) fail(at, 'already registered');
+          if (count >= MAX) fail(at, `a mod can add at most ${MAX}`);
+          if (!def || typeof def !== 'object' || Array.isArray(def)) fail(at, 'must be { name, hint, hidden }');
+          if (!isText(def.name, 40)) fail(`${at}.name`, 'must be text of 1 to 40 characters');
+          if (!isText(def.hint, 80)) fail(`${at}.hint`, 'must be text of 1 to 80 characters');
+          if (def.hidden !== undefined && typeof def.hidden !== 'boolean') fail(`${at}.hidden`, 'must be true or false');
+          const id = registerAchievement({ key, name: def.name, hint: def.hint, hidden: def.hidden === true }, mod.id);
+          count++;
+          return id;
+        },
+        /** Earn one of this mod's in the open world: true if it was earned now (only in Survival, once). Needs a loaded world. */
+        grant(key) { const id = own(key); return need().grantAchievement(id) === true; },
+        /** Has the open world earned one of this mod's? Needs a loaded world. */
+        has(key) { const id = own(key); return need().hasAchievement(id) === true; },
+      };
+    })(),
+
     /** The biomes (1.3): surface keys as api.world.biome() gives them, and the underground ones. */
     biomes: {
       keys: BIOME_LIST,
@@ -775,6 +812,7 @@ function applyContent(api, content) {
   for (const f of content.fuels || []) api.recipes.addFuel(f);
   for (const o of content.ores || []) api.worldgen.addOre(o);
   for (const [key, def] of Object.entries(content.crops || {})) api.crops.register(key, def);
+  for (const [key, def] of Object.entries(content.achievements || {})) api.achievements.register(key, def);
 }
 
 /**

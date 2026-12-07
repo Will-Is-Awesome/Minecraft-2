@@ -5,6 +5,11 @@
 // record heals when it is lost, damaged or cannot be written; an older world's items count.
 // The Achievements screens: the pause menu's (this world, J to open and resume, the earned-elsewhere
 // tag) and the title screen's (the installation's record, kept when a world is deleted).
+// A mod's own achievements (API 1.3): listed under Mods on both screens, granted by the mod only in
+// Survival, and kept by a world that is opened again without the mod.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { startGame, check, summary, shot as shotOf, SHOTS } from './lib.mjs';
 
 const g = await startGame({ query: '?seed=e2e-achievements&mode=survival' });
@@ -809,4 +814,153 @@ const T = await startGame({ query: '', title: true, init: `try { if (!sessionSto
   check('no errors logged on the title screen part', T.errors.length === 0, T.errors.join(' | '));
 }
 await T.close();
+
+// ---------- a mod's own achievements (API 1.3) ----------
+// A probe mod registers Pearl Diver and a hidden Baron (its name is markup, which must show as
+// text) and hands grant and has out on window.__probe. The host is set by an init script unless
+// localStorage has 'e2e-nomods', so the same world can be opened again without the mod.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-ach-probe-'));
+  fs.mkdirSync(path.join(dir, 'probe'));
+  fs.writeFileSync(path.join(dir, 'probe', 'main.js'), `export default function (api) {
+  api.achievements.register('pearl', { name: 'Pearl Diver', hint: 'Smelt a pearl.' });
+  api.achievements.register('baron', { name: '<b>Baron</b>', hint: 'Hold the high ground.', hidden: true });
+  window.__probe = { grant: (key) => api.achievements.grant(key), has: (key) => api.achievements.has(key) };
+}\n`);
+  const hostInit = `(() => { if (localStorage.getItem('e2e-nomods')) return;
+    window.blockhavenHost = { mods: [{ id: 'probe', name: 'Probe', version: '1.0.0', modApi: '^1.3.0', base: location.origin + '/_mods/probe/', entrypoints: { main: 'main.js' } }], playerName: 'Tester' }; })();`;
+  const panelOf = (pg, sel) => pg.evaluate((sel) => {
+    const root = document.querySelector(sel);
+    const rows = [...root.querySelectorAll('.ach-row')];
+    const byId = {};
+    for (const r of rows) byId[r.dataset.id] = { cls: r.className, name: r.querySelector('.ach-name').firstChild.textContent, text: r.querySelector('.ach-text').textContent };
+    return { count: root.querySelector('.ach-count')?.textContent, h3: [...root.querySelectorAll('h3')].map((h) => h.textContent), rows: rows.length, byId,
+      stray: root.querySelectorAll('b:not(.ach-name)').length };
+  }, sel);
+  const worldPanel = async (pg) => {
+    await pg.evaluate(() => { document.getElementById('menu').hidden = false; document.getElementById('open-achievements').click(); });
+    const v = await panelOf(pg, '#ach-screen');
+    await pg.evaluate(() => document.querySelector('#ach-panel .back').click());
+    return v;
+  };
+  const titlePanel = async (pg) => {
+    await pg.click('#t-achievements');
+    const v = await panelOf(pg, '#t-ach-screen');
+    await pg.click('#t-ach .back');
+    return v;
+  };
+
+  const Q = '?seed=e2e-ach-mods&mode=survival';
+  const P = await startGame({ query: Q, modsDir: dir, init: hostInit });
+  try {
+    const pg = P.page;
+    const loaded = await pg.evaluate(async () => (await import('/src/modding.js')).loadedMods.map((m) => [m.id, m.ok, m.error]));
+    check('the probe mod loads', JSON.stringify(loaded) === JSON.stringify([['probe', true, null]]), JSON.stringify(loaded));
+    await pg.evaluate(() => {
+      const { audio } = window.game;
+      window.sounds = [];
+      const play = audio.play.bind(audio);
+      audio.play = (name, opts) => { window.sounds.push(name); return play(name, opts); };
+    });
+    let v = await worldPanel(pg);
+    check('in a Survival world the panel has a seventh heading "Mods", 52 rows and "0 of 52 in this world"',
+      v.h3.length === 7 && v.h3[6] === 'Mods' && v.rows === 52 && v.count === '0 of 52 in this world', JSON.stringify({ h3: v.h3, rows: v.rows, count: v.count }));
+    check('the mod\'s hidden row reads ???, its other row its name and hint', v.byId['probe:baron']?.name === '???' && v.byId['probe:baron'].cls === 'ach-row hidden'
+      && v.byId['probe:pearl']?.name === 'Pearl Diver' && v.byId['probe:pearl'].text === 'Smelt a pearl.', JSON.stringify([v.byId['probe:baron'], v.byId['probe:pearl']]));
+
+    const first = await pg.evaluate(async () => {
+      const got = window.__probe.grant('pearl');
+      const el = document.getElementById('ach-toast');
+      const out = { got, toast: !el.hidden && el.querySelector('b').textContent, chimes: window.sounds.filter((n) => n === 'achievement').length };
+      await new Promise((r) => setTimeout(r, 0));
+      const worlds = await import('/src/worlds.js');
+      out.world = worlds.getWorld(worlds.currentWorldId()).name;
+      out.rec = window.game.achievements.record()['probe:pearl'] || null;
+      return out;
+    });
+    check('__probe.grant("pearl") returns true, the toast reads "Pearl Diver" with the achievement sound', first.got === true && first.toast === 'Pearl Diver' && first.chimes === 1, JSON.stringify(first));
+    check('the record has probe:pearl with the world\'s name', first.rec?.world === first.world && Number.isFinite(first.rec.at), JSON.stringify(first));
+    const saved = await pg.evaluate(async () => {
+      const worlds = await import('/src/worlds.js');
+      return Object.keys(worlds.readSave(worlds.currentWorldId()).achievements.earned);
+    });
+    check('the world\'s save has probe:pearl', saved.includes('probe:pearl'), saved.join());
+    v = await worldPanel(pg);
+    check('the count reads "1 of 52 in this world" and the row is earned', v.count === '1 of 52 in this world' && v.byId['probe:pearl']?.cls === 'ach-row earned', JSON.stringify({ count: v.count, row: v.byId['probe:pearl'] }));
+    const again = await pg.evaluate(() => ({ got: window.__probe.grant('pearl'), has: window.__probe.has('pearl') }));
+    check('a second grant returns false; has("pearl") is true', again.got === false && again.has === true, JSON.stringify(again));
+    const creative = await pg.evaluate(() => {
+      window.game.player.mode = 'creative';
+      const out = { got: window.__probe.grant('baron'), has: window.__probe.has('baron'), tracker: window.game.achievements.tracker.has('probe:baron') };
+      window.game.player.mode = 'survival';
+      return out;
+    });
+    check('in Creative grant("baron") returns false and earns nothing', creative.got === false && !creative.has && !creative.tracker, JSON.stringify(creative));
+    const other = await pg.evaluate(() => {
+      const out = {};
+      for (const key of ['first_timber', 'gone:x', 'nope']) { try { window.__probe.grant(key); out[key] = 'no error'; } catch (e) { out[key] = e.message; } }
+      out.timber = window.game.achievements.tracker.has('first_timber');
+      return out;
+    });
+    check('the mod cannot grant the game\'s or an unknown achievement', other.first_timber === 'probe: achievements: unknown achievement "first_timber"'
+      && other.nope === 'probe: achievements: unknown achievement "nope"' && other['gone:x'].startsWith('probe: achievements: unknown') && !other.timber, JSON.stringify(other));
+    // Baron, back in Survival: its markup name is text in the toast and on the panel.
+    await pg.evaluate(() => window.__probe.grant('baron'));
+    const baronToast = await pg.waitForFunction(() => {
+      const b = document.querySelector('#ach-toast b');
+      return !document.getElementById('ach-toast').hidden && b.textContent === '<b>Baron</b>' && b.childElementCount === 0;
+    }, null, { timeout: 20000 }).then(() => true, () => false);
+    check('a mod achievement named <b>Baron</b> shows as text in the toast', baronToast);
+    v = await worldPanel(pg);
+    check('and as text on the panel, once earned', v.byId['probe:baron']?.name === '<b>Baron</b>' && v.byId['probe:baron'].cls === 'ach-row earned' && v.stray === 0 && v.count === '2 of 52 in this world',
+      JSON.stringify({ row: v.byId['probe:baron'], stray: v.stray, count: v.count }));
+    check('no errors with the probe mod', P.errors.length === 0, P.errors.join(' | '));
+
+    // The same world without the mod: its rows go, what the world earned of them stays in the save.
+    await pg.evaluate(async () => {
+      const worlds = await import('/src/worlds.js');
+      // Let the queued world save run before leaving.
+      await new Promise((r) => setTimeout(r, 0));
+      localStorage.setItem('e2e-nomods', '1');
+      return worlds.currentWorldId();
+    });
+    const e0 = P.errors.length;
+    await pg.goto(P.base + Q);
+    await pg.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
+    const without = await pg.evaluate(async () => ({ mods: (await import('/src/modding.js')).loadedMods.length, earned: Object.keys(window.game.achievements.tracker.serialize().earned) }));
+    v = await worldPanel(pg);
+    check('the world opened with no mods: no errors, 50 rows, no Mods heading, "0 of 50 in this world"', P.errors.length === e0 && without.mods === 0
+      && v.rows === 50 && !v.h3.includes('Mods') && v.count === '0 of 50 in this world', JSON.stringify({ without, rows: v.rows, h3: v.h3, count: v.count, errors: P.errors.slice(e0) }));
+    check('its tracker still has probe:pearl and probe:baron', without.earned.includes('probe:pearl') && without.earned.includes('probe:baron'), without.earned.join());
+    await pg.evaluate(() => document.getElementById('save-quit').click());
+    await pg.waitForSelector('#t-single:not([disabled])', { timeout: 60000 });
+    const resaved = await pg.evaluate(async () => {
+      const worlds = await import('/src/worlds.js');
+      return Object.keys(worlds.readSave(worlds.currentWorldId()).achievements.earned);
+    });
+    check('saving it without the mod keeps probe:pearl in the save', resaved.includes('probe:pearl'), resaved.join());
+    v = await titlePanel(pg);
+    check('the title panel then reads "0 of 50" with no Mods heading', v.count === '0 of 50' && v.rows === 50 && !v.h3.includes('Mods'), JSON.stringify({ count: v.count, rows: v.rows, h3: v.h3 }));
+    check('no errors without the mod', P.errors.length === e0, P.errors.slice(e0).join(' | '));
+  } finally { await P.close(); }
+
+  // The title screen with the mod loaded and the record holding probe:pearl from a world called Other.
+  const MAT = Date.UTC(2026, 10, 5, 12);
+  const MSEED = { version: 1, earned: { 'probe:pearl': { world: 'Other', at: MAT } } };
+  const M = await startGame({ query: '', title: true, modsDir: dir, init: `${hostInit}
+    try { if (!sessionStorage.getItem('seeded')) { localStorage.setItem('blockhaven-achievements-v1', ${JSON.stringify(JSON.stringify(MSEED))}); sessionStorage.setItem('seeded', '1'); } } catch {}` });
+  try {
+    const pg = M.page;
+    let v = await titlePanel(pg);
+    check('the title panel with the mod reads "1 of 52" and has the Mods heading', v.count === '1 of 52' && v.rows === 52 && v.h3.at(-1) === 'Mods', JSON.stringify({ count: v.count, rows: v.rows, h3: v.h3 }));
+    check('the mod row reads "Earned in Other · " and a date', v.byId['probe:pearl']?.cls === 'ach-row earned' && /^Earned in Other · .*2026/.test(v.byId['probe:pearl'].text), JSON.stringify(v.byId['probe:pearl']));
+    check('the mod\'s hidden row reads ??? on the title screen', v.byId['probe:baron']?.name === '???', JSON.stringify(v.byId['probe:baron']));
+    await pg.evaluate((AT) => localStorage.setItem('blockhaven-achievements-v1', JSON.stringify({ version: 1, earned: { 'probe:baron': { world: '<i>W</i>', at: AT } } })), MAT);
+    v = await titlePanel(pg);
+    check('a mod name and a world name with markup show as text on the title screen', v.byId['probe:baron']?.name === '<b>Baron</b>'
+      && v.byId['probe:baron'].text.startsWith('Earned in <i>W</i> · ') && v.stray === 0 && v.count === '1 of 52', JSON.stringify({ row: v.byId['probe:baron'], stray: v.stray, count: v.count }));
+    check('no errors on the title screen with the mod', M.errors.length === 0, M.errors.join(' | '));
+  } finally { await M.close(); }
+  fs.rmSync(dir, { recursive: true, force: true });
+}
 summary();

@@ -318,7 +318,7 @@ try {
     return { earned: g.achievements.tracker.has('first_timber'), toast: !el.hidden && el.querySelector('b').textContent };
   });
   check('with every mod loaded, breaking a log earns First Timber with its toast', timber.earned && timber.toast === 'First Timber', JSON.stringify(timber));
-  // The in-world screen lists the game's 50 and no Mods heading (no mod adds achievements before API 1.3).
+  // The in-world screen lists the game's 50 and no Mods heading (none of the 16 adds achievements).
   const panel = await g.page.evaluate(() => {
     document.getElementById('menu').hidden = false;
     document.getElementById('open-achievements').click();
@@ -455,9 +455,10 @@ try {
           check(`pouring ${k} from a bucket sends mods one blockPlaced for the source; scooping it back sends one bucketFilled and no blockBroken`,
             r.poured && JSON.stringify(r.placedEvents) === JSON.stringify(r.want) && r.scooped && r.back && JSON.stringify(r.scoopEvents) === JSON.stringify(r.wantScoop), JSON.stringify(r));
         }
-        // Achievements: the mod's api has no achievements key, and a mod's own toast still shows
+        // Achievements: the mod's api has the 1.3 sections, and a mod's own toast still shows
         // in #block-name while an achievement toast is up.
-        check('a mod\'s api has no achievements key', await page.evaluate(() => Array.isArray(window.__probe.apiKeys) && !window.__probe.apiKeys.includes('achievements')),
+        check('a mod\'s api has achievements, biomes and crops', await page.evaluate(() => Array.isArray(window.__probe.apiKeys)
+          && ['achievements', 'biomes', 'crops'].every((k) => window.__probe.apiKeys.includes(k))),
           await page.evaluate(() => window.__probe.apiKeys.join(',')));
         const both = await page.evaluate(async () => {
           const { B } = await import('/src/blocks.js');

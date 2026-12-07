@@ -28,7 +28,7 @@ import * as worlds from './worlds.js';
 import { normalizeGen, genLabel } from './gensettings.js';
 import { SURFACE_BIOME_KEYS, BIOME_KEYS, UNDER_NAMES } from './biomes.js';
 import { liveSettings, onFullscreenChange, applyUiScale as applyUiScaleTo } from './window-settings.js';
-import { Tracker, ACHIEVEMENTS, UNDER_KEYS } from './achievements.js';
+import { Tracker, achievementById, UNDER_KEYS } from './achievements.js';
 import { readRecord, noteEarned } from './achievement-record.js';
 import { renderAchievements } from './achievements-ui.js';
 import { CROPS } from './content.js';
@@ -381,7 +381,7 @@ if (player.mode === 'creative') ui.returnAll();
 // finished (saveSoon). Only once that save has succeeded does it go into the installation's
 // record (achievement-record.js), so the record never holds what the world lost.
 const worldName = () => worlds.getWorld(worldId)?.name || worldEntry.name;
-const achievementName = (id) => ACHIEVEMENTS.find((a) => a.id === id)?.name ?? id;
+const achievementName = (id) => achievementById(id)?.name ?? id;
 function unlocked(ids) {
   for (const id of ids) ui.achievementToast(achievementName(id));
   recordPending = true;
@@ -1427,6 +1427,13 @@ connectGame({
     return h ? { x: h.hit[0], y: h.hit[1], z: h.hit[2], id: h.id, normal: [...h.normal] } : null;
   },
   wearTool: (n) => { for (let i = 0; i < n; i++) useTool(); },
+  // A mod's own achievement (api.achievements): earned only in Survival, as the game's are.
+  grantAchievement: (id) => {
+    if (player.mode !== 'survival' || !tracker.grant(id)) return false;
+    unlocked([id]);
+    return true;
+  },
+  hasAchievement: (id) => tracker.has(id),
   tileColor: (() => {
     const cache = new Map();
     return (tile) => {

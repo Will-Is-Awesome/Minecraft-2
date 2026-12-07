@@ -6,6 +6,7 @@ import { B, BLOCKS } from '../../src/blocks.js';
 import { I, ITEMS, creativeItems } from '../../src/items.js';
 import { RECIPES, SMELTS, needsTable, isBulk, matchGrid, recipeMatches, smeltResult, fuelTime } from '../../src/recipes.js';
 import { EXTRA_ORES } from '../../src/world.js';
+import { allAchievements, achievementById, removeModAchievements, viewRows, Tracker } from '../../src/achievements.js';
 
 // A mod's source that hands its api out as globalThis.__api[id], then runs `body`.
 const withApi = (id, body = '') => `export default function (api) { (globalThis.__api ||= {})[${JSON.stringify(id)}] = api; ${body} }`;
@@ -639,4 +640,121 @@ test('a failing mod\'s shapes and crops go', async () => {
   }`);
   assert.equal(late.ok, false);
   leftNothing('fsc2');
+});
+
+// Achievements (1.3). Real mod ids are 2 to 64 characters, so these mods are 'am', 'ag', ... not 'm'.
+test('a mod\'s achievements are listed and counted', async () => {
+  try {
+    const r = await loadMod('am', withApi('am', `globalThis.__amId = api.achievements.register('pearl', { name: 'Pearl Diver', hint: 'Smelt a pearl.' });`));
+    assert.equal(r.ok, true, r.error);
+    assert.equal(globalThis.__amId, 'am:pearl');
+    const v = viewRows({}, null);
+    assert.equal(v.total, 51);
+    assert.equal(v.groups.at(-1).title, 'Mods');
+    assert.deepEqual(v.groups.at(-1).rows.map((row) => [row.id, row.name, row.text, row.state, row.mod]), [['am:pearl', 'Pearl Diver', 'Smelt a pearl.', 'locked', 'am']]);
+    assert.equal(achievementById('am:pearl').hidden, false);
+    // content.json: achievements: { key: def }
+    const c = await loadMod('am_json', undefined, { content: { achievements: { baron: { name: 'Baron', hint: 'Be one.', hidden: true } } } });
+    assert.equal(c.ok, true, c.error);
+    assert.equal(achievementById('am_json:baron').hidden, true);
+    assert.equal(viewRows({}, null).groups.at(-1).rows[1].state, 'hidden');
+  } finally {
+    removeModAchievements('am');
+    removeModAchievements('am_json');
+  }
+});
+
+test('grant and has', async () => {
+  try {
+    const r = await loadMod('ag', withApi('ag', `api.achievements.register('pearl', { name: 'Pearl Diver', hint: 'Smelt a pearl.' });`));
+    assert.equal(r.ok, true, r.error);
+    await loadMod('other', `export default (api) => { api.achievements.register('x', { name: 'X', hint: 'Other.' }); }`);
+    const api = globalThis.__api.ag;
+    connectGame(null);
+    assert.throws(() => api.achievements.grant('pearl'), /world is not loaded/);
+    assert.throws(() => api.achievements.has('pearl'), /world is not loaded/);
+    const calls = [], asked = [];
+    fakeGame({ grantAchievement: (id) => (calls.push(id), true), hasAchievement: (id) => (asked.push(id), false) });
+    assert.equal(api.achievements.grant('pearl'), true);
+    assert.equal(api.achievements.grant('ag:pearl'), true);
+    assert.deepEqual(calls, ['ag:pearl', 'ag:pearl']);
+    assert.equal(api.achievements.has('pearl'), false);
+    assert.equal(api.achievements.has('ag:pearl'), false);
+    assert.deepEqual(asked, ['ag:pearl', 'ag:pearl']);
+    for (const key of ['first_timber', 'other:x', 'nope', 'ag:nope', 'ag:', 'pearl ', 42]) {
+      assert.throws(() => api.achievements.grant(key), { message: `ag: achievements: unknown achievement "${key}"` }, String(key));
+      assert.throws(() => api.achievements.has(key), { message: `ag: achievements: unknown achievement "${key}"` }, String(key));
+    }
+    assert.equal(calls.length, 2);
+    fakeGame({ grantAchievement: () => false, hasAchievement: () => true });
+    assert.equal(api.achievements.grant('pearl'), false);
+    assert.equal(api.achievements.has('pearl'), true);
+  } finally {
+    connectGame(null);
+    removeModAchievements('ag');
+    removeModAchievements('other');
+  }
+});
+
+test('wrong ones are refused', async () => {
+  const def = (over) => `{ name: 'Pearl Diver', hint: 'Smelt a pearl.', ${over} }`;
+  const cases = [
+    [`api.achievements.register('pearl', ${def(`name: '${'N'.repeat(41)}'`)});`, 'aw: achievements.pearl.name: must be text of 1 to 40 characters'],
+    [`api.achievements.register('pearl', ${def("name: '   '")});`, 'aw: achievements.pearl.name: must be text of 1 to 40 characters'],
+    [`api.achievements.register('pearl', ${def('name: 7')});`, 'aw: achievements.pearl.name: must be text of 1 to 40 characters'],
+    [`api.achievements.register('pearl', ${def("hint: ''")});`, 'aw: achievements.pearl.hint: must be text of 1 to 80 characters'],
+    [`api.achievements.register('pearl', ${def(`hint: '${'H'.repeat(81)}'`)});`, 'aw: achievements.pearl.hint: must be text of 1 to 80 characters'],
+    [`api.achievements.register('pearl', ${def("hidden: 'yes'")});`, 'aw: achievements.pearl.hidden: must be true or false'],
+    [`api.achievements.register('pearl', null);`, 'aw: achievements.pearl: must be { name, hint, hidden }'],
+    [`api.achievements.register('Pearl', ${def('')});`, 'aw: achievements.Pearl: Invalid key (use lowercase letters, digits and _)'],
+    [`api.achievements.register('pearl', ${def('')}); api.achievements.register('pearl', ${def('')});`, 'aw: achievements.pearl: already registered'],
+    [`for (let i = 0; i < 101; i++) api.achievements.register('a' + i, ${def('')});`, 'aw: achievements.a100: a mod can add at most 100'],
+  ];
+  for (const [i, [body, error]] of cases.entries()) {
+    const r = await loadMod('aw', `export default (api) => { /* ${i} */ ${body} }`);
+    assert.equal(r.ok, false, body);
+    assert.equal(r.error, error, body);
+    assert.equal(allAchievements().length, 50, body);
+  }
+  // A hundred is fine; hidden may be true, false or absent.
+  const ok = await loadMod('aw', `export default (api) => { for (let i = 0; i < 100; i++) api.achievements.register('a' + i, ${def('hidden: i % 2 === 0')}); }`);
+  try {
+    assert.equal(ok.ok, true, ok.error);
+    assert.equal(allAchievements().length, 150);
+    assert.equal(achievementById('aw:a0').hidden, true);
+    assert.equal(achievementById('aw:a1').hidden, false);
+  } finally {
+    removeModAchievements('aw');
+  }
+});
+
+test('a failing mod\'s achievements go', async () => {
+  const r = await loadMod('af', `export default (api) => {
+    api.achievements.register('one', { name: 'One', hint: 'First.' });
+    api.achievements.register('two', { name: 'Two', hint: 'Second.', hidden: true });
+    throw new Error('achievements boom');
+  }`);
+  assert.equal(r.ok, false);
+  assert.equal(allAchievements().length, 50);
+  assert.equal(achievementById('af:one'), undefined);
+  // In a late step too.
+  const late = await loadMod('af2', `export default (api) => {
+    api.achievements.register('one', { name: 'One', hint: 'First.' });
+    api.recipes.addFuel({ item: 'af2:nothing', seconds: 5 });
+  }`);
+  assert.equal(late.ok, false);
+  assert.equal(allAchievements().length, 50);
+});
+
+test('a world that earned a removed mod\'s achievement', () => {
+  const t = new Tracker({ earned: { 'gone:pearl': 5 } });
+  assert.deepEqual(t.serialize(), { earned: { 'gone:pearl': 5 }, progress: {} });
+  assert.equal(t.has('gone:pearl'), true);
+  assert.equal(t.grant('gone:pearl'), false);
+  const v = viewRows({ 'gone:pearl': { world: 'Home', at: 5 } }, t);
+  assert.deepEqual([v.total, v.earned], [50, 0]);
+  assert.ok(!v.groups.some((g) => g.title === 'Mods'));
+  assert.ok(!v.groups.flatMap((g) => g.rows).some((row) => row.id === 'gone:pearl'));
+  const title = viewRows({ 'gone:pearl': { world: 'Home', at: 5 } }, null);
+  assert.deepEqual([title.total, title.earned], [50, 0]);
 });
