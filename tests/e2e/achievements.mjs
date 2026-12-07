@@ -271,6 +271,25 @@ await closeInv();
 // ---------- several at once ----------
 await toastGone();
 const c0 = await chimes();
+// What the page saw, timed in the page: each toast as it appeared (its name, when it was due by the
+// queue, when it really showed), when it hid, each slide-in, and the longest gap between frames.
+await page.evaluate(() => {
+  const el = document.getElementById('ach-toast');
+  const log = window.toastLog = { shows: [], hid: 0, slides: 0, gap: 0 };
+  let name = null;
+  const look = () => {
+    const now = performance.now();
+    if (el.hidden) { if (!log.hid && log.shows.length) log.hid = now; name = null; return; }
+    const n = el.querySelector('b').textContent;
+    if (n !== name) { name = n; log.shows.push({ name: n, due: window.game.ui.toastShown, at: now }); }
+  };
+  log.observer = new MutationObserver(look);
+  log.observer.observe(el, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true, characterData: true });
+  el.addEventListener('animationstart', () => { log.slides++; });
+  let last = performance.now();
+  const tick = (t) => { log.gap = Math.max(log.gap, t - last); last = t; if (!log.hid) requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+});
 const queued = await page.evaluate((ids) => {
   const { track } = window.game.achievements;
   track('place', { id: ids.TORCH, y: 100, top: 511 });
@@ -282,14 +301,23 @@ const queued = await page.evaluate((ids) => {
   return window.game.ui.toastQueue.length + 1;
 }, ids);
 check('several at once: six toasts, one shown and five waiting', queued === 6, queued);
-// 5 × 1.2 s + 3 s = 9 s; the software-rendered page can run a timer up to a long frame late.
-const q0 = Date.now();
-await wait(9000);
-await page.waitForFunction(() => document.getElementById('ach-toast').hidden, null, { timeout: 1500, polling: 50 }).catch(() => {});
-const took = Date.now() - q0;
+// 5 × 1.2 s + 3 s = 9 s. Measured in the page: a timer on the software-rendered page can only run
+// late by about the longest frame, so that is the slack allowed, and nothing is counted from Node.
+await page.waitForFunction(() => window.toastLog.hid > 0 && window.game.ui.toastQueue.length === 0, null, { timeout: 60000, polling: 100 });
+const tl = await page.evaluate(() => { const l = window.toastLog; l.observer.disconnect(); return { shows: l.shows, hid: l.hid, slides: l.slides, gap: l.gap }; });
 t = await toast();
 const six = ['small_flame', 'first_fire', 'somewhere_to_keep_it', 'tool_in_hand', 'turned_earth', 'daily_loaf'];
-check('after 9 s the queue is empty and the toast hidden', !t.shown && t.queue === 0, `${JSON.stringify(t)} after ${took} ms`);
+const names = ['Small Flame', 'First Fire', 'Somewhere to Keep It', 'Tool in Hand', 'Turned Earth', 'Daily Loaf'];
+const start = tl.shows[0]?.due ?? 0;
+const slack = tl.gap + 50;
+const dues = tl.shows.map((s) => Math.round(s.due - start));
+const late = tl.shows.map((s) => Math.round(s.at - s.due));
+const hidAt = Math.round(tl.hid - start);
+check('the six toasts show in order, each due 1.2 s after the one before', JSON.stringify(tl.shows.map((s) => s.name)) === JSON.stringify(names)
+  && dues.every((d, i) => Math.abs(d - i * 1200) <= 2), `due ${dues.join(',')} ms`);
+check('each shows when due, at most one long frame late', late.every((l) => l >= -2 && l <= slack), `late ${late.join(',')} ms, longest frame ${Math.round(tl.gap)} ms`);
+check('the last one stays 3 s: the toast hides 9 s after the first showed and the queue is empty',
+  hidAt >= 8998 && hidAt <= 9000 + slack && !t.shown && t.queue === 0, `hid at ${hidAt} ms, longest frame ${Math.round(tl.gap)} ms, ${JSON.stringify(t)}`);
 check('all six are earned', (await Promise.all(six.map(has))).every(Boolean));
 check('the sound played six times', await chimes() - c0 === 6, await chimes() - c0);
 
