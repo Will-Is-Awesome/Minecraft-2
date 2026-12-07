@@ -1,0 +1,15 @@
+{
+  "blocks": {
+    "old_rock": { "name": "Old Rock", "texture": "#6a5a4a", "hardness": 3, "tool": "pickaxe", "tier": 3 },
+    "old_plain": { "name": "Old Plain", "texture": "#6a5a4b", "full": "STONE" }
+  },
+  "items": {
+    "old_pick": { "name": "Old Pick", "texture": "#7a6a5a", "tool": { "type": "pickaxe", "tier": 3, "durability": 300 } },
+    "old_cap": { "name": "Old Cap", "texture": "#7a6a5b", "armor": { "slot": "hat" } }
+  },
+  "recipes": [
+    { "output": ["api12:old_pick", 1], "inputs": [["api12:old_rock", 3], ["STICK", 2]] },
+    { "output": ["AIR", 1], "inputs": [[999999, 1]] }
+  ],
+  "ores": [{ "block": "api12:old_rock", "minY": 4, "maxY": 40 }]
+}

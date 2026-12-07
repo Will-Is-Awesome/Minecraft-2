@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "api12",
+  "name": "API 1.2 test",
+  "version": "1.0.0",
+  "description": "Test mod written for mod API 1.2: its tiers, ore heights and recipe keep their old meanings.",
+  "gameVersions": ">=2.4.0",
+  "modApi": "^1.2.0",
+  "entrypoints": { "content": "content.json" }
+}

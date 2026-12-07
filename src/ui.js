@@ -579,9 +579,17 @@ export class RecipeBook {
       row.className = 'recipe' + (ok ? ' ok' : '') + (usable ? '' : ' locked');
       row.disabled = !usable;
       row.dataset.out = String(r.out[0]);
-      const ins = r.in.map(([ing, n]) => `<span class="ing${count(ing) >= n ? '' : ' missing'}" title="${ingredientLabel(ing)}"><img src="${ui.icon(ingredientIcon(ing))}" alt="">${n}</span>`).join('');
-      const note = usable ? '' : '<span class="rnote">needs a crafting table</span>';
-      row.innerHTML = `<img class="out" src="${ui.icon(r.out[0])}" alt=""><span class="rname">${itemDef(r.out[0]).name}${r.out[1] > 1 ? ' ×' + r.out[1] : ''}${note}</span><span class="ings">${ins}</span>`;
+      // Built as elements: names (a mod's too) go in as text, never as markup.
+      const img = (src, cls) => { const e = document.createElement('img'); if (cls) e.className = cls; e.src = src; e.alt = ''; return e; };
+      const span = (cls, ...kids) => { const e = document.createElement('span'); e.className = cls; e.append(...kids); return e; };
+      const name = span('rname', `${itemDef(r.out[0]).name}${r.out[1] > 1 ? ' ×' + r.out[1] : ''}`);
+      if (!usable) name.append(span('rnote', 'needs a crafting table'));
+      const ings = span('ings', ...r.in.map(([ing, n]) => {
+        const e = span(`ing${count(ing) >= n ? '' : ' missing'}`, img(ui.icon(ingredientIcon(ing))), String(n));
+        e.title = ingredientLabel(ing);
+        return e;
+      }));
+      row.replaceChildren(img(ui.icon(r.out[0]), 'out'), name, ings);
       row.addEventListener('mousedown', (e) => {
         e.preventDefault();
         if (!usable) return;
