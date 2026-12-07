@@ -271,12 +271,13 @@ await closeInv();
 // ---------- several at once ----------
 await toastGone();
 const c0 = await chimes();
-// What the page saw, timed in the page: each toast as it appeared (its name, when it was due by the
-// queue, when its timer really called nextToast, and whether it brought a fresh slide-in animation),
-// when it hid, and the longest gap between frames. The time is taken as nextToast is entered, so the
-// work it does itself (the chime, the restyle) is not counted as the timer running late. The slide-in is read from the element's animation at the moment
-// each toast appears, not from animationstart events: on a slow renderer two toasts can change
-// inside one long frame, and the first animation is then cancelled before it ever starts.
+// What the page saw, all timed in the page (nothing is counted from Node):
+// - each toast: its name, when nextToast put it up (`at`, taken as nextToast is entered, so its own
+//   work, the chime and the restyle, does not count) and when a frame first drew it (`drawn`, the
+//   first animation frame after it went up);
+// - whether each brought a fresh slide-in animation, read from the element as the toast appears and
+//   not from animationstart events (on a slow renderer an animation can be cancelled before it starts);
+// - when the toast hid, the longest gap between frames, and how late a probe timer on the page ran.
 await page.evaluate(() => {
   const el = document.getElementById('ach-toast');
   const log = window.toastLog = { shows: [], hid: 0, slides: 0, starts: 0, gap: 0, timerLate: 0 };
@@ -293,7 +294,9 @@ await page.evaluate(() => {
     const n = el.querySelector('b').textContent;
     if (n !== name) {
       name = n;
-      log.shows.push({ name: n, due: window.game.ui.toastShown, at: now });
+      const show = { name: n, at: now, drawn: 0 };
+      log.shows.push(show);
+      requestAnimationFrame(() => { show.drawn = performance.now(); });
       const a = el.getAnimations()[0];
       if (a && !seen.has(a) && (a.pending || a.currentTime < 50)) { seen.add(a); log.slides++; }
     }
@@ -324,24 +327,33 @@ const queued = await page.evaluate((ids) => {
   return window.game.ui.toastQueue.length + 1;
 }, ids);
 check('several at once: six toasts, one shown and five waiting', queued === 6, queued);
-// 5 × 1.2 s + 3 s = 9 s. Measured in the page: a timer on the software-rendered page can only run
-// late by about the longest frame, so that is the slack allowed, and nothing is counted from Node.
+// Each toast is on screen for its full time from the frame that first drew it: 1.2 s while more
+// wait, 3 s for the last. It must not go sooner (2 ms for rounding). It may go later only by what
+// the page itself delays: a frame in progress when its timer is due, plus that timer's own lateness
+// (the worst the probe saw), plus 50 ms; both can happen to the same toast, so they are added.
 await page.waitForFunction(() => window.toastLog.hid > 0 && window.game.ui.toastQueue.length === 0, null, { timeout: 60000, polling: 100 });
-const tl = await page.evaluate(() => { const l = window.toastLog; l.observer.disconnect(); l.unwrap(); return { shows: l.shows, hid: l.hid, slides: l.slides, starts: l.starts, gap: l.gap, timerLate: l.timerLate }; });
+const tl = await page.evaluate(() => {
+  const l = window.toastLog;
+  l.observer.disconnect();
+  l.unwrap();
+  return { shows: l.shows, hid: l.hid, slides: l.slides, starts: l.starts, gap: l.gap, timerLate: l.timerLate };
+});
 t = await toast();
 const six = ['small_flame', 'first_fire', 'somewhere_to_keep_it', 'tool_in_hand', 'turned_earth', 'daily_loaf'];
 const names = ['Small Flame', 'First Fire', 'Somewhere to Keep It', 'Tool in Hand', 'Turned Earth', 'Daily Loaf'];
-const start = tl.shows[0]?.due ?? 0;
-const slack = Math.max(tl.gap, tl.timerLate) + 50;
-const slow = `longest frame ${Math.round(tl.gap)} ms, latest probe timer ${Math.round(tl.timerLate)} ms`;
-const dues = tl.shows.map((s) => Math.round(s.due - start));
-const late = tl.shows.map((s) => Math.round(s.at - s.due));
-const hidAt = Math.round(tl.hid - start);
-check('the six toasts show in order, each due 1.2 s after the one before', JSON.stringify(tl.shows.map((s) => s.name)) === JSON.stringify(names)
-  && dues.every((d, i) => Math.abs(d - i * 1200) <= 2), `due ${dues.join(',')} ms`);
-check('each shows when due, no later than any timer on the page runs late', late.every((l) => l >= -2 && l <= slack), `late ${late.join(',')} ms, ${slow}`);
-check('the last one stays 3 s: the toast hides 9 s after the first showed and the queue is empty',
-  hidAt >= 8998 && hidAt <= 9000 + slack && !t.shown && t.queue === 0, `hid at ${hidAt} ms, ${slow}, ${JSON.stringify(t)}`);
+const slack = tl.gap + tl.timerLate + 50;
+const slow = `longest frame ${Math.round(tl.gap)} ms, latest probe timer ${Math.round(tl.timerLate)} ms, slack ${Math.round(slack)} ms`;
+// On screen: from the frame that drew each toast to the moment the next replaced it (or it hid).
+const ends = [...tl.shows.slice(1).map((s) => s.at), tl.hid];
+const onScreen = tl.shows.map((s, i) => Math.round(ends[i] - s.drawn));
+const full = tl.shows.map((s, i) => (i < tl.shows.length - 1 ? 1200 : 3000));
+const drawnAfter = tl.shows.map((s) => Math.round(s.drawn - s.at));
+check('the six toasts show in order', JSON.stringify(tl.shows.map((s) => s.name)) === JSON.stringify(names), tl.shows.map((s) => s.name).join(', '));
+check('each is drawn and stays its full time (1.2 s, the last 3 s) before it is replaced or hides',
+  tl.shows.every((s) => s.drawn > 0) && onScreen.every((v, i) => v >= full[i] - 2), `on screen ${onScreen.join(',')} ms, drawn ${drawnAfter.join(',')} ms after going up`);
+check('and no longer than its full time plus what the page itself delays',
+  onScreen.every((v, i) => v <= full[i] + slack), `on screen ${onScreen.join(',')} ms, ${slow}`);
+check('the last one hides and the queue is empty', tl.hid > 0 && !t.shown && t.queue === 0, JSON.stringify(t));
 check('each toast slides in: a fresh animation, from its start, each time', tl.slides === 6, `${tl.slides} fresh, ${tl.starts} animationstart events`);
 check('all six are earned', (await Promise.all(six.map(has))).every(Boolean));
 check('the sound played six times', await chimes() - c0 === 6, await chimes() - c0);

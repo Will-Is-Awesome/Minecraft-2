@@ -51,8 +51,10 @@ export class UI {
     });
     // Achievement toasts: the names waiting behind the one shown.
     this.toastQueue = [];
-    this.toastShown = 0; // when the one shown appeared (ms), or 0 when none is
+    this.toastUp = false; // a toast is on screen
+    this.toastShown = 0; // when the frame that first drew it ran (ms); 0 when none is, or before that frame
     this.toastTimer = 0;
+    this.toastFrame = 0;
   }
 
   crafted(id, count) { if (this.game.crafted) this.game.crafted(id, count); }
@@ -61,34 +63,36 @@ export class UI {
   /** Show "Achievement earned" with a name, after any already waiting. */
   achievementToast(name) {
     this.toastQueue.push(name);
-    if (!this.toastShown) this.nextToast();
+    if (!this.toastUp) this.nextToast();
     else this.scheduleToast();
   }
 
-  // `at`: when this toast is due to appear (a late timer does not stretch the queue).
-  nextToast(at = performance.now()) {
+  nextToast() {
     const el = $('ach-toast');
     clearTimeout(this.toastTimer);
+    cancelAnimationFrame(this.toastFrame);
     const name = this.toastQueue.shift();
-    if (name === undefined) { el.hidden = true; this.toastShown = 0; return; }
+    if (name === undefined) { el.hidden = true; this.toastUp = false; this.toastShown = 0; return; }
     el.querySelector('b').textContent = name;
     el.hidden = false;
     // Each toast slides in, also one that follows another without the toast hiding between.
     el.style.animation = 'none';
     void el.offsetWidth;
     el.style.animation = '';
-    this.toastShown = at;
+    this.toastUp = true;
+    this.toastShown = 0;
     this.game.sound('achievement');
-    this.scheduleToast();
+    // Its time starts on the frame that first draws it, so a toast put up during a long frame (a
+    // world loading, say) or after a late timer is still on screen for its full time.
+    this.toastFrame = requestAnimationFrame(() => { this.toastShown = performance.now(); this.scheduleToast(); });
   }
 
-  // Each toast stays 3 s, or 1.2 s while more are waiting.
+  // Each toast stays 3 s, or 1.2 s while more are waiting, counted from when it was first drawn.
   scheduleToast() {
+    if (!this.toastShown) return; // not drawn yet: its first frame schedules it
     clearTimeout(this.toastTimer);
-    const due = this.toastShown + (this.toastQueue.length ? 1200 : 3000);
-    const wait = due - performance.now();
-    // A timer that fires late counts from when it was due; one already overdue starts now.
-    this.toastTimer = setTimeout(() => this.nextToast(wait > 0 ? Math.min(due, performance.now()) : performance.now()), Math.max(0, wait));
+    const wait = this.toastShown + (this.toastQueue.length ? 1200 : 3000) - performance.now();
+    this.toastTimer = setTimeout(() => this.nextToast(), Math.max(0, wait));
   }
 
   // ---------- Creative palette: category tabs and search ----------
