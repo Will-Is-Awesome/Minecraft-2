@@ -728,8 +728,9 @@ canvas.addEventListener('mousedown', (e) => {
       if (h && opensScreen(h.block)) openBlock(...h.block.hit);
       // A press on a door is spent on it: holding on does not go on to build (or eat) behind it.
       else if (h && toggles(h.block)) { toggleBlock(h.block); mouse.useBlocked = true; }
-      // A bucket acts once per press: holding on neither pours what it scooped nor scoops what it poured.
-      else if (heldBucket()) { useBucket(); mouse.useBlocked = true; }
+      // A bucket acts once per press: holding on neither pours what it scooped nor scoops what it
+      // poured. A press with a bucket that did nothing (nothing in reach to scoop or pour on) is not spent.
+      else if (heldBucket()) mouse.useBlocked = useBucket();
     }
   }
   if (e.button === 1) { e.preventDefault(); pickBlock(); }
@@ -1330,6 +1331,8 @@ window.game = {
   world, player, inv, entities, weather, ui, settings, renderer, pool, chunkWork, audio,
   get state() { return state; }, get ready() { return ready; },
   get difficulty() { return difficulty; },
+  // Whether the current right-click press is spent (a door, a bucket that acted, a mod): for tests.
+  get useBlocked() { return mouse.useBlocked; },
   setTime: (t) => { timeOfDay = t; },
   breakBlock, placeAtSpawn, spawnAt, placeBlock, pickBlock, lookHit, placeableId,
   openBlock: (x, y, z) => openBlock(x, y, z),

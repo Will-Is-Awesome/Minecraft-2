@@ -264,6 +264,30 @@ after = await total();
 check('breaking the furnace drops the bucket once, and the ingot', json(await loose(ids.BUCKET)) === json([1]) && json(await loose(ids.INGOT)) === json([1])
   && !after[ids.LAVA_BUCKET] && !after[ids.RAW_IRON] && after[ids.BUCKET] === 1, json(after));
 
+// ---------- a bucket press spends the press only when the bucket did something ----------
+await page.evaluate(([ids, X, Y, Z, WP]) => {
+  const { inv, world, entities } = window.game;
+  entities.items.length = 0;
+  inv.slots.fill(null);
+  inv.slots[0] = { id: ids.BUCKET, count: 1 };
+  world.setBlock(X, Y, Z - 2, ids.STONE);
+  world.setBlock(...WP, ids.WATER);
+}, [ids, X, Y, Z, WP]);
+await settle();
+await stand([X + 0.5, Y + 0.01, Z + 0.5]);
+await aimAt([X + 0.5, Y + 0.5, Z - 1.5]);
+await rightDown();
+check('an empty bucket aimed at stone: the press is not spent', await page.evaluate(() => window.game.useBlocked) === false,
+  json(await page.evaluate(() => [window.game.useBlocked, window.game.lookHit()?.block?.id])));
+await rightUp();
+await stand([X + 0.5, Y + 0.01, Z + 0.5]);
+await aimAt([WP[0] + 0.5, WP[1] + 0.9, WP[2] + 0.5]);
+await rightDown();
+check('aimed at a water source: it scoops and the press is spent', await page.evaluate(() => window.game.useBlocked) === true
+  && json(await slot(0)) === json({ id: ids.WATER_BUCKET, count: 1 }), json(await slot(0)));
+await rightUp();
+check('letting go clears it', await page.evaluate(() => window.game.useBlocked) === false);
+
 // ---------- save and reload with a Water Bucket held ----------
 await page.evaluate((ids) => {
   const { inv, entities } = window.game;

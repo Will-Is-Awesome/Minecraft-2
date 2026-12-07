@@ -6,7 +6,7 @@ import { World, LIT, GEN_HOOKS } from '../../src/world.js';
 import { BlockData, stepFurnace, smeltOf, MAX_FURNACE_STEP } from '../../src/blockdata.js';
 import * as screens from '../../src/screens.js';
 import { B, BLOCKS, litFurnace } from '../../src/blocks.js';
-import { I, loadStack } from '../../src/items.js';
+import { I, ITEMS, loadStack } from '../../src/items.js';
 
 const Y = 193; // flat world: grass at 192, things stand on it at Y
 function flatWorld() {
@@ -576,4 +576,21 @@ test('one lava bucket smelts 100 items', () => {
   f.input = { id: I.RAW_IRON, count: 1 };
   assert.equal(run(f, 8), false);
   assert.deepEqual(f.output, { id: I.IRON_INGOT, count: 36 });
+});
+
+test('a lava bucket whose container is not a real item burns like any fuel', () => {
+  const was = ITEMS[I.LAVA_BUCKET].returns;
+  try {
+    ITEMS[I.LAVA_BUCKET].returns = 99999;
+    const f = furnace({ input: { id: I.RAW_IRON, count: 1 }, fuel: { id: I.LAVA_BUCKET, count: 1 } });
+    for (let t = 0; t < 10; t++) {
+      const lit = stepFurnace(f, 1);
+      if (t === 0) assert.equal(lit, true, 'lit');
+      assert.notEqual(f.fuel?.id, 99999);
+    }
+    assert.equal(f.fuel, null);
+    assert.deepEqual(f.output, { id: I.IRON_INGOT, count: 1 });
+  } finally {
+    ITEMS[I.LAVA_BUCKET].returns = was;
+  }
 });

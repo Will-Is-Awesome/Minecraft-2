@@ -113,18 +113,17 @@ export class Player extends Body {
     this.saturation = Math.min(this.hunger, this.saturation + sat);
   }
 
-  // Does the body's box overlap the cell of a block with `climb` (a ladder), or of an open trapdoor
-  // straight above one (a roof hatch over a ladder, climbed through onto the roof)?
+  // Is there a block with `climb` (a ladder), or an open trapdoor straight above one (a roof hatch
+  // over a ladder, climbed through onto the roof), in the body's own column (the cell its centre
+  // is over), anywhere from the feet to the top of the body? A body that only brushes a ladder's
+  // cell from the next one does not climb.
   inClimbable() {
-    const [px, py, pz] = this.pos, h = this.half, w = this.world;
+    const [px, py, pz] = this.pos, w = this.world;
+    const x = Math.floor(px), z = Math.floor(pz);
     for (let y = Math.floor(py); y <= Math.floor(py + this.height - 1e-7); y++) {
-      for (let z = Math.floor(pz - h); z <= Math.floor(pz + h - 1e-7); z++) {
-        for (let x = Math.floor(px - h); x <= Math.floor(px + h - 1e-7); x++) {
-          const def = BLOCKS[w.getBlock(x, y, z)];
-          if (def.climb) return true;
-          if (def.shape === 'trapdoor' && def.state?.open && BLOCKS[w.getBlock(x, y - 1, z)].climb) return true;
-        }
-      }
+      const def = BLOCKS[w.getBlock(x, y, z)];
+      if (def.climb) return true;
+      if (def.shape === 'trapdoor' && def.state?.open && BLOCKS[w.getBlock(x, y - 1, z)].climb) return true;
     }
     return false;
   }
@@ -178,8 +177,11 @@ export class Player extends Body {
         if (input.jump) v[1] = this.hitWall ? 6 * swim : Math.min(v[1] + 26 * dt * swim, 3.4 * swim);
       } else if (this.onLadder) {
         // No gravity on a ladder: up while jumping or pushing forward against a wall, held while
-        // sneaking, else down; never a fall (climbing costs no hunger: only walking does).
-        v[1] = input.jump || (fwd > 0 && this.hitWall) ? CLIMB_SPEED : input.down ? 0 : -CLIMB_SPEED;
+        // sneaking, else down; never a fall (climbing costs no hunger: only walking does). Sneaking
+        // on the floor of a ladder's cell keeps pressing down, so the body stays on the ground and
+        // the sneak edge guard below (which needs onGround) still works.
+        const hold = this.onGround ? -CLIMB_SPEED : 0;
+        v[1] = input.jump || (fwd > 0 && this.hitWall) ? CLIMB_SPEED : input.down ? hold : -CLIMB_SPEED;
         this.fallDist = 0;
       } else {
         v[1] -= 28 * dt;

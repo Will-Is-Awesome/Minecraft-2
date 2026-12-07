@@ -2,7 +2,7 @@
 // light, and farmland trampled back to dirt. Growth and wetness change only in random ticks
 // (World.randomTicks): this module sets onRandomTick on the farmland and crop blocks when loaded.
 // The crop blocks and their drops are registered in blocks.js and items.js from CROPS (content.js).
-import { B, BLOCKS, REPLACEABLE, isWater } from './blocks.js';
+import { B, BLOCKS, REPLACEABLE, isWater, isFluid } from './blocks.js';
 import { CROPS } from './content.js';
 
 /** Water this far away (|dx|, |dz|), level with the farmland or one above, keeps it wet. */
@@ -37,11 +37,21 @@ export const TILL_THROUGH = new Set([
   ...CROPS.map((c) => B[c.wild]).filter((id) => REPLACEABLE[id]),
 ]);
 
+/**
+ * Does a hoe till through this block (clearing it first)? The game's own plants in TILL_THROUGH,
+ * and a mod's plant: a mod block drawn as a cross that is replaceable and not a fluid.
+ */
+export function tillsThrough(id) {
+  if (TILL_THROUGH.has(id)) return true;
+  const def = BLOCKS[id];
+  return !!def?.mod && def.shape === 'cross' && !!REPLACEABLE[id] && !isFluid(id);
+}
+
 const farmlandFor = (world, x, y, z) => (isWet(world, x, y, z) ? B.FARMLAND_WET : B.FARMLAND);
 
 /**
  * Hoe the block at x, y, z: grass or dirt becomes farmland (wet near water). The cell above must
- * be air or a plant in TILL_THROUGH; that plant is removed first and reported through
+ * be air or a plant a hoe tills through (tillsThrough); that plant is removed first and reported through
  * world.onBlockBroken (for its drops). Returns whether it tilled.
  */
 export function tillAt(world, x, y, z) {
@@ -49,7 +59,7 @@ export function tillAt(world, x, y, z) {
   if (id !== B.GRASS && id !== B.DIRT) return false;
   const above = world.getBlock(x, y + 1, z);
   if (above !== B.AIR) {
-    if (!TILL_THROUGH.has(above)) return false;
+    if (!tillsThrough(above)) return false;
     if (!world.setBlock(x, y + 1, z, B.AIR)) return false;
     if (world.onBlockBroken) world.onBlockBroken(x, y + 1, z, above);
   }
