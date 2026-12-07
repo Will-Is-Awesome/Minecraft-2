@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "id": "2.5.0-snapshot.6",
+  "type": "snapshot",
+  "releaseTime": "2026-12-07T21:00:54.302Z",
+  "modApi": "1.2.0",
+  "changelog": "Blockhaven 2.5.0-snapshot.6",
+  "packages": {
+    "win32-x64": {
+      "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.5.0-snapshot.6/Blockhaven-2.5.0-snapshot.6-win32-x64.zip",
+      "sha256": "44afcb85fa82406de87ac1d9efd4d8b813d48610001bba64d60676223531aa43",
+      "size": 159780562
+    },
+    "linux-x64": {
+      "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.5.0-snapshot.6/Blockhaven-2.5.0-snapshot.6-linux-x64.zip",
+      "sha256": "5bec2769ab5076e37624bb75a77dede3e47a168742397247d4594255dc1c76ce",
+      "size": 125245495
+    },
+    "darwin-arm64": {
+      "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.5.0-snapshot.6/Blockhaven-2.5.0-snapshot.6-darwin-arm64.zip",
+      "sha256": "e83e4e9cacfdd343841009013b9c464753e5e2f93b5c0282cd9f68f8c30f4e6e",
+      "size": 121987971
+    },
+    "darwin-x64": {
+      "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.5.0-snapshot.6/Blockhaven-2.5.0-snapshot.6-darwin-x64.zip",
+      "sha256": "addaabbff31e7e56c511147bfec273fc200d580c38f3d80a4bca2a3ef518dcb9",
+      "size": 126386549
+    }
+  },
+  "launch": {
+    "executable": {
+      "win32-x64": "Blockhaven-win32-x64/Blockhaven.exe",
+      "linux-x64": "Blockhaven-linux-x64/blockhaven",
+      "darwin-arm64": "Blockhaven-darwin-arm64/Blockhaven.app/Contents/MacOS/Blockhaven",
+      "darwin-x64": "Blockhaven-darwin-x64/Blockhaven.app/Contents/MacOS/Blockhaven"
+    }
+  },
+  "runtime": {
+    "name": "electron",
+    "version": "45.6.1",
+    "packages": {
+      "win32-x64": {
+        "url": "https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-win32-x64.zip",
+        "sha256": "e7677a96d51a3c6f4eb6b3d9fc68600f50720e31b9d9ce2f5afab1bbe091348d",
+        "size": 158652403
+      },
+      "linux-x64": {
+        "url": "https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-linux-x64.zip",
+        "sha256": "c0970f342bf3d1483195437015f1bb0d319478f6c3d210d538ed21e4222f6a3c",
+        "size": 124250018
+      },
+      "darwin-arm64": {
+        "url": "https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-darwin-arm64.zip",
+        "sha256": "dc75a922132e76691ab5fbbbd35c57faf0f584752ceb047cdb1cd207b3711eec",
+        "size": 120954392
+      },
+      "darwin-x64": {
+        "url": "https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-darwin-x64.zip",
+        "sha256": "038b5d278513e9044f99d6848cb6fbe1fdf86665fc6ac620e4f08e8956130352",
+        "size": 125355310
+      }
+    },
+    "executable": {
+      "win32-x64": "electron.exe",
+      "linux-x64": "electron",
+      "darwin-arm64": "Electron.app/Contents/MacOS/Electron",
+      "darwin-x64": "Electron.app/Contents/MacOS/Electron"
+    }
+  },
+  "app": {
+    "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.5.0-snapshot.6/Blockhaven-2.5.0-snapshot.6-app.zip",
+    "sha256": "dfbcef0b3ef2cfaf05a40a6a9e137cb944c678f01f9ec42cbab4f3672da58d53",
+    "size": 1041905,
+    "path": "app.asar"
+  }
+}
