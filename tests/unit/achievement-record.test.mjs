@@ -114,3 +114,13 @@ test('a long world name is cut to 40 characters', () => {
   assert.equal(r.record.b.world, 'W'.repeat(40));
   assert.equal(readRecord(s2).b.world, 'W'.repeat(40));
 });
+
+test('a store that cannot be read is not written over', (t) => {
+  t.mock.method(console, 'warn', () => {});
+  let writes = 0;
+  const s = { read() { throw new Error('no'); }, write() { writes++; } };
+  const r = noteEarned([{ id: 'a', world: 'W', at: 1 }], s);
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.record, { a: { world: 'W', at: 1 } });
+  assert.equal(writes, 0);
+});

@@ -1,5 +1,5 @@
 // Exposes what the launcher passed (player name, mods, ...) to the game as window.blockhavenHost,
-// plus the window settings the desktop app keeps for the game (fullscreen)
+// plus the window settings the desktop app keeps for the game (fullscreen),
 // its world save files and the achievements record.
 const { contextBridge, ipcRenderer } = require('electron');
 
