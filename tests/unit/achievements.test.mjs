@@ -10,6 +10,7 @@ import { RECIPES, SMELTS } from '../../src/recipes.js';
 import { MOB_TYPES } from '../../src/entities.js';
 import {
   GROUPS, UNDER_KEYS, ACHIEVEMENTS, Tracker, viewRows, registerAchievement, removeModAchievements,
+  allAchievements, achievementById,
 } from '../../src/achievements.js';
 
 const row = (id) => ACHIEVEMENTS.find((a) => a.id === id);
@@ -232,7 +233,7 @@ test('mod rows', () => {
     assert.throws(() => registerAchievement({ key: 'deep', name: 'Deep', hint: 'Go deep.' }, 'testmod'));
     assert.throws(() => registerAchievement(null, 'testmod'));
     removeModAchievements('testmod');
-    assert.equal(ACHIEVEMENTS.length, 50);
+    assert.equal(allAchievements().length, 50);
     assert.equal(viewRows({}, t).total, 50);
     assert.equal(viewRows({}, t).groups.length, 6);
     assert.deepEqual(t.serialize().earned, { 'testmod:deep': 99 });
@@ -302,4 +303,38 @@ test('a date out of range is left out', () => {
   const w = viewRows({}, t);
   assert.equal(viewRow(w, 'first_timber').text, 'Earned');
   for (const v of [far, zero, w]) assert.ok(flat(v).every((r) => !r.text.includes('Invalid Date')));
+});
+
+test('the game\'s list cannot be changed', () => {
+  try {
+    assert.ok(Object.isFrozen(ACHIEVEMENTS));
+    assert.throws(() => ACHIEVEMENTS.push({}), TypeError);
+    assert.throws(() => { ACHIEVEMENTS[0].name = 'x'; }, TypeError);
+    assert.equal(ACHIEVEMENTS[0].name, 'First Timber');
+    assert.equal(registerAchievement({ key: 'deep', name: 'Deep', hint: 'Go deep.' }, 'testmod'), 'testmod:deep');
+    assert.equal(ACHIEVEMENTS.length, 50);
+    assert.equal(allAchievements().length, 51);
+    assert.equal(allAchievements().at(-1).id, 'testmod:deep');
+    assert.notEqual(allAchievements(), allAchievements());
+    const deep = achievementById('testmod:deep');
+    assert.equal(deep.mod, 'testmod');
+    assert.ok(Object.isFrozen(deep));
+    assert.equal(achievementById('first_timber'), ACHIEVEMENTS[0]);
+    assert.equal(achievementById('nope'), undefined);
+    removeModAchievements('start');
+    removeModAchievements('');
+    assert.equal(allAchievements().length, 51);
+    assert.throws(() => registerAchievement({ key: 'x', name: 'X', hint: 'Y.' }, 'a:b'));
+    assert.throws(() => registerAchievement({ key: 'x', name: 'X', hint: 'Y.' }, ''));
+    assert.equal(registerAchievement({ key: 'first_timber', name: 'Mine Too', hint: 'Mine.' }, 'testmod'), 'testmod:first_timber');
+    assert.equal(achievementById('first_timber').name, 'First Timber');
+    assert.equal(achievementById('testmod:first_timber').name, 'Mine Too');
+    assert.equal(allAchievements().length, 52);
+    removeModAchievements('testmod');
+    assert.equal(allAchievements().length, 50);
+    assert.equal(achievementById('testmod:deep'), undefined);
+    assert.equal(ACHIEVEMENTS[0].name, 'First Timber');
+  } finally {
+    removeModAchievements('testmod');
+  }
 });
