@@ -49,6 +49,8 @@ Snapshot 3 (`2.5.0-snapshot.3`) brings blocks, items and ores: 246 blocks in the
 
 Snapshot 4 (`2.5.0-snapshot.4`) brings crafting and smelting. The inventory has a 2×2 crafting grid and the Crafting Table (four planks) a 3×3 one: lay out a recipe's pattern and its output appears. The recipe book beside the grid lists the recipes you have discovered (any recipe with an ingredient you have held), the ones you can make first, with a search box: click a recipe to lay it out, or shift-click it to craft as many as you can. Recipes too big for the 2×2 grid say "needs a crafting table". When two recipes share a layout, the one you picked from the book wins. The Furnace (eight cobblestone) smelts one item every 8 seconds with any fuel: coal and charcoal burn for 64 s, a block of coal 576 s, logs 12 s, planks 6 s, plank slabs 3 s, sticks and saplings 2 s. It turns raw metals into ingots (Emberstone now smelts with any fuel, not only coal), sand into glass, cobblestone, cobbled slate and cobbled deepstone back into their stone, clay balls into bricks, logs into charcoal, venison into roast venison and sandstone into polished sandstone, and it glows while it burns. The Chest (eight planks) holds 27 stacks. What furnaces and chests hold is saved with the world and drops when the block is broken or replaced, and whatever is left in a grid or on the cursor when a screen closes goes back to your inventory, or drops at your feet if it is full. The old recipes that used coal as a stand-in for heat (ingots, glass, stone, bricks, roast venison) are gone, and so is charcoal from two logs: those are smelted now. Mods' recipes keep working: each one shows in the book, and old mod recipes of more than nine items craft straight from the book at a crafting table. Worlds from earlier snapshots open, and their recipe book starts from what the inventory holds. Torches on walls now attach to the block, and the outline of a torch fits its shape (aim boxes can lean).
 
+Snapshot 5 (`2.5.0-snapshot.5`) brings farming, armor, doors and buckets. Hoes (in every tool tier) turn grass or dirt into farmland: right-click it, or aim at tall grass, a flower or a wild crop on top and the hoe clears it first. Farmland is wet within 4 blocks of water (at its level or one above), and a crop needs light 9 to grow: on wet farmland a crop is ripe in about 6 minutes, on dry farmland in about 17. Jumping onto farmland from more than a block up turns it back to dirt, and a crop whose farmland goes pops off. Six crops show their stages as they grow: Wheat, Carrot, Potato, Tomato, Flax and Pumpkin. Their wild forms grow in the world, wheat in plains, meadows, savannas and highland steppes, carrots in forests, birch forests and taiga, potatoes in tundra, mountains, shrubland and highland steppes, tomatoes in savannas, shrubland and rainforests, flax in plains, birch forests and meadows, and pumpkins in plains, forests and Amber Woods; tall grass now and then drops Wheat Seeds. A ripe crop gives its harvest and seeds back. Bread (three wheat at a crafting table), Baked Potato and Roasted Carrot (smelted), Tomato Soup (in a bowl you get back) and Pumpkin Pie are the new foods. Bramblebucks drop Hide, which crafts into Leather. Armor comes in six sets, Leather (leather stitched with Flax Fibre), Copper, Bronze, Iron, Skyglass and Emberforged, worn in four slots beside the inventory, with shields shown above the hearts. Each point takes 4% off hits from mobs, falls, lava and cactus, from 24% for a full leather set to 80% for a full emberforged one; it does nothing against drowning, starving, the void or damage from mods. Pieces wear with each hit they soften and break when worn out. Doors in the eight woods and iron are two blocks tall: right-click to open or close one (the hinge is set by where you place it, and two side by side make a pair); a door, or a trapdoor, never closes on you. Trapdoors in the eight woods sit in the top or bottom half of a block and open against their side. Ladders hang on a wall: you climb them, hold still on them while sneaking and slide down without fall damage. The Iron Bucket (three ingots) picks up a water or lava source and pours it back somewhere else, and bucket water wets farmland like any other. A Lava Bucket is the longest-burning fuel, 800 s, and the furnace hands the empty bucket back. Saplings now keep how far they have grown when the world is saved. Worlds from snapshots 1 to 4 open, and terrain regenerated from the seed gains wild crops. The mod API is still 1.2: mods' `useItem` handlers run first and `preventDefault()` stops tilling, planting, doors and buckets, and pouring a bucket sends `blockPlaced`.
+
 ## Mods
 
 Since 2.2.0 the desktop game loads mods (mod API **1.0**). Mods can add blocks (with PNG or colour textures, light, tools and drops), items (food and tools), crafting recipes and ore veins. They can do this with a JSON file, with JavaScript, or both. Scripted mods also get events (`ready`, `tick`, `blockBroken`, `blockPlaced`). Mod blocks and items keep stable ids per installation, so saves survive mod changes.
@@ -105,24 +107,27 @@ New worlds start you on dry ground, never on a sky island. If there is no land n
 **World**
 - Infinite 3D terrain, 512 blocks tall, with cliffs, overhangs, winding caves and underground pockets (see World generation below)
 - 31 biomes, from oceans and reefs to rainforests, salt flats and floating sky islands
-- Eight kinds of tree that also grow from saplings, cacti, ferns, mushrooms, flowers, vines and shrubs; eleven ores, from coal and copper to gems and Emberstone; lava deep underground
+- Eight kinds of tree that also grow from saplings, cacti, ferns, mushrooms, flowers, vines, shrubs and wild crops; eleven ores, from coal and copper to gems and Emberstone; lava deep underground
 
 **A living world**
 - Real flood-fill lighting: sunlight and warm torch/lamp light spread and fade, so caves and nights are genuinely dark
 - Day/night cycle (20 minutes), sun, moon and drifting clouds
 - Weather: rain, snow in cold biomes, and thunderstorms with lightning and thunder
 - Flowing water, falling sand and gravel, and plants or torches that pop off when their support is removed
+- Doors, trapdoors and ladders you can climb; buckets that carry water and lava
 - Swaying leaves and grass, rippling water, smooth lighting and ambient occlusion
 
 **Survival mode**
 - Health, hunger, fall damage, drowning, lava and cactus damage
+- Armor in six sets, from leather to emberforged, that takes up to 80% off hits from mobs, falls, lava and cactus and wears out
+- Farming: till soil with a hoe, plant six crops (wheat, carrots, potatoes, tomatoes, flax and pumpkins) that grow faster near water, and cook bread, baked potatoes, roasted carrots, tomato soup and pumpkin pie
 - Mining takes time and depends on the right tool; blocks drop items you pick up
 - 36-slot inventory with stacking, a 2×2 crafting grid and a recipe book of the recipes you have discovered; a crafting table for 3×3 recipes, a furnace that smelts with any fuel and chests that keep their contents: tools in seven tiers, smelted metals, torches, glass, bricks, cooked food and more
 - Tools wear out; eat by holding right-click
 - Keep-inventory on death
 
 **Creatures**
-- Bramblebuck: a passive antlered grazer that wanders, flees when hit and drops venison
+- Bramblebuck: a passive antlered grazer that wanders, flees when hit and drops venison and hide
 - Hollow: a hostile shadow figure that stalks you at night or in dark caves and dissolves in sunlight
 
 **Also**
@@ -150,8 +155,8 @@ Default keys; all except the mouse, 1–9 and Esc can be changed in Settings →
 | Ctrl or R | Sprint |
 | Shift | Sneak (fly down while flying) |
 | Left click | Mine / attack |
-| Right click | Place block / open a crafting table, furnace or chest / eat (hold) |
-| Shift + right click | Place a block against a crafting table, furnace or chest |
+| Right click | Place block / plant seeds / till with a hoe / open a crafting table, furnace or chest / open or close a door or trapdoor / fill or empty a bucket / eat (hold) |
+| Shift + right click | Place a block against a crafting table, furnace, chest, door or trapdoor |
 | E | Inventory and crafting |
 | Q / Ctrl+Q | Drop one / drop stack |
 | 1–9, mouse wheel | Select hotbar slot |
@@ -169,7 +174,7 @@ Default keys; all except the mouse, 1–9 and Esc can be changed in Settings →
 | `src/modding.js` | Mod loader and mod API |
 | `src/main.js` | Game loop, input, survival/creative rules, chunk streaming, save/load |
 | `src/settings.js`, `src/settings-ui.js` | Player settings (defaults, limits, saving) and the Settings screen built from them |
-| `src/world.js` | Terrain, biomes, caves, decoration, flowing water, falling blocks, edits |
+| `src/world.js` | Terrain, biomes, caves, decoration, flowing water, falling blocks, random ticks (crops, saplings), edits |
 | `src/light.js` | Sky and block light flood-fill engine |
 | `src/mesher.js` | Chunk → vertex mesh with smooth lighting, AO, plants, torches, water |
 | `src/renderer.js` | WebGL2 shaders and drawing (world, entities, weather, sky, clouds) |
@@ -180,6 +185,10 @@ Default keys; all except the mouse, 1–9 and Esc can be changed in Settings →
 | `src/recipes.js` | Crafting recipes, the grid matcher, smelting and fuels |
 | `src/screens.js` | Crafting grids and slot rules for the inventory, table, furnace and chest screens |
 | `src/blockdata.js` | Furnace and chest contents and smelting |
+| `src/farming.js` | Tilling, wet and dry farmland, crop growth and trampling |
+| `src/armor.js` | Armor points, how much of a hit armor takes, and wear |
+| `src/doors.js` | Door, trapdoor and ladder placement, opening and closing, and whether a door stands |
+| `src/buckets.js` | Scooping and pouring water and lava with buckets |
 | `src/weather.js` | Weather cycle, lightning, rain and snow |
 | `src/audio.js` | Synthesized sound effects and music |
 | `src/ui.js` | HUD, the inventory and recipe book, and the table, furnace and chest screens |
