@@ -288,7 +288,7 @@ check('six ladders used', await count(L.LADDER) === 2);
 await aimAt([LX - 2.5, Y, LZ + 1.5]);
 await rightClick();
 check('a ladder is not placed on top of a block', await block([LX - 3, Y, LZ + 1]) === ids.AIR && await count(L.LADDER) === 2);
-// The outline of a ladder, aimed at from the side (south-west), is its 2 px panel.
+// The outline of a ladder, aimed at from the side (south-west), is its 3 px panel.
 await setPlayer([LX - 2.5, Y + 0.01, LZ + 2.5]);
 await frames(2);
 check('aiming at a ladder from the side', await aimAt([LX - 0.06, Y + 1.5, LZ + 0.5]) === [LX - 1, Y + 1, LZ].join());
@@ -298,8 +298,8 @@ await frames(3);
     const h = window.game.lookHit();
     return { box: JSON.stringify(h && h.block && h.block.box), outline: JSON.stringify(window.game.renderer.outlineBox) };
   });
-  const want = JSON.stringify([[14 / 16, 0, 0], [1, 1, 1]]);
-  check('a ladder\'s aim box and outline are the 2 px panel against its wall', o.box === want && o.outline === want, JSON.stringify(o));
+  const want = JSON.stringify([[13 / 16, 0, 0], [1, 1, 1]]);
+  check('a ladder\'s aim box and outline are the 3 px panel against its wall', o.box === want && o.outline === want, JSON.stringify(o));
 }
 await shotOf(page, 'ladder-outline-side.png');
 // Climb: face east at the foot of the ladder, hold W until on the platform.

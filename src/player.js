@@ -113,12 +113,17 @@ export class Player extends Body {
     this.saturation = Math.min(this.hunger, this.saturation + sat);
   }
 
-  // Does the body's box overlap the cell of a block with `climb` (a ladder)?
+  // Does the body's box overlap the cell of a block with `climb` (a ladder), or of an open trapdoor
+  // straight above one (a roof hatch over a ladder, climbed through onto the roof)?
   inClimbable() {
     const [px, py, pz] = this.pos, h = this.half, w = this.world;
     for (let y = Math.floor(py); y <= Math.floor(py + this.height - 1e-7); y++) {
       for (let z = Math.floor(pz - h); z <= Math.floor(pz + h - 1e-7); z++) {
-        for (let x = Math.floor(px - h); x <= Math.floor(px + h - 1e-7); x++) if (BLOCKS[w.getBlock(x, y, z)].climb) return true;
+        for (let x = Math.floor(px - h); x <= Math.floor(px + h - 1e-7); x++) {
+          const def = BLOCKS[w.getBlock(x, y, z)];
+          if (def.climb) return true;
+          if (def.shape === 'trapdoor' && def.state?.open && BLOCKS[w.getBlock(x, y - 1, z)].climb) return true;
+        }
       }
     }
     return false;

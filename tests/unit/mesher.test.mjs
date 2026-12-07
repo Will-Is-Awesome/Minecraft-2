@@ -595,8 +595,8 @@ test('a stone cube behind a ladder or under a closed trapdoor keeps its face', a
     P[pi(7, 7, 6)] = B.STONE;
     const f = facesOf(buildSectionMesh(P, L, 0, 0, 0, defs).solid);
     assert.equal(f.filter((x) => x.axis === 2 && x.plane === 7 && x.area === 1).length, 1, 'the wall keeps its face');
-    // The ladder itself: its panel's front (at z 7 + 2/16) is drawn; its back against the opaque wall is not.
-    assert.equal(f.filter((x) => x.axis === 2 && Math.abs(x.plane - (7 + 2 / 16)) < 1e-9 && x.area === 1).length, 1, 'the rungs');
+    // The ladder itself: its panel's front (at z 7 + 3/16) is drawn; its back against the opaque wall is not.
+    assert.equal(f.filter((x) => x.axis === 2 && Math.abs(x.plane - (7 + 3 / 16)) < 1e-9 && x.area === 1).length, 1, 'the rungs');
   }
   {
     // A closed bottom trapdoor on stone: the stone's top face is still drawn.
@@ -608,7 +608,7 @@ test('a stone cube behind a ladder or under a closed trapdoor keeps its face', a
     assert.equal(f.filter((x) => x.axis === 1 && Math.abs(x.plane - (7 + 3 / 16)) < 1e-9 && x.area === 1).length, 1, 'the hatch top');
   }
   // Alone, a ladder and a hatch draw their six faces.
-  for (const [id, thick] of [[B.LADDER_W, 2 / 16], [B.OAK_TRAPDOOR_TEC, 3 / 16]]) {
+  for (const [id, thick] of [[B.LADDER_W, 3 / 16], [B.OAK_TRAPDOOR_TEC, 3 / 16]]) {
     const { P, L } = box();
     P[pi(7, 7, 7)] = id;
     const f = facesOf(buildSectionMesh(P, L, 0, 0, 0, defs).solid);

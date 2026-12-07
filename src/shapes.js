@@ -38,14 +38,9 @@ const HATCH = {
   bottom: freeze([[[0, 0, 0], [1, PX3, 1]]]),
   top: freeze([[[0, PX13, 0], [1, 1, 1]]]),
 };
-// A ladder: a 2 px panel against the side its wall is on.
-const PX2 = 2 / 16, PX14 = 14 / 16;
-const LADDER = {
-  n: freeze([[[0, 0, 0], [1, 1, PX2]]]),
-  e: freeze([[[PX14, 0, 0], [1, 1, 1]]]),
-  s: freeze([[[0, 0, PX14], [1, 1, 1]]]),
-  w: freeze([[[0, 0, 0], [PX2, 1, 1]]]),
-};
+// A ladder: a 3 px panel against the side its wall is on, as thick as an open trapdoor, so a
+// player climbing it passes an open trapdoor hung on the same wall above.
+const LADDER = PANEL_LIST;
 /** The side to the left of `facing`, as seen from that side looking at the cell (n -> e, e -> s, s -> w, w -> n). */
 export const LEFT_OF = Object.freeze({ n: 'e', e: 's', s: 'w', w: 'n' });
 /** The side to the right (n -> w, e -> n, s -> e, w -> s). */
@@ -64,7 +59,7 @@ export function doorSide({ facing, hinge, open }) {
  * door def with an unknown half, facing or hinge throws (addBlock calls this, so it fails when
  * defined). A door (`state: { facing, hinge, open }`) is one PANEL: see doorSide. A trapdoor
  * (`state: { half, facing, open }`) is a 3 px hatch on its half, or PANEL[facing] when open; a
- * ladder (`facing`: its wall's side) a 2 px panel against that side.
+ * ladder (`facing`: its wall's side) the same 3 px panel against that side.
  */
 export function shapeBoxes(def) {
   if (def.shape === 'slab') {

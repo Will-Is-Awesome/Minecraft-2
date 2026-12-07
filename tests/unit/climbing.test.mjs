@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { World, LIT } from '../../src/world.js';
-import { B, BLOCKS } from '../../src/blocks.js';
+import { B, BLOCKS, withState } from '../../src/blocks.js';
 import { Player, CLIMB_SPEED } from '../../src/player.js';
 import { ladderPlacement, doorPlacement } from '../../src/doors.js';
 
@@ -105,6 +105,44 @@ test('no ladder, no climb', () => {
   assert.equal(p.onLadder, false);
   assert.ok(p.pos[1] < Y + 0.01, `stayed on the ground: ${p.pos}`);
   assert.ok(p.pos[0] < 8, 'stopped at the wall');
+});
+
+// A roof hatch: a wall 4 high, ladders on its first 3 blocks, and in the cell above the top ladder
+// (the hatch in the roof) a trapdoor, open or closed, or nothing.
+function hatch(w, top) {
+  wallWithLadder(w, 8, 4);
+  w.setBlock(7, Y + 3, Z, top);
+}
+const trapdoor = (open, facing = 'e') => withState(B.OAK_TRAPDOOR, { half: 'top', facing, open });
+
+test('an open trapdoor over a ladder is climbed through onto the roof', () => {
+  // Hung on the ladder's wall (e) or on the far side of the hatch (w).
+  for (const facing of ['e', 'w']) {
+    const w = flatWorld();
+    hatch(w, trapdoor(true, facing));
+    const p = climber(w, 8);
+    const done = run(p, w, 5, input({ forward: true }), () => p.onGround && p.pos[1] > Y + 3.9 && p.pos[0] > 8);
+    assert.ok(done, `facing ${facing}: on the roof: ${p.pos}`);
+    assert.equal(p.health, 20);
+  }
+});
+
+test('an open trapdoor with no ladder under it, or a closed one, is not climbed', () => {
+  // The hatch with nothing in it: the top ladder ends a block short of the roof, so the climb stops.
+  for (const [what, top, ladderTop] of [['an empty hatch', B.AIR, true], ['a closed trapdoor', trapdoor(false), true], ['an open trapdoor over air', trapdoor(true), false]]) {
+    const w = flatWorld();
+    hatch(w, top);
+    if (!ladderTop) w.setBlock(7, Y + 2, Z, B.AIR);
+    const p = climber(w, 8);
+    p.pos = [7.5, Y + 3.2, Z + 0.5];
+    p.update(DT, input());
+    assert.equal(p.onLadder, false, `${what}: not climbing in the hatch cell`);
+  }
+  const w = flatWorld();
+  hatch(w, B.AIR);
+  const p = climber(w, 8);
+  run(p, w, 5, input({ forward: true }));
+  assert.ok(p.pos[1] < Y + 3.9, `an empty hatch: not on the roof: ${p.pos}`);
 });
 
 test('a fall onto the ground beside a ladder still hurts; into its cell it does not', () => {

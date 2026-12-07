@@ -641,7 +641,7 @@ export function addTrapdoor(key, name, opts) {
 }
 for (const w of WOODS) addTrapdoor(`${w.key}_TRAPDOOR`, `${w.name} Trapdoor`, DOOR_WOOD);
 
-// 12. The Ladder: a 2 px panel hung on the side of a whole block, named by the side its wall is on
+// 12. The Ladder: a 3 px panel hung on the side of a whole block, named by the side its wall is on
 // (LADDER_N's wall is north of it). It needs its wall, as wall torches do (`attach`), and bodies in
 // its cell climb it (`climb`, player.js).
 {

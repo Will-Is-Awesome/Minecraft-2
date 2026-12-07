@@ -255,10 +255,10 @@ test('trapdoor boxes: a 3 px hatch on the bottom or top of the cell, the door pa
   assert.throws(() => shapeBoxes({ name: 'Odd Trapdoor', shape: 'trapdoor', state: { half: 'top', facing: 'up', open: true } }), /facing/);
 });
 
-test('ladder boxes: a 2 px panel against the side its wall is on', () => {
+test('ladder boxes: a 3 px panel against the side its wall is on (an open trapdoor\'s thickness)', () => {
   const want = {
-    n: [[0, 0, 0], [1, 1, 2 / 16]], e: [[14 / 16, 0, 0], [1, 1, 1]],
-    s: [[0, 0, 14 / 16], [1, 1, 1]], w: [[0, 0, 0], [2 / 16, 1, 1]],
+    n: [[0, 0, 0], [1, 1, 3 / 16]], e: [[13 / 16, 0, 0], [1, 1, 1]],
+    s: [[0, 0, 13 / 16], [1, 1, 1]], w: [[0, 0, 0], [3 / 16, 1, 1]],
   };
   for (const [f, box] of Object.entries(want)) {
     assert.deepEqual(plain(shapeBoxes({ shape: 'ladder', facing: f })), [box], f);
