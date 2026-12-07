@@ -6,7 +6,15 @@ import { MAX_NAME } from './worlds.js';
 export const RECORD_KEY = 'blockhaven-achievements-v1';
 const VERSION = 1;
 
-/** The host's achievements file when there is one, else localStorage under RECORD_KEY. */
+const BAD_KEY = `${RECORD_KEY}-bad`;
+
+/**
+ * A store is { read() → string | null, write(text) → void }; write throws when it cannot.
+ * Neither store below silently replaces a record it does not understand (not JSON, the wrong
+ * shape, a newer version): the desktop file sets it aside as achievements.bad.json, and
+ * localStorage keeps it under RECORD_KEY + '-bad'. The host's read gives null for a file that
+ * exists but cannot be read, and its write then refuses, so nothing is lost there either.
+ */
 export function defaultStore() {
   const host = (typeof window !== 'undefined' && window.blockhavenHost?.achievementsFile) || null;
   if (host) {
@@ -17,20 +25,33 @@ export function defaultStore() {
   }
   return {
     read: () => globalThis.localStorage.getItem(RECORD_KEY),
-    write: (text) => globalThis.localStorage.setItem(RECORD_KEY, text),
+    write: (text) => {
+      const ls = globalThis.localStorage;
+      const old = ls.getItem(RECORD_KEY);
+      if (old !== null && earnedOf(old) === null) ls.setItem(BAD_KEY, old);
+      ls.setItem(RECORD_KEY, text);
+    },
   };
 }
 
 const okId = (id) => typeof id === 'string' && id.length > 0 && id !== '__proto__';
 const okAt = (at) => typeof at === 'number' && Number.isFinite(at) && at >= 0;
 
-function parse(text) {
-  const out = {};
-  if (typeof text !== 'string' || !text) return out;
+// The earned object of a record this code writes ({ version: 1, earned: { ... } }), else null.
+function earnedOf(text) {
+  if (typeof text !== 'string' || !text) return null;
   let data;
-  try { data = JSON.parse(text); } catch { return out; }
-  const earned = data && typeof data === 'object' ? data.earned : null;
-  if (!earned || typeof earned !== 'object' || Array.isArray(earned)) return out;
+  try { data = JSON.parse(text); } catch { return null; }
+  if (!data || typeof data !== 'object' || Array.isArray(data) || data.version !== VERSION) return null;
+  const earned = data.earned;
+  return earned && typeof earned === 'object' && !Array.isArray(earned) ? earned : null;
+}
+
+// Records have no prototype, so looking up an id never earned (even 'constructor') gives undefined.
+function parse(text) {
+  const out = Object.create(null);
+  const earned = earnedOf(text);
+  if (!earned) return out;
   for (const [id, e] of Object.entries(earned)) {
     if (!okId(id) || !e || typeof e !== 'object') continue;
     if (typeof e.world !== 'string' || !okAt(e.at)) continue;
@@ -39,9 +60,12 @@ function parse(text) {
   return out;
 }
 
-/** The stored record, { id: { world, at } }; empty when missing or damaged. Never throws. */
+/**
+ * The stored record, { id: { world, at } } with no prototype; empty when missing, damaged or of
+ * a newer version. Never throws.
+ */
 export function readRecord(store = defaultStore()) {
-  try { return parse(store.read()); } catch { return {}; }
+  try { return parse(store.read()); } catch { return Object.create(null); }
 }
 
 let warned = false;
@@ -53,7 +77,7 @@ let warned = false;
 export function noteEarned(entries, store = defaultStore()) {
   let record;
   let readable = true;
-  try { record = parse(store.read()); } catch { record = {}; readable = false; }
+  try { record = parse(store.read()); } catch { record = Object.create(null); readable = false; }
   let changed = false;
   for (const e of Array.isArray(entries) ? entries : []) {
     if (!e || !okId(e.id) || typeof e.world !== 'string' || !okAt(e.at)) continue;

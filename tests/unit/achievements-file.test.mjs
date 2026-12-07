@@ -77,3 +77,48 @@ test('a string over MAX_BYTES in bytes, though not in characters, is refused', (
   assert.equal(typeof writeAchievements(dir, 'é'.repeat(MAX_BYTES / 2 + 1)), 'string');
   assert.equal(fs.existsSync(path.join(dir, FILE)), false);
 });
+
+// Fix round 1: an existing record is never silently replaced.
+const BAD = 'achievements.bad.json';
+
+test('a file of the wrong shape or a newer version is kept aside', () => {
+  for (const old of ['[]', 'null', '5', '{"earned":[]}', '{"version":1}', '{"version":1,"earned":null}',
+    '{"earned":{"a":{"world":"W","at":1}}}', '{"version":2,"earned":{"a":{"world":"W","at":1}}}',
+    '{"version":"1","earned":{}}']) {
+    const dir = freshDir();
+    fs.writeFileSync(path.join(dir, FILE), old);
+    assert.equal(writeAchievements(dir, VALID), null, old);
+    assert.equal(fs.readFileSync(path.join(dir, BAD), 'utf8'), old, old);
+    assert.equal(fs.readFileSync(path.join(dir, FILE), 'utf8'), VALID, old);
+  }
+});
+
+test('an oversized file is kept aside', () => {
+  const dir = freshDir();
+  const big = `{"version":1,"earned":{},"pad":"${'x'.repeat(MAX_BYTES)}"}`;
+  fs.writeFileSync(path.join(dir, FILE), big);
+  assert.equal(readAchievements(dir), null);
+  assert.equal(writeAchievements(dir, VALID), null);
+  assert.equal(fs.readFileSync(path.join(dir, BAD), 'utf8'), big);
+  assert.equal(fs.readFileSync(path.join(dir, FILE), 'utf8'), VALID);
+});
+
+test('a file that exists but cannot be read is not written over', () => {
+  const dir = freshDir();
+  // A folder where the file should be: it exists, but reading it fails (EISDIR).
+  fs.mkdirSync(path.join(dir, FILE));
+  fs.writeFileSync(path.join(dir, FILE, 'inside'), 'kept');
+  assert.equal(readAchievements(dir), null);
+  const msg = writeAchievements(dir, VALID);
+  assert.equal(typeof msg, 'string');
+  assert.equal(fs.readFileSync(path.join(dir, FILE, 'inside'), 'utf8'), 'kept');
+  assert.equal(fs.existsSync(path.join(dir, BAD)), false);
+  assert.equal(fs.existsSync(path.join(dir, `${FILE}.tmp`)), false);
+});
+
+test('a record this code writes is replaced in place', () => {
+  const dir = freshDir();
+  fs.writeFileSync(path.join(dir, FILE), '{"version":1,"earned":{"a":{"world":"W","at":1}}}');
+  assert.equal(writeAchievements(dir, VALID), null);
+  assert.equal(fs.existsSync(path.join(dir, BAD)), false);
+});

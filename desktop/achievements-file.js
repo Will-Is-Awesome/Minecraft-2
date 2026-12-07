@@ -6,6 +6,7 @@ const path = require('path');
 const FILE = 'achievements.json';
 const BAD_FILE = 'achievements.bad.json';
 const MAX_BYTES = 1048576;
+const VERSION = 1; // the record version this code writes (src/achievement-record.js)
 
 /** The file's text, or null when it is missing, unreadable or larger than MAX_BYTES. */
 function readAchievements(dir) {
@@ -18,19 +19,32 @@ function readAchievements(dir) {
   }
 }
 
-/** Writes the record; null when it worked, else an error message. */
+// Whether text is a record this code writes: { version: 1, earned: { ... } }.
+function isRecord(text) {
+  let data;
+  try { data = JSON.parse(text); } catch { return false; }
+  return Boolean(data) && typeof data === 'object' && !Array.isArray(data) && data.version === VERSION
+    && Boolean(data.earned) && typeof data.earned === 'object' && !Array.isArray(data.earned);
+}
+
+/**
+ * Writes the record; null when it worked, else an error message. An existing record is never
+ * silently replaced: a file that cannot be read is left alone (and nothing is written), and one
+ * that is too big, not JSON, the wrong shape or of a newer version is first renamed
+ * achievements.bad.json (replacing an older one).
+ */
 function writeAchievements(dir, text) {
   if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > MAX_BYTES) return 'Bad achievements record';
   const file = path.join(dir, FILE);
   try {
     fs.mkdirSync(dir, { recursive: true });
-    // A file that is not valid JSON is kept aside rather than lost.
-    let old = null;
-    try { old = fs.readFileSync(file, 'utf8'); } catch { /* none yet */ }
-    if (old !== null) {
-      let valid = true;
-      try { JSON.parse(old); } catch { valid = false; }
-      if (!valid) fs.renameSync(file, path.join(dir, BAD_FILE));
+    let stat = null;
+    try { stat = fs.statSync(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    if (stat) {
+      let keep;
+      if (stat.size > MAX_BYTES) keep = false;
+      else keep = isRecord(fs.readFileSync(file, 'utf8')); // throws when it cannot be read
+      if (!keep) fs.renameSync(file, path.join(dir, BAD_FILE));
     }
     // Write next to it, then swap, so a crash mid-write never leaves half a record.
     fs.writeFileSync(`${file}.tmp`, text);
