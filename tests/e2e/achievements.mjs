@@ -136,11 +136,12 @@ await page.evaluate(() => {
   window.lockAsks = 0;
   c.requestPointerLock = (...a) => { window.lockAsks++; return req(...a); };
 });
-const backToPlay = async () => {
-  const asks = await page.evaluate(() => window.lockAsks);
+// `asks`: the count of pointer-lock requests read before the key press that should lead back to play.
+const lockAsks = () => page.evaluate(() => window.lockAsks);
+const backToPlay = async (asks) => {
   const playing = await page.waitForFunction(() => window.game.state === 'playing' && document.getElementById('menu').hidden, null, { timeout: 5000 })
     .then(() => true, () => false);
-  return { playing, asked: await page.evaluate((a) => window.lockAsks > a, asks - 1) };
+  return { playing, asked: await lockAsks() > asks };
 };
 const groupTitles = await page.evaluate(async () => (await import('/src/achievements.js')).GROUPS.map(([, t]) => t));
 await page.keyboard.press('KeyJ');
@@ -179,8 +180,9 @@ if (SHOTS) {
   await page.evaluate(() => { document.documentElement.style.setProperty('--ui', '1'); });
   await wait(300);
 }
+const asksBefore = await lockAsks();
 await page.keyboard.press('KeyJ');
-let back = await backToPlay();
+let back = await backToPlay(asksBefore);
 check('J again hides the panel and goes back to play (or asks for pointer lock)', (back.playing || back.asked)
   && await page.evaluate(() => document.getElementById('ach-panel').hidden || document.getElementById('menu').hidden), JSON.stringify(back));
 if (!back.playing) await play();
@@ -245,12 +247,16 @@ await page.evaluate(() => {
     return window.realSetItem.call(this, k, v);
   };
 });
-await page.click('#craft-out .slot');
-const unlockSaves = await page.evaluate(async () => {
-  await new Promise((r) => setTimeout(r, 50));
-  Storage.prototype.setItem = window.realSetItem;
-  return window.savesSeen.map((s) => ({ cursor: s.cursor || null, grid: (s.grid || []).filter(Boolean).length }));
-});
+let unlockSaves;
+try {
+  await page.click('#craft-out .slot');
+  unlockSaves = await page.evaluate(async () => {
+    await new Promise((r) => setTimeout(r, 50));
+    return window.savesSeen.map((s) => ({ cursor: s.cursor || null, grid: (s.grid || []).filter(Boolean).length }));
+  });
+} finally {
+  await page.evaluate(() => { Storage.prototype.setItem = window.realSetItem; });
+}
 await shotOf(page, 'achievement-toast-inventory.png');
 check('crafting a Crafting Table earns A Place to Work', await has('place_to_work'));
 check('the save that unlock writes holds the crafted table on the cursor', unlockSaves.length >= 1
@@ -527,9 +533,12 @@ const failing = await page.evaluate(async ([KEY, ids]) => {
   const set = Storage.prototype.setItem;
   Storage.prototype.setItem = function (k, v) { if (k === KEY) throw new Error('quota'); return set.call(this, k, v); };
   const g = window.game;
-  g.achievements.track('craft', { id: ids.PICK_IRON, count: 1 });
-  await new Promise((r) => setTimeout(r, 100));
-  Storage.prototype.setItem = set;
+  try {
+    g.achievements.track('craft', { id: ids.PICK_IRON, count: 1 });
+    await new Promise((r) => setTimeout(r, 100));
+  } finally {
+    Storage.prototype.setItem = set;
+  }
   const el = document.getElementById('ach-toast');
   return { earned: g.achievements.tracker.has('iron_resolve'), toast: !el.hidden && el.querySelector('b').textContent };
 }, [KEY, ids]);

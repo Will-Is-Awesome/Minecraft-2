@@ -366,7 +366,8 @@ if (player.mode === 'creative') ui.returnAll();
 
 // ---------- Achievements ----------
 // Earned only in Survival (what was earned before stays earned in Creative). Each unlock shows a
-// toast, goes into the installation's record (achievement-record.js) and saves the world at once.
+// toast, goes into the installation's record (achievement-record.js) at once, and queues a save of
+// the world that runs once the current click or step has finished (saveSoon).
 const worldName = () => worlds.getWorld(worldId)?.name || worldEntry.name;
 const achievementName = (id) => ACHIEVEMENTS.find((a) => a.id === id)?.name ?? id;
 function track(type, data) {
