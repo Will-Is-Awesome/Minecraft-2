@@ -1606,6 +1606,27 @@ if (MODS2.includes('builders_wand')) {
     check('builders_wand: in Survival with no Stone it places nothing', none.placed === 0, J(none));
     const nine = await use(300, -24, 3, Wd('builders_wand'), 'survival', 12);
     check('builders_wand: in Survival with 12 Stone it places 9 and takes 9', nine.placed === 9 && nine.stone === 3, J(nine));
+    // The player standing at a cell edge (x 0.8 into the clicked block's cell: the 0.6-wide body
+    // overlaps the next cell too): the 3 x 3 skips both cells the player is in, and takes only what it placed.
+    const edge = await page.evaluate(({ ids, wand }) => {
+      const game = window.game, { world, player, inv } = game;
+      const p0 = player.pos.map(Math.floor), x0 = p0[0] - 32, y = 300, z0 = p0[2];
+      for (let i = -2; i <= 2; i++) for (let k = -2; k <= 2; k++) for (let j = 0; j <= 4; j++) world.setBlock(x0 + i, y + j, z0 + k, j === 0 && Math.abs(i) <= 1 && Math.abs(k) <= 1 ? ids.STONE : 0);
+      player.mode = 'survival'; player.fly = true; player.vel = [0, 0, 0];
+      player.pos = [x0 + 0.8, y + 1, z0 + 0.5]; player.yaw = 0; player.pitch = -Math.PI / 2 + 0.01;
+      inv.slots.fill(null);
+      const sel = game.ui.game.getSelected();
+      inv.slots[sel] = { id: wand, count: 1 };
+      inv.slots[(sel + 1) % 9] = { id: ids.STONE, count: 12 };
+      const h = game.lookHit();
+      game.useHeld();
+      const at = (dx, dy) => world.getBlock(x0 + dx, y + dy, z0) === ids.STONE;
+      let placed = 0;
+      for (let i = -1; i <= 1; i++) for (let k = -1; k <= 1; k++) if (world.getBlock(x0 + i, y + 1, z0 + k) === ids.STONE) placed++;
+      return { looked: h && h.block ? h.block.hit : null, x0, placed, inPlayer: [at(0, 1), at(1, 1), at(0, 2), at(1, 2)], stone: inv.countOf(ids.STONE) };
+    }, { ids, wand: Wd('builders_wand') });
+    check('builders_wand: with the player at a cell edge the 3 x 3 skips both cells the player overlaps (7 placed, 7 taken)',
+      !!edge.looked && edge.looked[0] === edge.x0 && edge.looked[1] === 300 && edge.placed === 7 && edge.inPlayer.every((b) => !b) && edge.stone === 5, J(edge));
     const earned = await page.waitForFunction(() => window.game.achievements.tracker.has('builders_wand:wide_strokes'), null, { timeout: 5000 }).then(() => true, () => false);
     check('builders_wand: placing nine at once in Survival earns Wide Strokes (five does not)', before === false && earned, J({ before, earned }));
     check('builders_wand: no problems after the section', noProblems(g), problems(g).join('; '));
@@ -1779,16 +1800,17 @@ if (MODS2.includes('feller_and_vein')) {
       for (const [dx, dy, dz, name] of blocks) world.setBlock(x + dx, y + dy, z + dz, ids[name]);
       return [x, y, z];
     }, { ids, blocks, n: spot++ });
-    // In Survival, holding `tool` (fresh), breaks the block at p through the game's breaking code
-    // (sneaking or not: the sneak key is held around it); returns the drops by name and what is left.
-    const breakAt = async (p, tool, sneak, look) => {
+    // In Survival, holding `tool` (fresh, or with `dur` uses left), breaks the block at p through the
+    // game's breaking code (sneaking or not: the sneak key is held around it); returns the drops by
+    // name, what is left at the `look` offsets and the held slot afterwards.
+    const breakAt = async (p, tool, sneak, look, dur) => {
       if (sneak) await page.keyboard.down('ShiftLeft');
-      const r = await page.evaluate(async ({ ids, p, tool, look }) => {
+      const r = await page.evaluate(async ({ ids, p, tool, look, dur }) => {
         const { ITEMS } = await import('/src/items.js');
         const game = window.game, { world, player, inv, entities } = game;
         player.mode = 'survival'; player.fly = true; player.vel = [0, 0, 0];
         inv.slots.fill(null);
-        inv.slots[game.ui.game.getSelected()] = { id: ids[tool], count: 1, dur: ITEMS[ids[tool]].tool.dur };
+        inv.slots[game.ui.game.getSelected()] = { id: ids[tool], count: 1, dur: dur ?? ITEMS[ids[tool]].tool.dur };
         entities.items.length = 0;
         game.breakBlock({ hit: p, id: world.getBlock(...p), normal: [0, 1, 0] });
         const name = Object.fromEntries(Object.entries(ids).map(([k, v]) => [v, k]));
@@ -1796,8 +1818,9 @@ if (MODS2.includes('feller_and_vein')) {
         for (const it of entities.items) drops[name[it.id]] = (drops[name[it.id]] || 0) + it.count;
         const left = look.map(([dx, dy, dz]) => name[world.getBlock(p[0] + dx, p[1] + dy, p[2] + dz)] || 'AIR');
         entities.items.length = 0;
-        return { drops, left };
-      }, { ids, p, tool, look });
+        const held = inv.slots[game.ui.game.getSelected()];
+        return { drops, left, held: held ? { tool: name[held.id], dur: held.dur } : null };
+      }, { ids, p, tool, look, dur });
       if (sneak) await page.keyboard.up('ShiftLeft');
       return r;
     };
@@ -1819,9 +1842,27 @@ if (MODS2.includes('feller_and_vein')) {
       red.drops.REDWOOD_LOG === 30 && red.left.every((n) => n === 'AIR'), J(red));
     const timber = await page.waitForFunction(() => window.game.achievements.tracker.has('feller_and_vein:timber'), null, { timeout: 5000 }).then(() => true, () => false);
     check('feller_and_vein: felling the redwood in Survival earns Timber!', beforeTimber === false && timber, J({ beforeTimber, timber }));
-    const mp = await build(tree('MAPLE_LOG', 'MAPLE_LEAVES', 7));
-    const maple = await breakAt(mp, 'AXE_STONE', false, trunk(7));
-    check('feller_and_vein: one axe break fells a MAPLE trunk whole, giving its 7 logs', maple.drops.MAPLE_LOG === 7 && maple.left.every((n) => n === 'AIR'), J(maple));
+    const mp = await build(tree('MAPLE_LOG', 'MAPLE_LEAVES', 30));
+    const maple = await breakAt(mp, 'AXE_IRON', false, trunk(30));
+    check('feller_and_vein: one axe break fells a 30-block MAPLE trunk whole, giving 30 Amber Maple Logs', maple.drops.MAPLE_LOG === 30 && maple.left.every((n) => n === 'AIR'), J(maple));
+    // Wear: one axe use per extra log, stopping when the axe breaks. With 10 uses left the extra logs
+    // take all 10 and the axe breaks; with the cut log that is 11 logs, and the other 19 stay. (The
+    // game wears the axe for the cut log after the mods' blockBroken, when it is already gone.)
+    const wp = await build(tree('REDWOOD_LOG', 'REDWOOD_LEAVES', 30));
+    const worn = await breakAt(wp, 'AXE_WOOD', false, trunk(30), 10);
+    const stood = worn.left.filter((n) => n === 'REDWOOD_LOG').length;
+    check('feller_and_vein: felling wears the axe once per extra log and stops when it breaks (10 uses: 11 logs fall, 19 stay, no axe left)',
+      worn.drops.REDWOOD_LOG === 11 && stood === 19 && worn.left.slice(0, 11).every((n) => n === 'AIR') && worn.held === null, J(worn));
+    // A structure of 300 logs of one wood (10 x 10, 3 high) with leaves on top: one cut fells at most
+    // 256 more logs (the cut one plus the 256 nearest it: 257); the other 43 stay.
+    const big = [];
+    for (let i = -5; i <= 4; i++) for (let k = -5; k <= 4; k++) { for (let y = 0; y < 3; y++) big.push([i, y, k, 'LOG']); big.push([i, 3, k, 'LEAVES']); }
+    const bp = await build(big);
+    const look = []; for (let i = -5; i <= 4; i++) for (let k = -5; k <= 4; k++) for (let y = 0; y < 3; y++) look.push([i, y, k]);
+    const house = await breakAt(bp, 'AXE_IRON', false, look);
+    const logsLeft = house.left.filter((n) => n === 'LOG').length;
+    check('feller_and_vein: a 300-log structure with leaves on top is felled only up to the limit (257 logs fall, the other 43 stay)',
+      house.drops.LOG === 257 && logsLeft === 43, J({ drops: house.drops, logsLeft }));
     const sp = await build(tree('MANGROVE_LOG', 'MANGROVE_LEAVES', 6));
     const single = await breakAt(sp, 'AXE_STONE', true, trunk(6).slice(1));
     check('feller_and_vein: sneaking cuts a single log', single.drops.MANGROVE_LOG === 1 && single.left.every((n) => n === 'MANGROVE_LOG'), J(single));
