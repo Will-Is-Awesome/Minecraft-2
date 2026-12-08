@@ -337,11 +337,12 @@ if (MODS2.includes('forgewright')) {
     // The numbers: tiers 4 and 5, no tool or armor set equal to a game set, nothing above skyglass.
     const stats = await page.evaluate(async ({ tools, pieces }) => {
       const { ITEMS } = await import('/src/items.js');
-      const { TIERS, ARMOR_SETS, armorStats } = await import('/src/content.js');
+      const { TIERS, ARMOR_SETS, TOOL_TYPES, toolStats, armorStats } = await import('/src/content.js');
       const own = Object.values(ITEMS).filter((it) => it && it.mod === 'forgewright');
       const by = Object.fromEntries(own.map((it) => [it.key.split(':')[1], it]));
       const set = (m) => tools.map((t) => { const x = by[`${m}_${t}`]?.tool; return x ? [x.tier, x.speed, x.dur, x.dmg] : null; });
-      const gameSet = (t) => tools.map((type) => [t.tier, type === 'sword' ? 1 : t.speed, t.dur, (type === 'sword' ? 4 : 2) + t.dmg]);
+      if (JSON.stringify(tools) !== JSON.stringify(TOOL_TYPES)) throw new Error(`tool types differ from the game's: ${TOOL_TYPES}`);
+      const gameSet = (t) => TOOL_TYPES.map((type) => { const x = toolStats(type, t); return [x.tier, x.speed, x.dur, x.dmg]; });
       const armor = (m) => pieces.map((p) => { const a = by[`${m}_${p}`]?.armor; return a ? [a.points, a.dur] : null; });
       const gameArmor = (s) => [0, 1, 2, 3].map((i) => { const a = armorStats(i, s); return [a.points, a.dur]; });
       return {
@@ -436,21 +437,27 @@ if (MODS2.includes('forgewright')) {
     }, ids);
     await page.evaluate((p) => { document.getElementById('menu').hidden = true; window.game.openBlock(...p); }, T);
     await page.waitForFunction(() => window.game.ui.screen === 'table', null, { timeout: 10000 });
+    // Silver boots first, then brass helmet, chestplate, leggings: a mixed set of four (3 brass + 1 silver) earns nothing.
+    // Then the brass boots complete the brass set.
+    const steps = [['silver', 'boots'], ['brass', 'helmet'], ['brass', 'chestplate'], ['brass', 'leggings'], ['brass', 'boots']];
     const earnedAfter = [];
-    for (const piece of PIECES) {
+    for (const [metal, piece] of steps) {
       await page.evaluate(({ shape, ingot }) => {
         const { ui } = window.game;
         shape.join('').split('').forEach((c, i) => { ui.tableGrid.cells[i] = c === 'M' ? { id: ingot, count: 1 } : null; });
         ui.afterChange();
-      }, { shape: SHAPES[piece], ingot: METALS.brass });
+      }, { shape: SHAPES[piece], ingot: METALS[metal] });
       await page.click('#bs-out .slot', { modifiers: ['Shift'], timeout: 5000 }).catch(() => {});
-      earnedAfter.push(piece === 'boots'
+      const last = metal === 'brass' && piece === 'boots';
+      if (!last) await page.waitForFunction((id) => window.game.inv.countOf(id) === 1, F(`${metal}_${piece}`), { timeout: 5000 }).catch(() => {});
+      earnedAfter.push(last
         ? await page.waitForFunction(() => window.game.achievements.tracker.has('forgewright:full_kit'), null, { timeout: 10000 }).then(() => true, () => false)
         : await page.evaluate(() => window.game.achievements.tracker.has('forgewright:full_kit')));
     }
-    const got = await page.evaluate(({ ids, pieces }) => pieces.map((p) => window.game.inv.countOf(ids[`forgewright:brass_${p}`])), { ids, pieces: PIECES });
-    check('forgewright: crafting the fourth piece of a brass armor set (not the first three) earns Fully Fitted', J(earnedAfter) === J([false, false, false, true]) && J(got) === J([1, 1, 1, 1]),
+    const got = await page.evaluate(({ ids, steps }) => steps.map(([m, p]) => window.game.inv.countOf(ids[`forgewright:${m}_${p}`])), { ids, steps });
+    check('forgewright: a mixed set (3 brass + 1 silver) does not earn Fully Fitted', J(earnedAfter.slice(0, 4)) === J([false, false, false, false]) && J(got.slice(0, 4)) === J([1, 1, 1, 1]),
       J({ earnedAfter, got }));
+    check('forgewright: crafting the fourth piece of a brass armor set earns Fully Fitted', earnedAfter[4] === true && got[4] === 1, J({ earnedAfter, got }));
     await page.keyboard.press('KeyE');
     check('forgewright: no problems after the section', noProblems(g), problems(g).join('; '));
   });
