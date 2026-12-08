@@ -300,6 +300,11 @@ if (MODS2.includes('compact_blocks')) {
     check('compact_blocks: 9 Coal make the game\'s Block of Coal (and it gives 9 Coal back)', JSON.stringify(r.coal) === JSON.stringify([ids.COAL_BLOCK, 1])
       && JSON.stringify(r.coalBack) === JSON.stringify([ids.COAL, 9]), JSON.stringify([r.coal, r.coalBack]));
     check('compact_blocks: registers no coal block of its own, and exactly the 9 compressed blocks', !r.own.some((k) => /coal/.test(k)) && r.own.length === 9, r.own.join(', '));
+    // The achievement: craft Double Compressed Cobblestone at a crafting table, through its screen, in Survival.
+    const cc = ids['compact_blocks:compressed_cobble'];
+    const packed = await tableCraft(g.page, ids, new Array(9).fill(cc), 'compact_blocks:packed_tight');
+    const doubles = await g.page.evaluate((id) => window.game.inv.countOf(id), ids['compact_blocks:double_compressed_cobble']);
+    check('compact_blocks: crafting Double Compressed Cobblestone earns Packed Tight', !packed.before && packed.earned && doubles === 1, JSON.stringify({ ...packed, doubles }));
     check('compact_blocks: no problems after the section', noProblems(g), problems(g).join('; '));
   });
 }
@@ -1096,12 +1101,16 @@ if (MODS2.includes('survivalist_kit')) {
       if (earnedBefore === null) earnedBefore = await page.evaluate(() => window.game.achievements.tracker.has('survivalist_kit:camp_cook'));
       const use = await page.evaluate(`(${useOnSrc})(${J(fire.at)}, ${ids[raw]}, 3)`);
       const got = await page.evaluate(({ a, b }) => [a, b].map((id) => (id == null ? null : window.game.inv.countOf(id))), { a: ids[raw], b: ids[COOKING[raw]] });
-      cooked.push({ raw, use, raw_left: got[0], cooked: got[1] });
+      // The toast names the cooked food (the game's name for it), not the raw one.
+      const toast = await page.evaluate(async (id) => ({ text: document.getElementById('block-name').textContent, want: `Cooked over the fire: ${(await import('/src/items.js')).itemDef(id).name} ×3` }), ids[COOKING[raw]]);
+      cooked.push({ raw, use, raw_left: got[0], cooked: got[1], toast });
     }
     check('survivalist_kit: a placed campfire, right-clicked holding 3 Potatoes, gives 3 Baked Potatoes',
       fire.placed && fire.got === S('campfire') && cooked[0].use.looked === S('campfire') && cooked[0].raw_left === 0 && cooked[0].cooked === 3, J({ fire, potato: cooked[0] }));
     const bad = cooked.filter((c) => c.raw_left !== 0 || c.cooked !== 3);
     check(`survivalist_kit: the campfire cooks each of the ${order.length} raw foods of its table`, bad.length === 0, J(cooked));
+    const badToast = cooked.filter((c) => c.toast.text !== c.toast.want);
+    check('survivalist_kit: the cooking toast names the cooked food ("Cooked over the fire: Baked Potato ×3")', badToast.length === 0, J(cooked.map((c) => c.toast)));
     const earned = await page.waitForFunction(() => window.game.achievements.tracker.has('survivalist_kit:camp_cook'), null, { timeout: 5000 }).then(() => true, () => false);
     check('survivalist_kit: cooking over a campfire in Survival earns Camp Cook', earnedBefore === false && earned, J({ earnedBefore, earned }));
 
@@ -1657,11 +1666,14 @@ if (MODS2.includes('lift_blocks')) {
       player.pos = [col[0] + 0.5, 301, col[1] + 0.5];
     }, { col });
     const grounded = await page.waitForFunction(() => window.game.player.onGround, null, { timeout: 5000 }).then(() => true, () => false);
+    const goingUpBefore = await page.evaluate(() => window.game.achievements.tracker.has('lift_blocks:going_up'));
     await page.keyboard.down('Space');
     const up = await page.waitForFunction(() => window.game.player.pos[1] > 340.5 && window.game.player.pos[1] < 343, null, { timeout: 5000 }).then(() => true, () => false);
     await page.keyboard.up('Space');
     const upPos = await page.evaluate(() => window.game.player.pos.slice());
+    const goingUp = await page.waitForFunction(() => window.game.achievements.tracker.has('lift_blocks:going_up'), null, { timeout: 5000 }).then(() => true, () => false);
     check('lift_blocks: jumping on a lift at y 300 carries the player up to the lift at y 340', grounded && up, J({ grounded, upPos }));
+    check('lift_blocks: riding a lift up in Survival earns Going Up', goingUpBefore === false && goingUp, J({ goingUpBefore, goingUp }));
     const landedOk = await page.waitForFunction(() => window.game.player.onGround, null, { timeout: 5000 }).then(() => true, () => false);
     const landed = await page.evaluate(() => window.game.player.pos.slice());
     await page.keyboard.down('ShiftLeft');
