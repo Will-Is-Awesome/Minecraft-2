@@ -463,24 +463,27 @@ if (MODS2.includes('forgewright')) {
     // Silver boots first, then brass helmet, chestplate, leggings: a mixed set of four (3 brass + 1 silver) earns nothing.
     // Then the brass boots complete the brass set.
     const steps = [['silver', 'boots'], ['brass', 'helmet'], ['brass', 'chestplate'], ['brass', 'leggings'], ['brass', 'boots']];
-    const earnedAfter = [];
+    const earnedAfter = [], stepErrors = [];
     for (const [metal, piece] of steps) {
       await page.evaluate(({ shape, ingot }) => {
         const { ui } = window.game;
         shape.join('').split('').forEach((c, i) => { ui.tableGrid.cells[i] = c === 'M' ? { id: ingot, count: 1 } : null; });
         ui.afterChange();
       }, { shape: SHAPES[piece], ingot: METALS[metal] });
-      await page.click('#bs-out .slot', { modifiers: ['Shift'], timeout: 5000 }).catch(() => {});
+      await page.click('#bs-out .slot', { modifiers: ['Shift'], timeout: 5000 }).catch((e) => stepErrors.push(`${metal} ${piece}: click on the output failed: ${e.message.split('\n')[0]}`));
       const last = metal === 'brass' && piece === 'boots';
-      if (!last) await page.waitForFunction((id) => window.game.inv.countOf(id) === 1, F(`${metal}_${piece}`), { timeout: 5000 }).catch(() => {});
+      if (!last) {
+        await page.waitForFunction((id) => window.game.inv.countOf(id) === 1, F(`${metal}_${piece}`), { timeout: 5000 })
+          .catch((e) => stepErrors.push(`${metal} ${piece}: not in the inventory: ${e.message.split('\n')[0]}`));
+      }
       earnedAfter.push(last
         ? await page.waitForFunction(() => window.game.achievements.tracker.has('forgewright:full_kit'), null, { timeout: 10000 }).then(() => true, () => false)
         : await page.evaluate(() => window.game.achievements.tracker.has('forgewright:full_kit')));
     }
     const got = await page.evaluate(({ ids, steps }) => steps.map(([m, p]) => window.game.inv.countOf(ids[`forgewright:${m}_${p}`])), { ids, steps });
     check('forgewright: a mixed set (3 brass + 1 silver) does not earn Fully Fitted', J(earnedAfter.slice(0, 4)) === J([false, false, false, false]) && J(got.slice(0, 4)) === J([1, 1, 1, 1]),
-      J({ earnedAfter, got }));
-    check('forgewright: crafting the fourth piece of a brass armor set earns Fully Fitted', earnedAfter[4] === true && got[4] === 1, J({ earnedAfter, got }));
+      J({ earnedAfter, got, stepErrors }));
+    check('forgewright: crafting the fourth piece of a brass armor set earns Fully Fitted', earnedAfter[4] === true && got[4] === 1, J({ earnedAfter, got, stepErrors }));
     await page.keyboard.press('KeyE');
     check('forgewright: no problems after the section', noProblems(g), problems(g).join('; '));
   });
@@ -509,10 +512,11 @@ async function tableCraft(page, ids, cells, achievement) {
     cells.forEach((id, i) => { ui.tableGrid.cells[i] = id ? { id, count: 1 } : null; });
     ui.afterChange();
   }, cells);
-  await page.click('#bs-out .slot', { modifiers: ['Shift'], timeout: 5000 }).catch(() => {});
+  let clickError = null;
+  await page.click('#bs-out .slot', { modifiers: ['Shift'], timeout: 5000 }).catch((e) => { clickError = `click on the table output failed: ${e.message.split('\n')[0]}`; });
   const earned = await page.waitForFunction((a) => window.game.achievements.tracker.has(a), achievement, { timeout: 10000 }).then(() => true, () => false);
   await page.keyboard.press('KeyE');
-  return { before, earned };
+  return { before, earned, ...(clickError ? { clickError } : {}) };
 }
 
 /**
@@ -1016,13 +1020,16 @@ if (MODS2.includes('lumen_lanterns')) {
       gold_lantern: [lantern(ids.GOLD_INGOT), 1], iron_lantern: [lantern(ids.IRON_INGOT), 1],
       paper_lantern: [paper(ids.FLOWER_RED), 2], yellow_paper_lantern: [paper(ids.FLOWER_YELLOW), 2],
       blue_paper_lantern: [paper(ids.FLOWER_BLUE), 2], violet_paper_lantern: [paper(ids.FLOWER_VIOLET), 2],
-      sea_lamp: [[ids.SHARD, ids.GLASS, null, ids.GLASS, ids.SHARD, null, null, null, null], 2],
+      sea_lamp: [[ids.TIN_INGOT, ids.GLASS, null, ids.GLASS, ids.TORCH, null, null, null, null], 2],
     };
-    const made = await page.evaluate(`(${gridSrc})(${J([...LANTERNS.map((k) => rows[k][0]), lantern(ids.COPPER_INGOT), lantern(ids.SILVER_INGOT)])})`);
+    const oldSeaLamp = [ids.SHARD, ids.GLASS, null, ids.GLASS, ids.SHARD, null, null, null, null];
+    const made = await page.evaluate(`(${gridSrc})(${J([...LANTERNS.map((k) => rows[k][0]), lantern(ids.COPPER_INGOT), lantern(ids.SILVER_INGOT), oldSeaLamp])})`);
     const wrong = LANTERNS.map((k, i) => (L(k) !== undefined && J(made[i]) === J([L(k), rows[k][1]]) ? null : `${k}: ${J(made[i])}`)).filter(Boolean);
     check('lumen_lanterns: each of the seven lanterns crafts (gold and iron from the game\'s ingots, the paper ones from the game\'s flowers)', wrong.length === 0, wrong.join('; '));
     check('lumen_lanterns: the game\'s copper and silver lantern recipes still make the game\'s lanterns',
       J(made[7]) === J([ids.LANTERN_COPPER, 1]) && J(made[8]) === J([ids.LANTERN_SILVER, 1]), J(made.slice(7)));
+    check('lumen_lanterns: two sea lamps craft from a Tin Ingot, a Torch and 2 Glass; 2 Skyglass Shards and 2 Glass make nothing (made before iron)',
+      J(made[6]) === J([L('sea_lamp'), 2]) && made[9] === null, J({ seaLamp: made[6], old: made[9] }));
 
     // Each placed through the game's placing code on the floor of a sealed stone box high in the air:
     // the cell beside it is dark before and lit after.
@@ -1169,12 +1176,15 @@ if (MODS2.includes('wayfarer_stones')) {
     const grids = [], want = [];
     for (const wood of ['ACACIA', 'MANGROVE']) {
       const Lg = ids[`${wood}_LOG`], Lv = ids[`${wood}_LEAVES`], C = ids.COBBLE;
-      grids.push([null, ids.SHARD, null, C, Lg, C, C, C, C]); want.push([`${wood} waystone`, [W('waystone'), 1]]);
-      grids.push([ids.SHARD, ids.STICK, ids.STICK, Lv, Lv, null, null, null, null]); want.push([`${wood} return scroll`, [W('return_scroll'), 2]]);
+      grids.push([null, ids.BRONZE_INGOT, null, C, Lg, C, C, C, C]); want.push([`${wood} waystone`, [W('waystone'), 1]]);
+      grids.push([ids.COPPER_INGOT, ids.STICK, ids.STICK, Lv, Lv, null, null, null, null]); want.push([`${wood} return scroll`, [W('return_scroll'), 2]]);
     }
+    // The 1.0 recipes with a Skyglass Shard make nothing now.
+    grids.push([null, ids.SHARD, null, ids.COBBLE, ids.LOG, ids.COBBLE, ids.COBBLE, ids.COBBLE, ids.COBBLE]); want.push(['waystone with a shard', null]);
+    grids.push([ids.SHARD, ids.STICK, ids.STICK, ids.LEAVES, ids.LEAVES, null, null, null, null]); want.push(['return scroll with a shard', null]);
     const made = await page.evaluate(`(${gridSrc})(${J(grids)})`);
     const wrong = want.map(([what, out], i) => (J(made[i]) === J(out) ? null : `${what}: ${J(made[i])}`)).filter(Boolean);
-    check('wayfarer_stones: a waystone crafts with ACACIA (and MANGROVE) logs, a return scroll with their leaves', wrong.length === 0, wrong.join('; '));
+    check('wayfarer_stones: a waystone crafts from a Bronze Ingot with ACACIA (and MANGROVE) logs, a return scroll from a Copper Ingot with their leaves (no Skyglass Shard)', wrong.length === 0, wrong.join('; '));
 
     // Two waystones placed through the game's placing code, 40 blocks apart, high in the air.
     const stones = await page.evaluate(async (ids) => {
@@ -1239,6 +1249,26 @@ if (MODS2.includes('wayfarer_stones')) {
     }, ids);
     check('wayfarer_stones: a return scroll takes the player back to the last waystone (one scroll used)',
       Math.abs(back.pos[0] - (Bst[0] + 0.5)) < 0.01 && Math.abs(back.pos[2] - (Bst[2] + 0.5)) < 0.01 && back.left === 1, J({ back, B: Bst }));
+
+    // The destination stone removed without a blockBroken (as another mod's script would): using the
+    // first stone refuses with a message, the player stays, and the dead entry is dropped.
+    const dead = await page.evaluate(async ({ A, Bst }) => {
+      const game = window.game, { world, player } = game;
+      world.setBlock(...Bst, 0);
+      player.fly = true; player.vel = [0, 0, 0];
+      player.pos = [A[0] + 0.5, A[1] + 1, A[2] + 0.5]; player.yaw = 0; player.pitch = -Math.PI / 2 + 0.01;
+      game.inv.slots.fill(null);
+      game.useHeld();
+      const pos = player.pos.slice();
+      let saved = null;
+      for (let i = 0; i < localStorage.length; i++) {
+        try { const v = JSON.parse(localStorage.getItem(localStorage.key(i))); if (v && v.mods && v.mods.wayfarer_stones) saved = v.mods.wayfarer_stones; } catch { /* not JSON */ }
+      }
+      return { pos, toast: document.getElementById('block-name').textContent, stones: (saved?.stones || []).map((s) => [s.x, s.y, s.z]) };
+    }, { A, Bst });
+    check('wayfarer_stones: travelling to a waystone that is gone is refused with a message; the player stays and its entry is dropped',
+      Math.abs(dead.pos[0] - (A[0] + 0.5)) < 0.01 && Math.abs(dead.pos[2] - (A[2] + 0.5)) < 0.01 && /gone/.test(dead.toast)
+      && J(dead.stones) === J([A]), J({ dead, A, B: Bst }));
     check('wayfarer_stones: no problems after the section', noProblems(g), problems(g).join('; '));
   });
 }
@@ -1425,7 +1455,7 @@ if (MODS2.includes('runic_arcana')) {
 
 // ---------- brassworks: harvester (ripe game and mod crops, replant, unripe left), drill rig to below y 126, recipes, achievement ----------
 if (MODS2.includes('brassworks')) {
-  await withMods(['brassworks', 'hearthside_kitchen'], async (g, ids) => {
+  await withMods(['brassworks', 'hearthside_kitchen', ...(MODS2.includes('wayfarer_stones') ? ['wayfarer_stones'] : [])], async (g, ids) => {
     const page = g.page;
     const M = (k) => ids[`brassworks:${k}`];
     const J = (x) => JSON.stringify(x);
@@ -1502,6 +1532,8 @@ if (MODS2.includes('brassworks')) {
         if (!ok) continue;
         // Iron ore (tier 3: more than the drill's stone pickaxe) and copper ore (tier 2) on the way down.
         world.setBlock(x, 296, z, ids.IRON_ORE); world.setBlock(x, 295, z, ids.COPPER_ORE);
+        // A mod ore (key ending in _ore) does not stop it.
+        world.setBlock(x, 294, z, ids['deepvein_ores:zinc_ore']);
         world.setBlock(x, 300, z, ids['brassworks:drill_rig']);
         return { x, z, at125: world.getBlock(x, 125, z) };
       }
@@ -1520,7 +1552,7 @@ if (MODS2.includes('brassworks')) {
     }, drill);
     const out = D && await page.evaluate(`(${useOnSrc})(${J(D)}, null, 0)`);
     const items = await page.evaluate((ids) => ['RAW_IRON', 'RAW_COPPER', 'COBBLE'].map((k) => window.game.inv.countOf(ids[k])), ids);
-    check('brassworks: a drill rig at y 300, fuelled with 8 coal, digs its shaft to below y 126',
+    check('brassworks: a drill rig at y 300, fuelled with 8 coal, digs its shaft (through a deepvein_ores zinc ore) to below y 126',
       !!drill && adopt.looked === M('drill_rig') && coalLeft === 0 && dug.low < 126 && dug.at125 === 0, J({ drill, adopt, fuel, coalLeft, dug }));
     check('brassworks: the drill keeps what a stone pickaxe harvests (copper ore, stone) and gets nothing from iron ore', items[0] === 0 && items[1] >= 1 && items[2] > 0, J({ out, items }));
 
@@ -1560,6 +1592,35 @@ if (MODS2.includes('brassworks')) {
     check('brassworks: a drill above a cobblestone generator digs down to it and stops; the generator and its cobblestone survive',
       genAfter[0] === 0 && genAfter[1] === M('cobble_generator') && genUse.looked === M('cobble_generator') && genCobble >= 4, J({ genAfter, genUse, genCobble }));
 
+    // A drill stops at a block of another mod that is not an ore: a wayfarer_stones waystone placed
+    // through the game's placing code stays, and so does its entry in that mod's list.
+    if (ids['wayfarer_stones:waystone'] !== undefined) {
+      const sp = await page.evaluate(`(${padSrc})(${J(ids)}, ${ids.STONE}, 10)`);
+      const ws = await page.evaluate(({ sp, ids }) => {
+        const game = window.game, { world, player } = game;
+        player.mode = 'creative';
+        player.pos = [sp[0] + 2.5, sp[1] + 1, sp[2] + 0.5];
+        const placed = game.placeBlock({ hit: sp, normal: [0, 1, 0], id: ids.STONE, point: [sp[0] + 0.5, sp[1] + 1, sp[2] + 0.5] }, ids['wayfarer_stones:waystone']);
+        const stone = [sp[0], sp[1] + 1, sp[2]], rig = [sp[0], sp[1] + 4, sp[2]];
+        world.setBlock(stone[0], stone[1] + 1, stone[2], ids.STONE);
+        world.setBlock(...rig, ids['brassworks:drill_rig']);
+        return { placed, stone, rig };
+      }, { sp, ids });
+      await page.evaluate(`(${useOnSrc})(${J(ws.rig)}, null, 0)`);
+      await page.evaluate(`(${useOnSrc})(${J(ws.rig)}, ${ids.COAL}, 2)`);
+      await ticks(20, 2);
+      const after = await page.evaluate(({ ws }) => {
+        const { world } = window.game;
+        let saved = null;
+        for (let i = 0; i < localStorage.length; i++) {
+          try { const v = JSON.parse(localStorage.getItem(localStorage.key(i))); if (v && v.mods && v.mods.wayfarer_stones) saved = v.mods.wayfarer_stones; } catch { /* not JSON */ }
+        }
+        return { above: world.getBlock(ws.stone[0], ws.stone[1] + 1, ws.stone[2]), stone: world.getBlock(...ws.stone), entries: (saved?.stones || []).map((s) => [s.x, s.y, s.z]) };
+      }, { ws });
+      check('brassworks: a drill above a wayfarer_stones waystone digs down to it and stops; the waystone and its entry stay',
+        ws.placed && after.above === 0 && after.stone === ids['wayfarer_stones:waystone'] && after.entries.some((e) => J(e) === J(ws.stone)), J({ ws, after }));
+    }
+
     // Its crop table is the game's own: every field crop, its last stage and its seed (the pumpkin has no ripe stage).
     const { GAME_CROPS: BRASS_CROPS = {} } = await import(pathToFileURL(path.join(MODS, 'brassworks', 'main.js')).href);
     const gameRipe = await page.evaluate(async () => {
@@ -1580,17 +1641,18 @@ async function play(page) {
 
 // ---------- builders_wand: the wand places its 3 x 3 at y 300 and at the top of the world, takes blocks in Survival, achievement ----------
 if (MODS2.includes('builders_wand')) {
-  await withMods(['builders_wand'], async (g, ids) => {
+  await withMods(['builders_wand', ...(MODS2.includes('wayfarer_stones') ? ['wayfarer_stones'] : [])], async (g, ids) => {
     const page = g.page;
     const Wd = (k) => ids[`builders_wand:${k}`];
     const J = (x) => JSON.stringify(x);
     check('builders_wand: no dependencies (the game\'s Bronze and Silver Ingots)', !man.builders_wand.dependencies && !man.builders_wand.optionalDependencies, J(man.builders_wand.dependencies));
     const made = await page.evaluate(`(${gridSrc})(${J([
-      [ids.BRONZE_INGOT, ids.BRONZE_INGOT, ids.SHARD, ids.STICK, null, null, null, null, null],
+      [ids.BRONZE_INGOT, ids.BRONZE_INGOT, ids.COPPER_INGOT, ids.STICK, null, null, null, null, null],
       [Wd('builders_wand'), ids.SILVER_INGOT, ids.SILVER_INGOT, ids.SHARD, ids.SHARD, ids.SHARD, null, null, null],
+      [ids.BRONZE_INGOT, ids.BRONZE_INGOT, ids.SHARD, ids.STICK, null, null, null, null, null],
     ])})`);
-    check('builders_wand: the builder\'s wand crafts from 2 Bronze Ingots, a Shard and a Stick; the architect\'s from it, 2 Silver Ingots and 3 Shards',
-      J(made) === J([[Wd('builders_wand'), 1], [Wd('architects_wand'), 1]]), J(made));
+    check('builders_wand: the builder\'s wand crafts from 2 Bronze Ingots, a Copper Ingot and a Stick (no Skyglass Shard); the architect\'s from it, 2 Silver Ingots and 3 Shards',
+      J(made) === J([[Wd('builders_wand'), 1], [Wd('architects_wand'), 1], null]), J(made));
 
     // A platform of stone (side `n`) with its top at y; the player, in `mode`, flies 3 above its centre
     // looking down holding `wand`, with `stone` Stone in the next slot, and right-clicks once.
@@ -1652,6 +1714,53 @@ if (MODS2.includes('builders_wand')) {
       !!edge.looked && edge.looked[0] === edge.x0 && edge.looked[1] === 300 && edge.placed === 7 && edge.inPlayer.every((b) => !b) && edge.stone === 5, J(edge));
     const earned = await page.waitForFunction(() => window.game.achievements.tracker.has('builders_wand:wide_strokes'), null, { timeout: 5000 }).then(() => true, () => false);
     check('builders_wand: placing nine at once in Survival earns Wide Strokes (five does not)', before === false && earned, J({ before, earned }));
+
+    // Plants: a flower and a crop standing on two cells of the platform stay; the wand places only
+    // into the empty cells, and nothing is dropped.
+    const plants = await page.evaluate(({ ids, wand }) => {
+      const game = window.game, { world, player, inv, entities } = game;
+      const p0 = player.pos.map(Math.floor), x0 = p0[0] + 30, y = 300, z0 = p0[2];
+      for (let i = -2; i <= 2; i++) for (let k = -2; k <= 2; k++) for (let j = 0; j <= 4; j++) world.setBlock(x0 + i, y + j, z0 + k, j === 0 && Math.abs(i) <= 1 && Math.abs(k) <= 1 ? ids.STONE : 0);
+      world.setBlock(x0 - 1, y + 1, z0 - 1, ids.FLOWER_RED);
+      world.setBlock(x0 + 1, y + 1, z0 + 1, ids.WHEAT_CROP_3);
+      player.mode = 'creative'; player.fly = true; player.vel = [0, 0, 0];
+      player.pos = [x0 + 0.5, y + 3, z0 + 0.5]; player.yaw = 0; player.pitch = -Math.PI / 2 + 0.01;
+      inv.slots.fill(null);
+      inv.slots[game.ui.game.getSelected()] = { id: wand, count: 1 };
+      entities.items.length = 0;
+      game.useHeld();
+      let placed = 0;
+      for (let i = -1; i <= 1; i++) for (let k = -1; k <= 1; k++) if (world.getBlock(x0 + i, y + 1, z0 + k) === ids.STONE) placed++;
+      const out = { placed, flower: world.getBlock(x0 - 1, y + 1, z0 - 1), crop: world.getBlock(x0 + 1, y + 1, z0 + 1), dropped: entities.items.length };
+      entities.items.length = 0;
+      return out;
+    }, { ids, wand: Wd('builders_wand') });
+    check('builders_wand: a flower and a ripe crop on the platform stay (7 placed in the empty cells, nothing dropped)',
+      plants.placed === 7 && plants.flower === ids.FLOWER_RED && plants.crop === ids.WHEAT_CROP_3 && plants.dropped === 0, J(plants));
+
+    // A block of another mod with a use of its own: the wand on a 3 x 3 of waystones places no
+    // waystone and takes none (in Survival, holding 5).
+    if (ids['wayfarer_stones:waystone'] !== undefined) {
+      const ws = await page.evaluate(({ ids, wand }) => {
+        const game = window.game, { world, player, inv } = game;
+        const STONE = ids['wayfarer_stones:waystone'];
+        const p0 = player.pos.map(Math.floor), x0 = p0[0] + 12, y = 300, z0 = p0[2];
+        for (let i = -2; i <= 2; i++) for (let k = -2; k <= 2; k++) for (let j = 0; j <= 4; j++) world.setBlock(x0 + i, y + j, z0 + k, j === 0 && Math.abs(i) <= 1 && Math.abs(k) <= 1 ? STONE : 0);
+        player.mode = 'survival'; player.fly = true; player.vel = [0, 0, 0];
+        player.pos = [x0 + 0.5, y + 3, z0 + 0.5]; player.yaw = 0; player.pitch = -Math.PI / 2 + 0.01;
+        inv.slots.fill(null);
+        const sel = game.ui.game.getSelected();
+        inv.slots[sel] = { id: wand, count: 1 };
+        inv.slots[(sel + 1) % 9] = { id: STONE, count: 5 };
+        const h = game.lookHit();
+        game.useHeld();
+        let placed = 0;
+        for (let i = -1; i <= 1; i++) for (let k = -1; k <= 1; k++) if (world.getBlock(x0 + i, y + 1, z0 + k) !== 0) placed++;
+        return { looked: h && h.block ? h.block.id : null, placed, held: inv.countOf(STONE) };
+      }, { ids, wand: Wd('builders_wand') });
+      check('builders_wand: used on wayfarer_stones waystones the wand places nothing and takes nothing',
+        ws.looked === ids['wayfarer_stones:waystone'] && ws.placed === 0 && ws.held === 5, J(ws));
+    }
     check('builders_wand: no problems after the section', noProblems(g), problems(g).join('; '));
   });
 }
@@ -1825,15 +1934,15 @@ if (MODS2.includes('feller_and_vein')) {
     const differ = pairs.filter((p) => mod.canHarvest?.(p.block, p.tool) !== p.game).map((p) => p.what);
     check(`feller_and_vein: its harvest rule agrees with the game's canHarvest for every ore and pickaxe (${pairs.length} pairs)`, pairs.length > 100 && differ.length === 0, differ.slice(0, 10).join('; '));
 
-    // Builds `blocks` ([dx, dy, dz, name]) around a cleared spot at y 300; returns the spot.
+    // Builds `blocks` ([dx, dy, dz, name]) around a cleared spot at y 300 (the next spot, or spot `at`); returns the spot.
     let spot = 0;
-    const build = (blocks) => page.evaluate(({ ids, blocks, n }) => {
+    const build = (blocks, at) => page.evaluate(({ ids, blocks, n }) => {
       const { world, player } = window.game;
       const p0 = player.pos.map(Math.floor), x = p0[0] + 12 * n - 30, y = 300, z = p0[2] + 12;
       for (let i = -5; i <= 5; i++) for (let k = -5; k <= 5; k++) for (let j = -1; j <= 40; j++) world.setBlock(x + i, y + j, z + k, 0);
       for (const [dx, dy, dz, name] of blocks) world.setBlock(x + dx, y + dy, z + dz, ids[name]);
       return [x, y, z];
-    }, { ids, blocks, n: spot++ });
+    }, { ids, blocks, n: at ?? spot++ });
     // In Survival, holding `tool` (fresh, or with `dur` uses left), breaks the block at p through the
     // game's breaking code (sneaking or not: the sneak key is held around it); returns the drops by
     // name, what is left at the `look` offsets and the held slot afterwards.
@@ -1879,6 +1988,16 @@ if (MODS2.includes('feller_and_vein')) {
     const mp = await build(tree('MAPLE_LOG', 'MAPLE_LEAVES', 30));
     const maple = await breakAt(mp, 'AXE_IRON', false, trunk(30));
     check('feller_and_vein: one axe break fells a 30-block MAPLE trunk whole, giving 30 Amber Maple Logs', maple.drops.MAPLE_LOG === 30 && maple.left.every((n) => n === 'AIR'), J(maple));
+    // Every one of the game's eight woods: an 8-log tree with its leaves falls whole to one axe break.
+    const felled = [];
+    for (const [i, [log, leaves]] of game.woods.entries()) {
+      const fp = await build(tree(log, leaves, 8), i % 4);
+      const r = await breakAt(fp, 'AXE_IRON', false, [...trunk(8), [1, 6, 0]]);
+      felled.push({ log, drops: r.drops[log] ?? 0, left: r.left.filter((n) => n !== 'AIR') });
+    }
+    const notFelled = felled.filter((f) => f.drops !== 8 || f.left.length);
+    check(`feller_and_vein: each of the game's ${felled.length} woods is felled whole by one axe break (8 logs and their leaves)`,
+      felled.length === 8 && notFelled.length === 0, J(notFelled.length ? notFelled : felled.map((f) => f.log)));
     // Wear: one axe use per extra log, stopping when the axe breaks. With 10 uses left the extra logs
     // take all 10 and the axe breaks; with the cut log that is 11 logs, and the other 19 stay. (The
     // game wears the axe for the cut log after the mods' blockBroken, when it is already gone.)
