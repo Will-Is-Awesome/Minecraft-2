@@ -1,13 +1,49 @@
 // Loads the Blockhaven mods the way the launcher does and checks them.
 // BLOCKHAVEN_MODS=/path/to/mods node tests/e2e/mods.mjs
+// BLOCKHAVEN_MODS_REPO=/path/to/repository node tests/e2e/mods.mjs  (the published 1.0.0 files:
+//   each <repository>/mods/<id>/<id>-1.0.0.bhmod is unpacked into a temporary folder and checked)
+// The 2.x mods have their own test, mods2.mjs.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { startGame, check, summary } from './lib.mjs';
 
-const MODS = process.env.BLOCKHAVEN_MODS;
-if (!MODS) { console.log('BLOCKHAVEN_MODS is not set; skipping the mods check'); process.exit(0); }
+/** Unpacks a .bhmod (a zip archive: stored or deflated entries) into `dir`. */
+function unzip(file, dir) {
+  const b = fs.readFileSync(file);
+  let end = b.length - 22;
+  while (end >= 0 && b.readUInt32LE(end) !== 0x06054b50) end--;
+  if (end < 0) throw new Error(`${file} is not a zip archive`);
+  let p = b.readUInt32LE(end + 16);
+  for (let n = b.readUInt16LE(end + 10); n > 0; n--) {
+    const method = b.readUInt16LE(p + 10), size = b.readUInt32LE(p + 20), local = b.readUInt32LE(p + 42);
+    const nameLen = b.readUInt16LE(p + 28), name = b.toString('utf8', p + 46, p + 46 + nameLen);
+    p += 46 + nameLen + b.readUInt16LE(p + 30) + b.readUInt16LE(p + 32);
+    if (name.endsWith('/')) continue;
+    const to = path.join(dir, name);
+    if (!to.startsWith(dir + path.sep)) throw new Error(`${file}: ${name} is outside the archive`);
+    const start = local + 30 + b.readUInt16LE(local + 26) + b.readUInt16LE(local + 28);
+    const data = b.subarray(start, start + size);
+    if (method !== 0 && method !== 8) throw new Error(`${file}: ${name} uses compression method ${method}`);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.writeFileSync(to, method === 8 ? zlib.inflateRawSync(data) : data);
+  }
+}
+
+const REPO = process.env.BLOCKHAVEN_MODS_REPO;
+let MODS = process.env.BLOCKHAVEN_MODS;
+if (REPO) {
+  MODS = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-mods-1.0.0-'));
+  process.on('exit', () => fs.rmSync(MODS, { recursive: true, force: true }));
+  for (const id of fs.readdirSync(path.join(REPO, 'mods')).sort()) {
+    const file = path.join(REPO, 'mods', id, `${id}-1.0.0.bhmod`);
+    if (fs.existsSync(file)) unzip(file, path.join(MODS, id));
+  }
+  console.log(`unpacked the published 1.0.0 mods from ${REPO} into ${MODS}`);
+}
+if (!MODS) { console.log('neither BLOCKHAVEN_MODS nor BLOCKHAVEN_MODS_REPO is set; skipping the mods check'); process.exit(0); }
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
 const API = fs.readFileSync(path.join(ROOT, 'src/modding.js'), 'utf8').match(/MOD_API_VERSION = '([^']+)'/)[1];
