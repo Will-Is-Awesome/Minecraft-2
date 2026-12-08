@@ -2,21 +2,24 @@
 //
 // Mods are loaded by boot.js before the game starts, in the order the launcher
 // resolved (dependencies first). A mod can provide:
-//   - entrypoints.content: a JSON file with { blocks, items, recipes, ores }
+//   - entrypoints.content: a JSON file with { blocks, items, recipes, smelting, fuels, ores, crops, achievements }
 //   - entrypoints.main:    an ES module exporting `default` or `init`, called with the API
 // Full documentation: the Minecraft-2-Modding-Support repository (docs/api.md).
 import { B, BLOCKS, FLOW_BASE, defineBlock, refreshBlockTables, isBlockId, MOD_HIGH_BLOCK_IDS, VANILLA_TILES } from './blocks.js';
-import { I, ITEMS, CREATIVE_ITEMS } from './items.js';
-import { RECIPES } from './recipes.js';
+import { I, ITEMS, CREATIVE_ITEMS, isKnownItem, itemDef, stackLimit } from './items.js';
+import { RECIPES, SMELTS, FUELS, shaped, smeltResult } from './recipes.js';
 import { EXTRA_ORES, GEN_HOOKS } from './world.js';
-import { BIOME_KEYS } from './biomes.js';
+import { BIOME_KEYS, BIOME_NAMES, BIOMES, UNDER_NAMES } from './biomes.js';
+import { WH } from './consts.js';
 import { blockDrops } from './blocks.js';
 import { EXTRA_TILES, TILE, MAX_TILE } from './textures.js';
 import { modTier } from './content.js';
+import { FACINGS } from './shapes.js';
+import { tickCrop } from './farming.js';
 import { modStoreKey } from './worlds.js';
-import { removeModAchievements } from './achievements.js';
+import { removeModAchievements, registerAchievement, achievementById, UNDER_KEYS } from './achievements.js';
 
-export const MOD_API_VERSION = '1.2.0';
+export const MOD_API_VERSION = '1.3.0';
 
 // Ids handed to mods, in order. Blocks: 64..255, then 24576..65535 (the world stores 16-bit
 // block ids). Items: 1024..16383, then 65536 and up. Textures: the rest of the atlas.
@@ -28,18 +31,31 @@ const TILES = { first: VANILLA_TILES.last + 1, last: MAX_TILE }; // after the ga
 const ID_KEY = 'blockhaven-mod-ids-v2';
 const KEY_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const TOOLS = ['pickaxe', 'axe', 'shovel', 'sword'];
-const SHAPES = ['cube', 'cross'];
+const ITEM_TOOLS = [...TOOLS, 'hoe']; // an item's tool.type (hoe from 1.3); a block's tool is one of TOOLS
+const SHAPES = ['cube', 'cross', 'slab', 'stairs'];
+// The blocks a slab or stairs registers (1.3): [name suffix, fields]. The first is the one
+// returned, in the creative palette and dropped by the others.
+const FORMS = {
+  slab: [['', { half: 'bottom' }], ['~top', { half: 'top' }]],
+  stairs: FACINGS.map((f, i) => [i ? `~${f}` : '', { facing: f }]),
+};
+const ARMOR_SLOTS = ['helmet', 'chestplate', 'leggings', 'boots'];
+// A mod crop's stages grow as the game's crops do (farming.js).
+const growCrop = (world, x, y, z, rnd) => tickCrop(world, x, y, z, rnd);
 const SOUNDS = ['stone', 'dirt', 'grass', 'sand', 'wood', 'glass', 'snow'];
 const UI_SOUNDS = ['place', 'break', 'swing', 'hit', 'eat', 'burp', 'splash', 'thunder', 'hurt'];
 const STORE_KEY = 'blockhaven-mod-store2';
 
-// Tool tiers grew from three (wood 1, stone 2, skyglass 3) to the seven in content.js. A mod
-// written for mod API below 1.3 has its tiers read through modTier (3 = skyglass = 6).
-// The launcher checks each mod's declared modApi range but does not pass it to the game, so
-// a mod without one counts as written for this game's API; while that is 1.2.x, every mod is.
-const minVersion = (range) => /(\d+)\.(\d+)/.exec(String(range || ''))?.slice(1).map(Number) || null;
-const before13 = ([a, b]) => a < 1 || (a === 1 && b < 3);
-const usesOldTiers = (mod) => before13(minVersion(mod.modApi) || minVersion(MOD_API_VERSION));
+// Which API a mod was written for: the first version number in its declared modApi range
+// (the desktop game reads it from the mod's blockhaven.mod.json). No readable range means
+// before 1.3. A mod written before 1.3 keeps the old meanings: tool tiers 1-3 (3 = skyglass,
+// read through modTier) and ore heights for the old 128-tall world (144 is added).
+export const writtenBefore13 = (mod) => {
+  const m = typeof mod.modApi === 'string' ? /(\d+)\.(\d+)/.exec(mod.modApi) : null;
+  if (!m) return true;
+  const [a, b] = [+m[1], +m[2]];
+  return a < 1 || (a === 1 && b < 3);
+};
 
 // The running game (world, player, inventory, ...). main.js connects it once
 // the world exists; until then the world/player API throws a clear error.
@@ -78,6 +94,7 @@ GEN_HOOKS.push((raw) => {
 });
 
 const listeners = new Map(); // event -> [{ modId, fn }]
+const undoers = new Map();   // modId -> [fn], run if the mod is rolled back
 const names = new Map();     // 'mod:key' -> id, for everything mods registered
 const tileOf = new Map();    // 'mod:texture' -> atlas tile index
 export const loadedMods = []; // { id, name, version, ok, error }
@@ -150,13 +167,124 @@ function hashStr(str) {
 }
 
 // ---------- the API given to each mod ----------
-function createApi(mod, base, pending) {
-  const tierOf = usesOldTiers(mod) ? modTier : (t) => t;
+// `life` is this load of the mod: { loaded, dead }, set by loadMods once it has loaded or failed.
+function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
+  const old = writtenBefore13(mod);
+  // Shared by every section: errors read "<mod id>: <where>: <problem>".
+  const fail = (where, problem) => { throw new Error(`${mod.id}: ${where}: ${problem}`); };
+  /**
+   * Every registering member starts here. A mod that failed to load registers nothing more (its
+   * api may still be held by a timer it started). A member new in 1.3 (`isNew`) works only while
+   * the mod loads: its steps run when the mod's init has finished. Older members keep their ways.
+   */
+  const alive = (section, isNew) => {
+    if (life.dead) throw new Error(`${mod.id}: this mod failed to load`);
+    if (isNew && life.loaded) fail(section, 'register while the mod loads');
+  };
+  /** A definition must be an object: before 1.3 only null was refused (it failed with a TypeError then). */
+  const defAt = (where, def) => {
+    if (def === null || (!old && (typeof def !== 'object' || Array.isArray(def)))) fail(where, 'must be an object');
+  };
+  const refAt = (where, ref) => {
+    let id;
+    try { id = resolve(ref); } catch (e) { fail(where, e.message); }
+    if (!isKnownItem(id)) fail(where, 'no such block or item');
+    return id;
+  };
+  const intAt = (where, v, min, max) => {
+    if (!Number.isInteger(v) || v < min || v > max) fail(where, `must be a whole number from ${min} to ${max}`);
+    return v;
+  };
+  /** A step run when the mod's init has finished, so it can name things registered later. */
+  const late = (fn) => { pending.lateResolve.push(fn); };
+  /** Undo something outside the tables rollback() knows, if this mod fails to load. */
+  const onRollback = (fn) => {
+    if (!undoers.has(mod.id)) undoers.set(mod.id, []);
+    undoers.get(mod.id).push(fn);
+  };
+  const tierOf = (where, t, min) => (old ? modTier(t | 0 || min) : intAt(where, t ?? min, min, 7));
+  let oreCount = 0;
   const qualify = (key) => {
     if (typeof key !== 'string' || !KEY_RE.test(key)) throw new Error(`Invalid key "${key}" (use lowercase letters, digits and _)`);
     return `${mod.id}:${key}`;
   };
   const url = (path) => new URL(path, base).toString();
+
+  // ---------- recipes, smelting and fuels (shaped, smelting and fuels from 1.3) ----------
+  let recipeCount = 0, smeltCount = 0, fuelCount = 0;
+  const isRef = (r) => typeof r === 'number' || typeof r === 'string';
+  const nameOfId = (id) => itemDef(id).name;
+  /** An output, a ref or [ref, count]: returns [ref, count or undefined]; the count is checked by the caller. */
+  const outputAt = (where, output) => {
+    if (isRef(output)) return [output, undefined];
+    if (!Array.isArray(output) || output.length < 1 || output.length > 2 || !isRef(output[0])) fail(where, 'must be a name or [name, count]');
+    return [output[0], output[1]];
+  };
+  /** The count of a strict (1.3) output: absent (a bare ref or [ref]) means 1; anything given is checked, null included. */
+  const countAt = (where, output, n) => intAt(where, Array.isArray(output) && output.length === 2 ? n : 1, 1, 64);
+  /** An ingredient, a ref or a list of refs (any of them): returns a late step that resolves it. */
+  const ingredientAt = (where, spec) => {
+    if (isRef(spec)) return () => refAt(where, spec);
+    if (!Array.isArray(spec) || !spec.length) fail(where, 'must be a name or a list of names');
+    const list = [...spec];
+    return () => {
+      const ids = list.map((r, j) => refAt(`${where}[${j}]`, r));
+      return { any: ids, label: `any of ${ids.length}` };
+    };
+  };
+  // Shapeless, as before 1.3: checked and resolved once init has finished; counts stay lenient.
+  // A mod written before 1.3 keeps the old name check too: any id resolves, so air or a number
+  // nothing has still loads the mod, as before 1.3. Such a recipe is left out (warned): the
+  // screens cannot draw an item that does not exist. An unknown name is still an error.
+  const shapelessRef = old ? (where, ref) => {
+    try { return resolve(ref); } catch (e) { return fail(where, e.message); }
+  } : refAt;
+  const addShapeless = (where, recipe) => late(() => {
+    const [outRef, outN] = outputAt(`${where}.output`, recipe.output);
+    // Counts: lenient before 1.3; from 1.3 whole numbers 1-64, the output's within its stack.
+    const out = [shapelessRef(`${where}.output`, outRef), old ? outN | 0 || 1 : countAt(`${where}.output`, recipe.output, outN)];
+    if (!old) intAt(`${where}.output`, out[1], 1, Math.min(64, stackLimit(out[0])));
+    if (!Array.isArray(recipe.inputs)) fail(`${where}.inputs`, 'must be a list of [name, count]');
+    const inputs = recipe.inputs.map((e, j) => {
+      const at = `${where}.inputs[${j}]`;
+      if (!Array.isArray(e)) fail(at, 'must be [name, count]');
+      const [r, n] = e;
+      const count = old ? n | 0 || 1 : intAt(at, e.length < 2 ? 1 : n, 1, 64);
+      return [Array.isArray(r) ? { any: r.map((x) => shapelessRef(at, x)), label: `any of ${r.length}` } : shapelessRef(at, r), count];
+    });
+    const ids = [out[0], ...inputs.flatMap(([ing]) => (typeof ing === 'number' ? [ing] : ing.any))];
+    if (old && !ids.every(isKnownItem)) {
+      console.warn(`[${mod.id}] ${where}: names no block or item (${ids.filter((id) => !isKnownItem(id)).join(', ')}); left out`);
+      return;
+    }
+    RECIPES.push({ out, in: inputs, mod: mod.id });
+  });
+  // Shaped (1.3): the pattern and key are checked now, names once init has finished.
+  const addShaped = (where, recipe) => {
+    const [outRef, outN] = outputAt(`${where}.output`, recipe.output);
+    const count = countAt(`${where}.output`, recipe.output, outN);
+    const pattern = recipe.pattern;
+    if (!Array.isArray(pattern) || pattern.length < 1 || pattern.length > 3) fail(`${where}.pattern`, 'must be 1 to 3 rows');
+    if (pattern.some((row) => typeof row !== 'string' || row.length < 1 || row.length > 3)) fail(`${where}.pattern`, 'a row must be 1 to 3 characters');
+    const rows = [...pattern], w = Math.max(...rows.map((row) => row.length));
+    const column = (x) => rows.map((row) => row[x] ?? ' ').join('');
+    for (const [edge, cells] of [['first row', rows[0]], ['last row', rows[rows.length - 1]], ['first column', column(0)], ['last column', column(w - 1)]]) {
+      if (!cells.trim()) fail(`${where}.pattern`, `the ${edge} is empty`);
+    }
+    const key = recipe.key;
+    if (!key || typeof key !== 'object' || Array.isArray(key)) fail(`${where}.key`, 'must be an object of characters and names');
+    const chars = Object.keys(key), used = new Set(rows.join('').replaceAll(' ', ''));
+    for (const ch of chars) if (ch.length !== 1 || ch === ' ') fail(`${where}.key.${ch}`, 'must be one character other than a space');
+    for (const ch of used) if (!Object.hasOwn(key, ch)) fail(`${where}.key.${ch}`, 'missing');
+    for (const ch of chars) if (!used.has(ch)) fail(`${where}.key.${ch}`, 'not used in the pattern');
+    const keyAt = chars.map((ch) => [ch, ingredientAt(`${where}.key.${ch}`, key[ch])]);
+    late(() => {
+      const out = [refAt(`${where}.output`, outRef), count];
+      intAt(`${where}.output`, count, 1, Math.min(64, stackLimit(out[0])));
+      const keyIds = Object.fromEntries(keyAt.map(([ch, get]) => [ch, get()]));
+      RECIPES.push({ ...shaped(out, rows, keyIds), mod: mod.id });
+    });
+  };
 
   // A texture spec is a hex color ("#aa3322") or a PNG path inside the mod.
   const texture = (spec, name) => {
@@ -178,6 +306,21 @@ function createApi(mod, base, pending) {
     return tile;
   };
 
+  // A crop's drops (1.3): [[ref, min, max = min], ...], whole numbers 0-64. Checked now; each
+  // entry becomes [resolve, min, max], resolve run once init has finished.
+  const dropsAt = (where, list, allowEmpty) => {
+    if (!Array.isArray(list) || (!allowEmpty && !list.length)) fail(where, `must be a ${allowEmpty ? '' : 'non-empty '}list of [name, min, max]`);
+    return list.map((e, j) => {
+      const w = `${where}[${j}]`;
+      if (!Array.isArray(e) || e.length < 2 || e.length > 3 || !isRef(e[0])) fail(w, 'must be [name, min, max]');
+      const min = intAt(`${w}.min`, e[1], 0, 64);
+      const max = intAt(`${w}.max`, e[2] ?? min, 0, 64);
+      if (max < min) fail(`${w}.max`, `must not be below min (${min})`);
+      const ref = e[0];
+      return [() => refAt(w, ref), min, max];
+    });
+  };
+
   const api = {
     apiVersion: MOD_API_VERSION,
     mod: { id: mod.id, name: mod.name, version: mod.version },
@@ -195,52 +338,80 @@ function createApi(mod, base, pending) {
     blocks: {
       /**
        * Register a block. Returns its numeric id.
-       * def: { name, texture | textures: { all, top, side, bottom }, shape: 'cube'|'cross',
+       * def: { name, texture | textures: { all, top, side, bottom }, shape: 'cube'|'cross'|'slab'|'stairs',
        *        hardness, tool, tier, light (0-15), transparent, solid, gravity, sound,
-       *        drops: null | ref | [[ref, count], ...], creative (default true) }
+       *        drops: null | ref | [[ref, count], ...], creative (default true), full (slab only) }
+       * A slab (1.3) also registers "<key>~top", stairs "<key>~e", "~s" and "~w"; the id returned is
+       * the bottom slab's or the north stairs'. `full` names the cube two halves make.
        */
       register(key, def = {}) {
+        alive('blocks', false);
         const full = qualify(key);
-        if (names.has(full)) throw new Error(`${full} is already registered`);
-        const id = allocate('blocks', full, BLOCK_IDS, blockTaken);
+        defAt(`blocks.${key}`, def);
+        const shape = def.shape || 'cube';
+        if (!SHAPES.includes(shape)) fail(`blocks.${key}.shape`, `must be ${SHAPES.slice(0, -1).join(', ')} or ${SHAPES.at(-1)}`);
+        const forms = FORMS[shape] || [['', {}]];
+        for (const [sfx] of forms) if (names.has(full + sfx)) throw new Error(`${full + sfx} is already registered`);
+        const part = forms.length > 1;
+        if (part && def.transparent) fail(`blocks.${key}.transparent`, 'slabs and stairs cannot be transparent');
+        // Before 1.3 neither key meant anything, so an old mod's stray `full` is ignored as it was.
+        const fullRef = shape === 'slab' || !old ? def.full : undefined;
+        if (fullRef !== undefined && shape !== 'slab') fail(`blocks.${key}.full`, 'only slabs have a full block');
+        if (part && def.gravity) fail(`blocks.${key}.gravity`, 'slabs and stairs cannot fall');
+        if (def.tool != null && !TOOLS.includes(def.tool)) throw new Error(`${full}: tool must be one of ${TOOLS.join(', ')}`);
+        const tier = tierOf(`blocks.${key}.tier`, def.tier, 0);
         const tx = def.textures || { all: def.texture || '#ff00ff' };
         const all = tx.all || tx.side || '#ff00ff';
         const side = texture(tx.side || all, full);
         const top = texture(tx.top || all, full);
         const bottom = texture(tx.bottom || tx.top || all, full);
-        const shape = def.shape || 'cube';
-        if (!SHAPES.includes(shape)) throw new Error(`${full}: shape must be ${SHAPES.join(' or ')}`);
-        if (def.tool != null && !TOOLS.includes(def.tool)) throw new Error(`${full}: tool must be one of ${TOOLS.join(', ')}`);
         const cross = shape === 'cross';
         const transparent = cross || !!def.transparent;
-        const block = defineBlock(String(def.name || key), top, side, bottom, {
+        const common = {
           shape,
-          opaque: !transparent,
+          opaque: !transparent && !part, // a slab or stairs is drawn as a shape (its faces still hide neighbours)
           cutout: transparent && !cross,
-          solid: def.solid ?? !cross,
+          solid: part || (def.solid ?? !cross),
           lightOp: transparent ? 0 : 15,
           emit: Math.max(0, Math.min(15, def.light | 0)),
           hardness: typeof def.hardness === 'number' ? def.hardness : 1,
           tool: def.tool || null,
-          tier: tierOf(def.tier | 0),
+          tier,
           gravity: !!def.gravity,
           replaceable: cross,
           support: cross,
           sound: SOUNDS.includes(def.sound) ? def.sound : cross ? 'grass' : 'stone',
           mod: mod.id,
-          key: full,
-        });
-        if (def.drops === null) block.drop = null;
+        };
+        const ids = [];
+        for (const [sfx, fields] of forms) {
+          const id = allocate('blocks', full + sfx, BLOCK_IDS, blockTaken);
+          const later = ids.length ? { drop: ids[0], item: ids[0], creative: false } : {};
+          BLOCKS[id] = defineBlock(String(def.name || key), top, side, bottom, { ...common, ...fields, ...later, key: full + sfx });
+          names.set(full + sfx, id);
+          ids.push(id);
+        }
+        const blocks = ids.map((id) => BLOCKS[id]);
+        if (shape === 'slab') { const slabs = { bottom: ids[0], top: ids[1] }; for (const b of blocks) b.slabs = slabs; }
+        if (shape === 'stairs') { const stairs = Object.fromEntries(FACINGS.map((f, i) => [f, ids[i]])); for (const b of blocks) b.stairs = stairs; }
+        if (def.drops === null) for (const b of blocks) b.drop = null;
         else if (def.drops !== undefined) {
-          // Resolved after all mods load so drops can name items registered later.
-          pending.lateResolve.push(() => {
-            block.drop = Array.isArray(def.drops) ? def.drops.map(([r, n]) => [resolve(r), n | 0 || 1]) : resolve(def.drops);
+          // Resolved once this mod's init has finished, so drops can name items it registers later.
+          late(() => {
+            const drop = Array.isArray(def.drops) ? def.drops.map(([r, n]) => [resolve(r), n | 0 || 1]) : resolve(def.drops);
+            for (const b of blocks) b.drop = drop;
           });
         }
-        BLOCKS[id] = block;
-        names.set(full, id);
-        if (def.creative !== false) CREATIVE_ITEMS.push(id);
-        return id;
+        if (fullRef !== undefined) {
+          const ref = fullRef;
+          late(() => {
+            const id = refAt(`blocks.${key}.full`, ref);
+            if (!isBlockId(id) || id === B.AIR || BLOCKS[id].shape !== 'cube') fail(`blocks.${key}.full`, 'must be a full cube block');
+            for (const b of blocks) b.base = id;
+          });
+        }
+        if (def.creative !== false) CREATIVE_ITEMS.push(ids[0]);
+        return ids[0];
       },
       /** What a block drops when mined (1.1): [[id, count], ...]. Random drops are rolled each call. */
       drops: (ref) => blockDrops(resolve(ref)).map(([id, n]) => [id, n]),
@@ -259,31 +430,45 @@ function createApi(mod, base, pending) {
       /**
        * Register an item. Returns its numeric id.
        * def: { name, texture, stack (1-64), food, saturation,
-       *        tool: { type, tier, speed, durability, damage }, creative (default true) }
+       *        tool: { type, tier, speed, durability, damage }, creative (default true),
+       *        armor: { slot: 'helmet'|'chestplate'|'leggings'|'boots', points (1-10), durability (1-10000) } }
+       * A tool's type is pickaxe, axe, shovel, sword or (1.3) hoe. Armor is from 1.3.
        */
       register(key, def = {}) {
+        alive('items', false);
         const full = qualify(key);
+        defAt(`items.${key}`, def);
         if (names.has(full)) throw new Error(`${full} is already registered`);
+        let armor = null;
+        if (def.armor != null && !old) { // before 1.3 `armor` meant nothing and is ignored, as it was
+          const at = `items.${key}.armor`, a = def.armor;
+          if (def.tool) fail(at, 'an item cannot be both armor and a tool');
+          if (typeof a !== 'object' || Array.isArray(a)) fail(at, 'must be { slot, points, durability }');
+          const slot = ARMOR_SLOTS.indexOf(a.slot);
+          if (slot < 0) fail(`${at}.slot`, `must be ${ARMOR_SLOTS.slice(0, -1).join(', ')} or ${ARMOR_SLOTS.at(-1)}`);
+          armor = { slot, points: intAt(`${at}.points`, a.points, 1, 10), dur: intAt(`${at}.durability`, a.durability, 1, 10000) };
+        }
         const id = allocate('items', full, ITEM_IDS, itemTaken);
         const item = { id, name: String(def.name || key), tile: texture(def.texture || '#ff00ff', full), stack: Math.max(1, Math.min(64, def.stack ?? 64)), mod: mod.id, key: full };
         if (def.food) { item.food = +def.food; item.sat = +(def.saturation ?? def.food * 0.6); }
         if (def.tool) {
           const t = def.tool;
-          if (!TOOLS.includes(t.type)) throw new Error(`${full}: tool.type must be one of ${TOOLS.join(', ')}`);
+          if (!ITEM_TOOLS.includes(t.type)) throw new Error(`${full}: tool.type must be one of ${ITEM_TOOLS.join(', ')}`);
           item.stack = 1;
-          item.tool = { type: t.type, tier: tierOf(t.tier | 0 || 1), speed: t.speed ?? 2, dur: t.durability ?? 100, dmg: t.damage ?? 2 };
+          item.tool = { type: t.type, tier: tierOf(`items.${key}.tool.tier`, t.tier, 1), speed: t.speed ?? 2, dur: t.durability ?? 100, dmg: t.damage ?? 2 };
         }
+        if (armor) Object.assign(item, { armor, stack: 1, category: 'tools' });
         ITEMS[id] = item;
         names.set(full, id);
         if (def.creative !== false) CREATIVE_ITEMS.push(id);
         return id;
       },
-      /** Facts about any item or block-as-item (1.1): { id, key, name, stack, food, tool, isBlock }. */
+      /** Facts about any item or block-as-item (1.1): { id, key, name, stack, food, tool, isBlock, armor (1.3) }. */
       info(ref) {
         const id = resolve(ref);
         if (isBlockId(id)) {
           const b = BLOCKS[id];
-          return b && b !== BLOCKS[B.AIR] ? { id, key: nameOf(id), name: b.name, stack: 64, food: 0, tool: null, isBlock: true } : null;
+          return b && b !== BLOCKS[B.AIR] ? { id, key: nameOf(id), name: b.name, stack: 64, food: 0, tool: null, isBlock: true, armor: null } : null;
         }
         const it = ITEMS[id];
         if (!it) return null;
@@ -291,33 +476,150 @@ function createApi(mod, base, pending) {
         return {
           id, key: nameOf(id), name: it.name, stack: it.stack, food: it.food || 0, isBlock: false,
           tool: t ? { type: t.type, tier: t.tier, speed: t.speed, durability: t.dur, damage: t.dmg } : null,
+          armor: it.armor ? { slot: ARMOR_SLOTS[it.armor.slot], points: it.armor.points, durability: it.armor.dur } : null,
         };
       },
     },
 
     recipes: {
-      /** Add a crafting recipe: { output: [ref, count], inputs: [[ref, count], ...] } */
+      /**
+       * Add a crafting recipe. Shaped (1.3): { output: ref | [ref, count], pattern: 1-3 rows of
+       * 1-3 characters (space = empty), key: { <char>: ref | [refs] } }; the count is 1-64 and at
+       * most the output's stack. Shapeless: { output, inputs: [[ref | [refs], count], ...] }.
+       * A shaped recipe with the same layout and ingredients as an earlier one (the game's, or a
+       * mod loaded before) is added, but the crafting grid always makes the earlier one; the
+       * recipe book can still pick this one and craft it.
+       */
       add(recipe) {
-        pending.lateResolve.push(() => {
-          const out = [resolve(recipe.output[0]), recipe.output[1] | 0 || 1];
-          const inputs = recipe.inputs.map(([r, n]) => [Array.isArray(r) ? { any: r.map(resolve), label: `any of ${r.length}` } : resolve(r), n | 0 || 1]);
-          RECIPES.push({ out, in: inputs, mod: mod.id });
+        // Before 1.3 `pattern` meant nothing: an old mod's recipe with inputs stays shapeless.
+        const isShaped = !!recipe && typeof recipe === 'object' && recipe.pattern !== undefined && !(old && recipe.inputs !== undefined);
+        alive('recipes', isShaped);
+        const where = `recipes[${recipeCount++}]`;
+        if (!recipe || typeof recipe !== 'object') fail(where, 'must be { output, inputs } or { output, pattern, key }');
+        if (isShaped) addShaped(where, recipe);
+        else addShapeless(where, recipe);
+      },
+      /**
+       * Add a furnace recipe (1.3): { input: ref | [refs], output: ref | [ref, count] }. The count is
+       * 1-64 and at most the output's stack. An input that already smelts keeps its result (warned).
+       */
+      addSmelting(s) {
+        alive('smelting', true);
+        const where = `smelting[${smeltCount++}]`;
+        if (!s || typeof s !== 'object') fail(where, 'must be { input, output }');
+        const input = ingredientAt(`${where}.input`, s.input);
+        const [outRef, outN] = outputAt(`${where}.output`, s.output);
+        const count = countAt(`${where}.output`, s.output, outN);
+        late(() => {
+          const ing = input();
+          const out = refAt(`${where}.output`, outRef);
+          intAt(`${where}.output`, count, 1, Math.min(64, stackLimit(out)));
+          const taken = (typeof ing === 'number' ? [ing] : ing.any).find((id) => smeltResult(id));
+          if (taken !== undefined) {
+            console.warn(`[${mod.id}] ${where}: ${nameOfId(taken)} already smelts into ${nameOfId(smeltResult(taken)[0])}; skipped`);
+            return;
+          }
+          SMELTS.push({ in: ing, out: [out, count], mod: mod.id });
         });
+      },
+      /** Make an item burn in a furnace (1.3): { item: ref, seconds: 1-3200 }. An existing fuel keeps its time (warned). */
+      addFuel(f) {
+        alive('fuels', true);
+        const where = `fuels[${fuelCount++}]`;
+        if (!f || typeof f !== 'object') fail(where, 'must be { item, seconds }');
+        const seconds = intAt(`${where}.seconds`, f.seconds, 1, 3200);
+        const item = f.item;
+        late(() => {
+          const id = refAt(`${where}.item`, item);
+          if (FUELS.has(id)) {
+            console.warn(`[${mod.id}] ${where}: ${nameOfId(id)} is already a fuel; skipped`);
+            return;
+          }
+          FUELS.set(id, seconds);
+          onRollback(() => FUELS.delete(id));
+        });
+      },
+    },
+
+    crops: {
+      /**
+       * Register a crop (1.3): { name, stages: 2-8 textures, seed: an item of this mod,
+       * drops: [[ref, min, max = min], ...] (the last stage), youngDrops (the others; default the seed) }.
+       * Each stage is a block: "<key>", "<key>~1", ... Returns stage 0's id; the seed plants it on farmland.
+       */
+      register(key, def = {}) {
+        alive('crops', true);
+        const full = qualify(key), at = `crops.${key}`;
+        defAt(at, def);
+        const stages = def.stages;
+        if (!Array.isArray(stages) || stages.length < 2 || stages.length > 8) fail(`${at}.stages`, 'must be 2 to 8 textures');
+        const stageNames = stages.map((_, i) => (i ? `${full}~${i}` : full));
+        for (const n of stageNames) if (names.has(n)) throw new Error(`${n} is already registered`);
+        const ripe = dropsAt(`${at}.drops`, def.drops, false);
+        const young = def.youngDrops === undefined ? null : dropsAt(`${at}.youngDrops`, def.youngDrops, true);
+        const seedRef = def.seed, name = String(def.name || key);
+        const tiles = stages.map((spec) => texture(spec, full));
+        const ids = [];
+        stageNames.forEach((n, stage) => {
+          const id = allocate('blocks', n, BLOCK_IDS, blockTaken);
+          BLOCKS[id] = defineBlock(name, tiles[stage], tiles[stage], tiles[stage], {
+            shape: 'cross', opaque: false, solid: false, lightOp: 0, hardness: 0, replaceable: false, support: false,
+            sound: 'grass', creative: false, category: 'plants', crop: { key: full, stage, next: null },
+            onRandomTick: growCrop, mod: mod.id, key: n,
+          });
+          names.set(n, id);
+          ids.push(id);
+        });
+        ids.forEach((id, i) => { BLOCKS[id].crop.next = ids[i + 1] ?? null; });
+        late(() => {
+          let seed = null;
+          try { seed = resolve(seedRef); } catch { /* not a name: refused below */ }
+          const it = seed !== null && !isBlockId(seed) ? ITEMS[seed] : null;
+          if (!it || it.mod !== mod.id) fail(`${at}.seed`, 'must be an item of this mod');
+          if (it.plants !== undefined) fail(`${at}.seed`, 'already plants a crop');
+          const rolls = (list) => ({ rolls: list.map(([get, min, max]) => [get(), min, max]) });
+          const ripeDrop = rolls(ripe), youngDrop = young ? rolls(young) : { rolls: [[seed, 1, 1]] };
+          it.plants = ids[0];
+          ids.forEach((id, i) => {
+            BLOCKS[id].item = seed;
+            BLOCKS[id].drop = i === ids.length - 1 ? ripeDrop : youngDrop;
+          });
+        });
+        return ids[0];
       },
     },
 
     worldgen: {
       /** Generate ore veins in stone: { block, veinsPerChunk, minY, maxY, size } */
+      // Rows hold heights for sea level 192. Before 1.3 heights were for the old 128-tall
+      // world and are clamped, then raised by 144; from 1.3 they are real (1-495) and checked.
       addOre(o) {
-        pending.lateResolve.push(() => {
-          EXTRA_ORES.push({
-            block: resolve(o.block),
-            count: Math.max(0, Math.min(64, o.veinsPerChunk ?? 4)),
-            minY: Math.max(1, o.minY ?? 4),
-            maxY: Math.min(127, o.maxY ?? 64),
-            size: Math.max(1, Math.min(32, o.size ?? 5)),
-            mod: mod.id,
+        alive('ores', false);
+        const where = `ores[${oreCount++}]`;
+        if (o === null || o === undefined || (!old && (typeof o !== 'object' || Array.isArray(o)))) fail(where, 'must be an object');
+        if (old) {
+          late(() => {
+            EXTRA_ORES.push({
+              block: resolve(o.block),
+              count: Math.max(0, Math.min(64, o.veinsPerChunk ?? 4)),
+              minY: Math.max(1, o.minY ?? 4) + 144,
+              maxY: Math.min(127, o.maxY ?? 64) + 144,
+              size: Math.max(1, Math.min(32, o.size ?? 5)),
+              mod: mod.id,
+            });
           });
+          return;
+        }
+        const minY = intAt(`${where}.minY`, o.minY ?? 148, 1, 495);
+        const maxY = intAt(`${where}.maxY`, o.maxY ?? 208, 1, 495);
+        if (minY > maxY) fail(`${where}.minY`, `must not be above maxY (${maxY})`);
+        const count = intAt(`${where}.veinsPerChunk`, o.veinsPerChunk ?? 4, 0, 64);
+        const size = intAt(`${where}.size`, o.size ?? 5, 1, 32);
+        const blockRef = o.block;
+        late(() => {
+          const block = refAt(`${where}.block`, blockRef);
+          if (!isBlockId(block) || block === B.AIR) fail(`${where}.block`, 'must be a block');
+          EXTRA_ORES.push({ block, count, minY, maxY, size, mod: mod.id });
         });
       },
     },
@@ -353,6 +655,12 @@ function createApi(mod, base, pending) {
       setTime: (t) => need().setTime(((+t % 1) + 1) % 1),
       isNight: () => need().getTime() > 0.5,
       get seed() { return need().world.seed; },
+      /** Height of every world in blocks (1.3); known before a world loads. */
+      get height() { return WH; },
+      /** The loaded world's sea level (1.3): 192 in Standard worlds. */
+      get seaLevel() { return need().world.sea; },
+      /** Underground biome key at a cell (1.3), one of api.biomes.underground, or null. */
+      underBiome(x, y, z) { return UNDER_KEYS[need().world.terrain.under(fl(x), fl(y), fl(z)) - 1] ?? null; },
       /** Block or item name for an id ("STONE", "mymod:thing"). */
       nameOf: (id) => nameOf(id),
     },
@@ -401,6 +709,51 @@ function createApi(mod, base, pending) {
       wearTool: (n = 1) => need().wearTool(n),
     },
 
+    /**
+     * Achievements (1.3): a mod's own, listed under Mods on the achievement screens while the mod is
+     * loaded, and earned only when the mod grants them (in Survival). `key` in grant and has is this
+     * mod's key or its full id 'mod:key'.
+     */
+    achievements: (() => {
+      const MAX = 100;
+      let count = 0;
+      const isText = (v, max) => typeof v === 'string' && v.trim() !== '' && v.length <= max;
+      // This mod's full id for `key`, or an error: another mod's, the game's or an unknown one.
+      const own = (key) => {
+        const id = typeof key === 'string' && key.startsWith(`${mod.id}:`) ? key : `${mod.id}:${key}`;
+        if (typeof key !== 'string' || achievementById(id)?.mod !== mod.id) fail('achievements', `unknown achievement "${key}"`);
+        return id;
+      };
+      return {
+        /** Add one: { name (1-40 characters), hint (1-80), hidden? (true: '???' until earned) }. Returns 'mod:key'. */
+        register(key, def) {
+          alive('achievements', true);
+          const at = `achievements.${key}`;
+          if (typeof key !== 'string' || !KEY_RE.test(key)) fail(at, 'Invalid key (use lowercase letters, digits and _)');
+          if (achievementById(`${mod.id}:${key}`)) fail(at, 'already registered');
+          if (count >= MAX) fail(at, `a mod can add at most ${MAX}`);
+          if (!def || typeof def !== 'object' || Array.isArray(def)) fail(at, 'must be { name, hint, hidden }');
+          if (!isText(def.name, 40)) fail(`${at}.name`, 'must be text of 1 to 40 characters');
+          if (!isText(def.hint, 80)) fail(`${at}.hint`, 'must be text of 1 to 80 characters');
+          if (def.hidden !== undefined && typeof def.hidden !== 'boolean') fail(`${at}.hidden`, 'must be true or false');
+          const id = registerAchievement({ key, name: def.name, hint: def.hint, hidden: def.hidden === true }, mod.id);
+          count++;
+          return id;
+        },
+        /** Earn one of this mod's in the open world: true if it was earned now (only in Survival, once). Needs a loaded world. */
+        grant(key) { alive('achievements', false); const id = own(key); return need().grantAchievement(id) === true; },
+        /** Has the open world earned one of this mod's? Needs a loaded world. */
+        has(key) { const id = own(key); return need().hasAchievement(id) === true; },
+      };
+    })(),
+
+    /** The biomes (1.3): surface keys as api.world.biome() gives them, and the underground ones. */
+    biomes: {
+      keys: BIOME_LIST,
+      underground: UNDER_LIST,
+      info: biomeInfo,
+    },
+
     ui: {
       /** Show a short message above the hotbar. */
       toast: (text) => need().toast(String(text)),
@@ -417,10 +770,16 @@ function createApi(mod, base, pending) {
       /**
        * Listen for a game event. Events: 'ready' (world loaded), 'tick' ({ dt }),
        * 'blockBroken' ({ x, y, z, id }), 'blockPlaced' ({ x, y, z, id }),
-       * 'useItem' ({ item, count, hit, preventDefault }) and
-       * 'chunkGenerated' ({ cx, cz, x0, z0, getBlock, setBlock, topY, biome, random }).
+       * 'useItem' ({ item, count, hit, preventDefault }),
+       * 'chunkGenerated' ({ cx, cz, x0, z0, height, seaLevel, getBlock, setBlock, topY, biome, random })
+       * (height and seaLevel from 1.3), and from 1.3 'craft' ({ id, count }: a crafting result taken),
+       * 'smelt' ({ id, count }: items taken from a furnace's output), both sent once the items have
+       * reached the cursor or the inventory, and 'bucketFilled'
+       * ({ x, y, z, id, item }: a bucket scooped the source at x, y, z; id is the fluid's block, item
+       * the filled bucket). Scooping never sends blockBroken. All are sent in any game mode.
        */
       on(event, fn) {
+        alive('events', false);
         if (!listeners.has(event)) listeners.set(event, []);
         listeners.get(event).push({ modId: mod.id, fn });
       },
@@ -446,6 +805,16 @@ function resolve(ref) {
 }
 
 const biomeKey = (b) => BIOME_KEYS[b] || 'plains';
+const BIOME_LIST = Object.freeze([...BIOME_KEYS]);
+const UNDER_LIST = Object.freeze([...UNDER_KEYS]);
+/** { key, name, id, underground, precipitation, spawnable } for a surface key, { key, name, id, underground } for an underground one, else null. */
+function biomeInfo(key) {
+  if (typeof key !== 'string') return null;
+  let id = BIOME_KEYS.indexOf(key);
+  if (id >= 0) return { key, name: BIOME_NAMES[id], id, underground: false, precipitation: BIOMES[id].precip, spawnable: BIOMES[id].spawnable };
+  id = UNDER_KEYS.indexOf(key) + 1;
+  return id > 0 ? { key, name: UNDER_NAMES[id], id, underground: true } : null;
+}
 function nameOf(id) {
   for (const [k, v] of names) if (v === id) return k;
   for (const k in B) if (B[k] === id) return k;
@@ -457,6 +826,12 @@ export { biomeKey };
 // Undo everything a mod registered (used when its loading fails part-way).
 // Its ids stay reserved so a later fixed version gets the same ones.
 function rollback(modId) {
+  // The mod's own undo steps first, newest first.
+  const undo = undoers.get(modId) || [];
+  undoers.delete(modId);
+  for (let i = undo.length - 1; i >= 0; i--) {
+    try { undo[i](); } catch (e) { console.error(`[${modId}] rollback step failed:`, e); }
+  }
   for (const [key, id] of names) {
     if (!key.startsWith(`${modId}:`)) continue;
     if (isBlockId(id)) BLOCKS[id] = BLOCKS[B.AIR];
@@ -464,7 +839,7 @@ function rollback(modId) {
     names.delete(key);
     for (let i = CREATIVE_ITEMS.length - 1; i >= 0; i--) if (CREATIVE_ITEMS[i] === id) CREATIVE_ITEMS.splice(i, 1);
   }
-  for (const list of [RECIPES, EXTRA_ORES]) {
+  for (const list of [RECIPES, SMELTS, EXTRA_ORES]) {
     for (let i = list.length - 1; i >= 0; i--) if (list[i].mod === modId) list.splice(i, 1);
   }
   for (const list of listeners.values()) {
@@ -485,11 +860,28 @@ export function emit(event, payload) {
   }
 }
 
+// Sent by emitSoon, in order, once the click or step that queued them has finished.
+const soon = [];
+function flushSoon() { for (const [event, payload] of soon.splice(0)) emit(event, payload); }
+/**
+ * Send an event once the current click or step has finished (a microtask later), each queued
+ * event once and in order. The game sends `craft` and `smelt` this way: a take is reported after
+ * the items have landed in the cursor or the inventory.
+ */
+export function emitSoon(event, payload) {
+  if (!soon.length) queueMicrotask(flushSoon);
+  soon.push([event, payload]);
+}
+
 function applyContent(api, content) {
   for (const [key, def] of Object.entries(content.blocks || {})) api.blocks.register(key, def);
   for (const [key, def] of Object.entries(content.items || {})) api.items.register(key, def);
   for (const r of content.recipes || []) api.recipes.add(r);
+  for (const s of content.smelting || []) api.recipes.addSmelting(s);
+  for (const f of content.fuels || []) api.recipes.addFuel(f);
   for (const o of content.ores || []) api.worldgen.addOre(o);
+  for (const [key, def] of Object.entries(content.crops || {})) api.crops.register(key, def);
+  for (const [key, def] of Object.entries(content.achievements || {})) api.achievements.register(key, def);
 }
 
 /**
@@ -503,8 +895,9 @@ export async function loadMods(mods) {
     const record = { id: m.id, name: m.name || m.id, version: m.version, ok: true, error: null };
     loadedMods.push(record);
     const before = { tasks: pending.length, late: pending.lateResolve.length };
+    const life = { loaded: false, dead: false };
     try {
-      const api = createApi(m, m.base, pending);
+      const api = createApi(m, m.base, pending, life);
       const ep = m.entrypoints || {};
       if (ep.content) {
         const res = await fetch(new URL(ep.content, m.base));
@@ -520,8 +913,11 @@ export async function loadMods(mods) {
       // Run this mod's late steps now so errors are attributed to it.
       for (const fn of pending.lateResolve.slice(before.late)) fn();
       await Promise.all(pending.slice(before.tasks));
+      undoers.delete(m.id); // loaded: nothing left to undo
+      life.loaded = true;
       console.log(`Loaded mod ${m.id} ${m.version}`);
     } catch (e) {
+      life.dead = true; // what it still holds of its api registers nothing more
       record.ok = false;
       record.error = e.message || String(e);
       pending.lateResolve.length = before.late; // drop its queued steps

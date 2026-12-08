@@ -37,6 +37,17 @@ function parseLaunchArgs(argv) {
   };
 }
 
+// The mod API range a mod folder's blockhaven.mod.json declares, or null. Launchers 0.5 and
+// 0.6 leave it out of the manifest, so the game reads it from the mod itself.
+function readModApi(dir) {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(dir, 'blockhaven.mod.json'), 'utf8')).modApi;
+    return typeof v === 'string' && v.length <= 64 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 // Read the launcher's resolved mod list. Only folder mods are loaded (the
 // launcher unpacks .bhmod archives before launch).
 function readModsManifest(file) {
@@ -56,7 +67,7 @@ function readModsManifest(file) {
     const dir = m.path && path.resolve(m.path);
     if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) { errors.push(`Mod ${m.id}: folder not found (${m.path})`); continue; }
     seen.add(m.id);
-    mods.push({ id: m.id, name: String(m.name || m.id), version: String(m.version || '0.0.0'), dir, entrypoints: m.entrypoints && typeof m.entrypoints === 'object' ? m.entrypoints : {} });
+    mods.push({ id: m.id, name: String(m.name || m.id), version: String(m.version || '0.0.0'), dir, entrypoints: m.entrypoints && typeof m.entrypoints === 'object' ? m.entrypoints : {}, modApi: readModApi(dir) });
   }
   return { mods, errors };
 }

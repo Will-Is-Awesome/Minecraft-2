@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { generateColumn, oreY, scaleY } from '../../src/gen.js';
 import { runJob, WorkerPool } from '../../src/workers.js';
 import { Terrain, snowLine } from '../../src/terrain.js';
@@ -81,6 +82,19 @@ test('scaleY and oreY', () => {
   assert.equal(oreY(10, 96), 77);
 });
 
+// Mod ore rows hold heights for sea level 192 (mod API 1.3); a mod written for an older API
+// has 144 added to its heights when it registers. These hashes were taken before that change,
+// from the old heights 4..40, so older mods' ores stay exactly where they were.
+// Column (0, 0) of seed 7 has no stone in the band; (3, 3) holds 15 ore blocks.
+test('mod ore heights keep their place', () => {
+  const ores = [{ block: 200, count: 8, minY: 148, maxY: 184, size: 5 }];
+  for (const [cx, cz, want, n] of [[0, 0, '41510fce0fea2ceed2e372b17515e3fd0f206fbc', 0], [3, 3, 'a1b6495cabd661f731c3abe8f4b8613d1ec407fb', 15]]) {
+    const c = gen(cx, cz, STD, ores, 7);
+    assert.equal(c.cells.filter((v) => v === 200).length, n, `${cx},${cz} ore blocks`);
+    assert.equal(createHash('sha1').update(Buffer.from(c.cells.buffer)).digest('hex'), want, `${cx},${cz}`);
+  }
+});
+
 test('generation is deterministic, and the column shape is as documented', () => {
   const a = generateColumn(SEED, 3, -2, [], STD), b = generateColumn(SEED, 3, -2, [], STD);
   sameColumn(a, b, 'twice');
@@ -94,7 +108,7 @@ test('generation is deterministic, and the column shape is as documented', () =>
 
 test('runJob and the pool\'s inline path give the same column as generateColumn', async () => {
   const settings = custom({ caveDensity: 1.5 });
-  const init = { seed: SEED, extraOres: [{ block: 200, count: 8, minY: 10, maxY: 40, size: 5 }], settings };
+  const init = { seed: SEED, extraOres: [{ block: 200, count: 8, minY: 154, maxY: 184, size: 5 }], settings };
   const want = generateColumn(SEED, -5, 7, init.extraOres, settings);
   const r = runJob(init, { type: 'gen', cx: -5, cz: 7 }).reply;
   sameColumn({ ...r, blocks: ColumnStore.fromTransfer(r.blocks) }, want, 'runJob');
@@ -247,7 +261,7 @@ test('ore is as common along chunk lines as inside chunks (veins turn back at th
 });
 
 test('oreRichness 0 also removes mod ores', () => {
-  const ore = [{ block: 200, count: 8, minY: 10, maxY: 40, size: 5 }];
+  const ore = [{ block: 200, count: 8, minY: 154, maxY: 184, size: 5 }];
   let on = 0, off = 0;
   for (let cx = 0; cx < 4; cx++) {
     on += count([gen(AX + cx, AZ, custom({}), ore)], 200);
@@ -258,9 +272,9 @@ test('oreRichness 0 also removes mod ores', () => {
 });
 
 test('mod ores stay inside their scaled band', () => {
-  const ore = [{ block: 200, count: 8, minY: 10, maxY: 40, size: 5 }];
+  const ore = [{ block: 200, count: 8, minY: 154, maxY: 184, size: 5 }];
   for (const sea of [192, 96]) {
-    const lo = oreY(10, sea), hi = oreY(40, sea);
+    const lo = scaleY(154, sea), hi = scaleY(184, sea);
     let found = 0;
     for (let cx = 0; cx < 4; cx++) {
       const c = gen(AX + cx, AZ, sea === 192 ? STD : custom({ sea }), ore);
@@ -353,7 +367,7 @@ test('gold above its normal band lies only under Badlands columns, also across c
 });
 
 test('mod ores do not move the vanilla ores', () => {
-  const ores = [{ block: 200, count: 30, minY: -140, maxY: 200, size: 8 }];
+  const ores = [{ block: 200, count: 30, minY: 4, maxY: 344, size: 8 }];
   for (const [cx, cz] of [[AX, AZ], [AX + 3, AZ - 2], [-40, 17]]) {
     const plain = gen(cx, cz), modded = gen(cx, cz, STD, ores);
     let mod = 0;
@@ -574,7 +588,7 @@ test('land is the ground under sky islands and the surface everywhere else', () 
 });
 
 test('a column generated in the worker equals the same column generated inline', async () => {
-  const ores = [{ block: 200, count: 30, minY: 4, maxY: 40, size: 4 }];
+  const ores = [{ block: 200, count: 30, minY: 148, maxY: 184, size: 4 }];
   const settings = custom({ sea: 150, heightScale: 1.4 });
   const url = new URL('../../src/jobs-worker.js', import.meta.url).href;
   const shim = `

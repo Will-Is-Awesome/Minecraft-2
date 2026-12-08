@@ -53,6 +53,23 @@ Snapshot 5 (`2.5.0-snapshot.5`) brings farming, armor, doors and buckets. Hoes (
 
 Snapshot 6 (`2.5.0-snapshot.6`) brings achievements: 50 of them in six groups (Getting Started, Mining and Smelting, Exploring, Building, Farming and Cooking, Survival), earned by breaking and placing blocks, crafting, taking things out of a furnace, harvesting ripe crops, wearing armor, defeating creatures, visiting biomes, climbing high or going deep, and travelling a long way. Three are hidden until you earn them. They are earned per world and only in Survival; what a world earned stays earned if you switch it to Creative, and items you took in Creative count once you are back in Survival. Each one shows a toast at the top of the screen with a short chime. Press J, or choose **Achievements** in the pause menu, to see this world's progress and the hints for the rest; one earned in another world is tagged "earned elsewhere". The title screen's **Achievements** shows the installation's record: everything earned in any world, with the world and the date it was first earned, and the total. The record survives deleting a world. The desktop app keeps it in `achievements.json` in its data folder; a browser keeps it in its storage. Worlds from snapshots 1 to 5 open, and what they carry and wear counts when they are first opened. Five fixes from the snapshot 5 review: a ladder is climbed only from its own column, sneaking on a ladder at floor level no longer slides you off an edge, a fuel whose container is not a real item burns without leaving a bad item behind, a bucket press that does nothing is not spent, and a hoe tills through a mod's plants. The mod API is still 1.2; achievements for mods arrive with API 1.3.
 
+Snapshot 7 (`2.5.0-snapshot.7`) brings mod API 1.3, so mods can now add:
+- shaped crafting recipes, which match anywhere in the grid and mirrored, like the game's own
+- smelting recipes and fuels
+- slabs and stairs, drawn with the mod's own textures. Two halves of a mod slab join into a full block only when the slab names one, and only with the same kind of slab
+- armor that protects and wears exactly like the game's
+- hoes
+- crops that grow by the game's rules: on farmland, in light 9, faster when wet
+- achievements of their own
+- facts about the world (its height and sea level, the biomes and the underground biome at a spot)
+- the new `craft`, `smelt` and `bucketFilled` events, which fire when you take a crafted or smelted result and when you scoop with a bucket
+
+Achievements for mods are here: a mod's achievements are listed under "Mods" on both Achievements screens and counted in the total while the mod is loaded. They are earned only in Survival, go into the installation's record like the game's own, and are removed if the mod fails to load. A mod's armor and crops do not count for the game's own achievements. In a Flat, Single Biome or Custom world some achievements cannot be earned (a Flat world has no caves, ores or other biomes; a Custom world may have ores, caves, trees or sky islands turned off). They stay listed, and can still be earned in another world.
+
+Older mods load unchanged, with their old meanings. A mod written before 1.3, or one that does not say, keeps its tool tiers (3 and above is skyglass), its ore heights for the old world (144 is added) and its old leniency. If one of its recipes names no real block or item, that recipe is left out with a warning, and the mod still loads. A 1.3 mod gets strict checks: a wrong type or range is an error that names the mod and the field. All 16 Haven Unbound mods load unchanged. A mod that smelts something the game already smelts, or adds a fuel that is already one, has that entry skipped with a warning. When a mod's shaped recipe has the same layout as an earlier one, the earlier one wins in the grid, and the recipe book can still pick the mod's. So five Haven Unbound recipes are made from the recipe book: Compact Blocks' coal block, Forgewright's copper and bronze axes, and Timberwright's birch and pine planks. Laid out by hand, they make the earlier recipe's result.
+
+Three fixes from the snapshot 6 review: J opens Achievements from the pause menu's main panel too, an earned date that is out of range is left out instead of showing "Invalid Date", and the installation's record is written after the world has saved, so a world whose save failed never sees its own achievement as "earned elsewhere". One more fix: the recipe book used to put item names into the page as markup, so a mod item named with an image tag and a script could run that script. Mod names (of mods, blocks, items and achievements) are now always shown as text. Worlds from snapshots 1 to 6 open.
+
 ## Mods
 
 Since 2.2.0 the desktop game loads mods (mod API **1.0**). Mods can add blocks (with PNG or colour textures, light, tools and drops), items (food and tools), crafting recipes and ore veins. They can do this with a JSON file, with JavaScript, or both. Scripted mods also get events (`ready`, `tick`, `blockBroken`, `blockPlaced`). Mod blocks and items keep stable ids per installation, so saves survive mod changes.
@@ -67,6 +84,21 @@ Game 2.4.0 adds mod API **1.2**, with much more room for mods:
 - **Items:** ids 1024–16383 first, then 65536 and up, with no practical limit.
 - **Textures:** a 4,096-tile atlas, with about 4,000 tiles for mods (was 144).
 - `api.isBlock(id)` says whether a numeric id is a block. Use it instead of checking `id < 256`.
+
+Game 2.5.0 adds mod API **1.3** (from `2.5.0-snapshot.7`):
+- **Recipes:** `api.recipes.add({ output, pattern, key })` for shaped recipes (the old `{ output, inputs }` form stays shapeless), `api.recipes.addSmelting({ input, output })` and `api.recipes.addFuel({ item, seconds })`. An output count above the item's stack limit is an error, not capped down: in a shaped recipe, in a smelting recipe, and in a 1.3 mod's shapeless recipe (whose counts must be whole numbers from 1 to 64).
+- **Blocks:** `shape: 'slab'` (with `full`, the block two halves make) and `shape: 'stairs'`. Their other forms are `mod:key~top` and `mod:key~e`, `~s`, `~w`. `gravity` is refused on slabs and stairs.
+- **Items:** `armor: { slot, points, durability }`, and `hoe` as a tool type.
+- **Crops:** `api.crops.register(key, { name, stages, seed, drops, youngDrops })`.
+- **Achievements:** `api.achievements.register(key, { name, hint, hidden })`, `grant(key)` and `has(key)`, for the mod's own achievements only.
+- **World:** `api.world.height`, `api.world.seaLevel` and `api.world.underBiome(x, y, z)`; `api.biomes.keys`, `api.biomes.underground` and `api.biomes.info(key)`.
+- **Events:** `craft` and `smelt` (`{ id, count }`, sent once the items have reached the cursor or the inventory), `bucketFilled` (`{ x, y, z, id, item }`), and `height` and `seaLevel` on the `chunkGenerated` payload.
+- **content.json:** shaped `recipes`, `smelting`, `fuels`, `crops` and `achievements`.
+- **Checks:** a 1.3 ore's `block` must be a block. The members new in 1.3 (shaped recipes, smelting, fuels, crops, registering achievements) must be called while the mod loads, not from `ready` or later. A mod that fails to load has its `api` stop working: registering anything through it is an error.
+- A mod says which API it was written for with `modApi` in its `blockhaven.mod.json`; the desktop game reads it from the mod's folder. Before 1.3 (or no range), tiers and ore heights keep their old meanings. For a 1.3 mod, tiers are 1–7 as written and ore heights are real heights from 1 to 495, written for sea level 192 and moved with a Custom world's sea level like the game's own ores.
+- In 2.5 the game's own blocks and textures take more room, so mods get block ids 64–255, then 24576 and up (about 41,000 in all), and about 3,000 textures.
+
+The reference for every 1.3 member, with examples and what changed from 1.2, is in the Modding Support repo's `docs/api.md` and `docs/versions.md`.
 
 The 16-mod [Haven Unbound](https://github.com/Will-Is-Awesome/Blockhaven-Modpacks) pack, from [Blockhaven-Mods](https://github.com/Will-Is-Awesome/Blockhaven-Mods), is built on it.
 
@@ -127,7 +159,7 @@ New worlds start you on dry ground, never on a sky island. If there is no land n
 - 36-slot inventory with stacking, a 2×2 crafting grid and a recipe book of the recipes you have discovered; a crafting table for 3×3 recipes, a furnace that smelts with any fuel and chests that keep their contents: tools in seven tiers, smelted metals, torches, glass, bricks, cooked food and more
 - Tools wear out; eat by holding right-click
 - Keep-inventory on death
-- 50 achievements in six groups, earned per world in Survival, with a toast and a chime, a screen in the pause menu (J) and the installation's record on the title screen
+- 50 achievements in six groups, earned per world in Survival, with a toast and a chime, a screen in the pause menu (J) and the installation's record on the title screen; a loaded mod's achievements are listed under "Mods" and counted in the total
 
 **Creatures**
 - Bramblebuck: a passive antlered grazer that wanders, flees when hit and drops venison and hide
@@ -210,3 +242,6 @@ Default keys; all except the mouse, 1–9 and Esc can be changed in Settings →
 | `desktop/launcher-release.mjs` | Publishes desktop builds as launcher versions (`releases/`) |
 | `releases/` | The launcher's version list (builds are on GitHub Releases) |
 | `desktop/build.mjs` | Packages the desktop app for each platform |
+| `tests/unit/` | Unit tests (`npm test`) |
+| `tests/e2e/` | Browser tests, one file per area (`npm run test:e2e`); `tests/e2e/modapi.mjs` checks mod API 1.3 end to end with the test mods |
+| `tests/mods/` | Test mods: `api13` uses every 1.3 feature, `api12` is written the old way, `api13_broken` fails at its last step |

@@ -48,7 +48,8 @@ console.log(`game ${VERSION}, mod API ${API}: ${order.length}/${Object.keys(man)
 check('load set is not empty', order.length > 0);
 
 const hostFor = (base) => ({
-  mods: order.map((id) => ({ id, name: man[id].name, version: man[id].version, base: `${base}_mods/${id}/`, entrypoints: man[id].entrypoints })),
+  // As the desktop game passes them: modApi read from each mod's blockhaven.mod.json.
+  mods: order.map((id) => ({ id, name: man[id].name, version: man[id].version, modApi: man[id].modApi, base: `${base}_mods/${id}/`, entrypoints: man[id].entrypoints })),
   playerName: 'Tester',
   gameVersion: VERSION,
 });
@@ -119,6 +120,13 @@ try {
     return bad;
   }, blockIds);
   check(`all ${blockIds.length} mod blocks can be placed and read back`, notPlaced.length === 0, notPlaced.slice(0, 5).join(', '));
+
+  // ---------- Mod API 1.3: older mods keep their ore heights (section 7) ----------
+  // Every published mod predates 1.3, so its heights (for the old 128-tall world) are raised by 144.
+  const wantOres = order.flatMap((id) => (contentOf(id)?.ores || []).map((o) => ({ mod: id, minY: Math.max(1, o.minY ?? 4) + 144, maxY: Math.min(127, o.maxY ?? 64) + 144 })));
+  const gotOres = await g.page.evaluate(async () => (await import('/src/world.js')).EXTRA_ORES.map(({ mod, minY, maxY }) => ({ mod, minY, maxY })));
+  check(`with every mod loaded, mod ores sit where they did (${gotOres.length} rows)`, gotOres.length === 9 && gotOres.every((o) => o.minY >= 145 && o.maxY <= 271)
+    && JSON.stringify(gotOres) === JSON.stringify(wantOres), JSON.stringify(gotOres));
 
   // ---------- Mod recipes and the crafting grids (section 4) ----------
   // Every mod recipe is shapeless. Laid out in a 3×3 grid it is matched by matchGrid, or (when an
@@ -278,7 +286,7 @@ try {
     new Set(kitchen.ids).size === 4 && kitchen.ids.every((i) => typeof i === 'number') && kitchen.names.every(Boolean), JSON.stringify(kitchen));
 
   // ---------- Achievements with every mod loaded (section 6) ----------
-  check('window.blockhaven.modApi is still 1.2.0', await g.page.evaluate(() => window.blockhaven.modApi) === '1.2.0');
+  check('window.blockhaven.modApi is 1.3.0', await g.page.evaluate(() => window.blockhaven.modApi) === '1.3.0');
   // A vanilla hoe tills through the first cross-shaped mod plant set on grass.
   const s6 = await g.page.evaluate(async () => {
     const { B, BLOCKS } = await import('/src/blocks.js');
@@ -310,7 +318,7 @@ try {
     return { earned: g.achievements.tracker.has('first_timber'), toast: !el.hidden && el.querySelector('b').textContent };
   });
   check('with every mod loaded, breaking a log earns First Timber with its toast', timber.earned && timber.toast === 'First Timber', JSON.stringify(timber));
-  // The in-world screen lists the game's 50 and no Mods heading (no mod adds achievements before API 1.3).
+  // The in-world screen lists the game's 50 and no Mods heading (none of the 16 adds achievements).
   const panel = await g.page.evaluate(() => {
     document.getElementById('menu').hidden = false;
     document.getElementById('open-achievements').click();
@@ -327,10 +335,15 @@ try {
   fs.mkdirSync(path.join(dir, 'probe'));
   fs.writeFileSync(path.join(dir, 'probe', 'main.js'),
     `export default function (api) {
-  window.__probe = { fromChunk: new Set(), at: (x, z) => api.world.biome(x, z), events: [], apiKeys: Object.keys(api), toast: (t) => api.ui.toast(t) };
-  api.events.on('chunkGenerated', (c) => window.__probe.fromChunk.add(c.biome(c.x0 + 8, c.z0 + 8)));
+  window.__probe = { fromChunk: new Set(), at: (x, z) => api.world.biome(x, z), events: [], apiKeys: Object.keys(api), toast: (t) => api.ui.toast(t), facts: new Set() };
+  api.events.on('chunkGenerated', (c) => { window.__probe.fromChunk.add(c.biome(c.x0 + 8, c.z0 + 8)); window.__probe.facts.add(c.height + ',' + c.seaLevel); });
+  // No modApi: an older mod, so tier 3 is skyglass (6).
+  window.__probe.pick = api.items.register('pick', { name: 'Probe Pick', texture: '#778899', tool: { type: 'pickaxe', tier: 3 } });
   api.events.on('blockPlaced', (e) => window.__probe.events.push(['placed', e.x, e.y, e.z, e.id]));
   api.events.on('blockBroken', (e) => window.__probe.events.push(['broken', e.x, e.y, e.z, e.id]));
+  api.events.on('craft', (e) => window.__probe.events.push(['craft', e.id, e.count]));
+  api.events.on('smelt', (e) => window.__probe.events.push(['smelt', e.id, e.count]));
+  api.events.on('bucketFilled', (e) => window.__probe.events.push(['filled', e.x, e.y, e.z, e.id, e.item]));
   // An old-style bulk recipe: twelve items, more than a 3×3 grid holds.
   api.recipes.add({ output: ['cave_crystal', 1], inputs: [['dirt', 10], ['stone', 2]] });
 }\n`);
@@ -348,6 +361,12 @@ try {
       });
       check(`Single Biome ${key}: api.world.biome at the spawn is '${key}'`, r.at === key, r.at);
       check(`Single Biome ${key}: chunkGenerated sees only '${key}'`, r.chunks.length > 0 && r.chunks.every((k) => k === key), r.chunks.join(','));
+      const f = await pg.page.evaluate(async () => {
+        const { ITEMS } = await import('/src/items.js');
+        return { tier: ITEMS[window.__probe.pick].tool.tier, facts: [...window.__probe.facts], sea: window.game.world.sea };
+      });
+      check(`Single Biome ${key}: an older mod's tier 3 pickaxe has tier 6, and chunkGenerated gets height 512 and the sea level`,
+        f.tier === 6 && f.facts.length === 1 && f.facts[0] === `512,${f.sea}`, JSON.stringify(f));
       if (key === 'desert') {
         // The probe's bulk recipe: locked in the inventory's book, crafted from the table's book.
         const page = pg.page;
@@ -368,14 +387,40 @@ try {
           return { locked, id: B.CAVE_CRYSTAL, dirt: B.DIRT, stone: B.STONE };
         });
         await page.waitForFunction(() => window.game.ui.screen === 'table', null, { timeout: 10000 });
+        await page.evaluate(() => { window.__probe.events.length = 0; });
         await page.click(`#bs-recipes .recipe[data-out="${c.id}"]`);
         const got = await page.evaluate((c) => [c.id, c.dirt, c.stone].map((id) => window.game.inv.countOf(id)), c);
         check('a bulk mod recipe (12 items) is locked in the inventory and crafts from the table\'s book',
           c.locked && JSON.stringify(got) === JSON.stringify([1, 0, 0]), JSON.stringify({ locked: c.locked, got }));
-        // Buckets and mod events: pouring a source sends blockPlaced (as placing water from the
-        // palette does); scooping sends nothing (no fluid is ever broken as a block).
+        const crafts = await page.evaluate(() => window.__probe.events.map((e) => e.join()));
+        check('crafting it sends mods one craft event with the output and count 1', JSON.stringify(crafts) === JSON.stringify([['craft', c.id, 1].join()]), JSON.stringify(crafts));
         await page.keyboard.press('KeyE');
         await page.waitForFunction(() => window.game.ui.screen === null, null, { timeout: 10000 });
+        // Taking 3 ingots out of a furnace sends one smelt event with count 3. In Creative: the
+        // event is sent in any mode, and no achievement toast is left up for the check further down.
+        const fz = await page.evaluate(async () => {
+          const { B } = await import('/src/blocks.js');
+          const { I } = await import('/src/items.js');
+          const { world, player, inv } = window.game;
+          inv.slots.fill(null);
+          player.mode = 'creative';
+          const p = [Math.floor(player.pos[0]) - 1, Math.floor(player.pos[1]), Math.floor(player.pos[2])];
+          world.setBlock(...p, B.FURNACE);
+          world.dataAt(...p).output = { id: I.IRON_INGOT, count: 3 };
+          window.__probe.events.length = 0;
+          window.game.openBlock(...p);
+          return { ingot: I.IRON_INGOT };
+        });
+        await page.waitForFunction(() => window.game.ui.screen === 'furnace', null, { timeout: 10000 });
+        await page.click('#fu-out .slot');
+        const smelts = await page.evaluate(() => window.__probe.events.map((e) => e.join()));
+        check('taking 3 ingots from a furnace sends mods one smelt event with count 3', JSON.stringify(smelts) === JSON.stringify([['smelt', fz.ingot, 3].join()]), JSON.stringify(smelts));
+        await page.click('#bs-inv .slot:nth-child(1)');
+        // Buckets and mod events: pouring a source sends blockPlaced (as placing water from the
+        // palette does); scooping sends bucketFilled, never blockBroken (no fluid is ever broken as a block).
+        await page.keyboard.press('KeyE');
+        await page.waitForFunction(() => window.game.ui.screen === null, null, { timeout: 10000 });
+        await page.evaluate(() => { window.game.player.mode = 'survival'; });
         const bk = await page.evaluate(async () => {
           const { B } = await import('/src/blocks.js');
           const { I } = await import('/src/items.js');
@@ -399,19 +444,21 @@ try {
             player.yaw = Math.atan2(-dd[0], -dd[2]); player.pitch = Math.asin(dd[1] / Math.hypot(...dd));
             ev.length = 0;
             const scooped = window.game.useHeld({ hit: q, normal: [0, 1, 0], id: B.STONE, point: [q[0] + 0.5, q[1] + 1, q[2] + 0.5] });
-            out[fluid === B.WATER ? 'water' : 'lava'] = { poured, placedEvents, want: [['placed', q[0], q[1] + 1, q[2], fluid].join()], scooped, scoopEvents: ev.length, back: inv.slots[sel]?.id === full };
+            out[fluid === B.WATER ? 'water' : 'lava'] = { poured, placedEvents, want: [['placed', q[0], q[1] + 1, q[2], fluid].join()], scooped, back: inv.slots[sel]?.id === full,
+              scoopEvents: ev.map((x) => x.join()), wantScoop: [['filled', q[0], q[1] + 1, q[2], fluid, full].join()] };
           }
           player.flying = false;
           return out;
         });
         for (const k of ['water', 'lava']) {
           const r = bk[k];
-          check(`pouring ${k} from a bucket sends mods one blockPlaced for the source; scooping it back sends nothing`,
-            r.poured && JSON.stringify(r.placedEvents) === JSON.stringify(r.want) && r.scooped && r.back && r.scoopEvents === 0, JSON.stringify(r));
+          check(`pouring ${k} from a bucket sends mods one blockPlaced for the source; scooping it back sends one bucketFilled and no blockBroken`,
+            r.poured && JSON.stringify(r.placedEvents) === JSON.stringify(r.want) && r.scooped && r.back && JSON.stringify(r.scoopEvents) === JSON.stringify(r.wantScoop), JSON.stringify(r));
         }
-        // Achievements: the mod's api has no achievements key, and a mod's own toast still shows
+        // Achievements: the mod's api has the 1.3 sections, and a mod's own toast still shows
         // in #block-name while an achievement toast is up.
-        check('a mod\'s api has no achievements key', await page.evaluate(() => Array.isArray(window.__probe.apiKeys) && !window.__probe.apiKeys.includes('achievements')),
+        check('a mod\'s api has achievements, biomes and crops', await page.evaluate(() => Array.isArray(window.__probe.apiKeys)
+          && ['achievements', 'biomes', 'crops'].every((k) => window.__probe.apiKeys.includes(k))),
           await page.evaluate(() => window.__probe.apiKeys.join(',')));
         const both = await page.evaluate(async () => {
           const { B } = await import('/src/blocks.js');

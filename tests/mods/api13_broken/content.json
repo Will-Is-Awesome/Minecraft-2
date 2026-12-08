@@ -1,0 +1,20 @@
+{
+  "blocks": {
+    "half": { "name": "Broken Half", "shape": "slab", "texture": "#552222" }
+  },
+  "items": {
+    "thing": { "name": "Broken Thing", "texture": "#662222" },
+    "seed": { "name": "Broken Seed", "texture": "#223322" }
+  },
+  "recipes": [
+    { "output": "api13_broken:thing", "pattern": ["DD"], "key": { "D": "DIRT" } }
+  ],
+  "smelting": [{ "input": "ASH", "output": "api13_broken:thing" }],
+  "fuels": [{ "item": "api13_broken:thing", "seconds": 5 }],
+  "crops": {
+    "weed": { "name": "Broken Weed", "stages": ["#224422", "#336633"], "seed": "api13_broken:seed", "drops": [["api13_broken:thing", 1, 1]] }
+  },
+  "achievements": {
+    "broke": { "name": "Broken", "hint": "Never earned." }
+  }
+}

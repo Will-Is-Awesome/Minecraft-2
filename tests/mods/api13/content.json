@@ -1,0 +1,37 @@
+{
+  "blocks": {
+    "pearl_brick": { "name": "<b>Pearl</b> Brick", "texture": "#e8e4f0", "hardness": 2, "tool": "pickaxe", "tier": 3 },
+    "pearl_step": { "name": "Pearl Step", "shape": "slab", "texture": "#e8e4f0", "hardness": 2, "full": "api13:pearl_brick" },
+    "pearl_stairs": { "name": "Pearl Stairs", "shape": "stairs", "texture": "#dcd6e8", "hardness": 2 },
+    "pearl_ore": { "name": "Pearl Ore", "textures": { "all": "#8a8a92" }, "hardness": 3, "tool": "pickaxe", "tier": 3, "drops": "api13:pearl" }
+  },
+  "items": {
+    "pearl": { "name": "Pearl <img src=x onerror=\"window.__xss=1\">", "texture": "#f4f0fa" },
+    "pearl_dust": { "name": "Dust <img src=x onerror=\"window.__xss=1\">", "texture": "#f0ecf6" },
+    "reed_seed": { "name": "Tidereed Seeds", "texture": "#3f6a3a" },
+    "reed_fibre": { "name": "Reed Fibre", "texture": "#b8c48a" },
+    "pearl_helm": { "name": "Pearl Helm", "texture": "#ece8f6", "armor": { "slot": "helmet", "points": 2, "durability": 80 } },
+    "pearl_hoe": { "name": "Pearl Hoe", "texture": "#d8d2e6", "tool": { "type": "hoe", "tier": 3, "durability": 150 } }
+  },
+  "recipes": [
+    { "output": ["api13:pearl_brick", 4], "pattern": ["PP", "PP"], "key": { "P": "api13:pearl" } },
+    { "output": "api13:pearl_hoe", "pattern": ["PP", " S", " S"], "key": { "P": "api13:pearl", "S": "STICK" } },
+    { "output": ["api13:pearl_step", 6], "inputs": [["api13:pearl_brick", 3]] },
+    { "output": ["api13:pearl_dust", 2], "inputs": [["api13:pearl", 1]] }
+  ],
+  "smelting": [{ "input": "GRAVEL", "output": "api13:pearl" }],
+  "fuels": [{ "item": "api13:reed_fibre", "seconds": 16 }],
+  "ores": [{ "block": "api13:pearl_ore", "veinsPerChunk": 8, "minY": 150, "maxY": 190, "size": 5 }],
+  "crops": {
+    "tidereed": {
+      "name": "Tidereed",
+      "stages": ["#2f5a2c", "#4a7a3a", "#8aa858"],
+      "seed": "api13:reed_seed",
+      "drops": [["api13:reed_fibre", 1, 2], ["api13:reed_seed", 1, 2]]
+    }
+  },
+  "achievements": {
+    "first_pearl": { "name": "<i>Pearl</i> Diver", "hint": "Take a Pearl out of a furnace." },
+    "reed_baron": { "name": "Reed Baron", "hint": "Grow a field of Tidereed.", "hidden": true }
+  }
+}

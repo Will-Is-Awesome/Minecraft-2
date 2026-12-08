@@ -46,7 +46,7 @@ ipcMain.on('blockhaven:host-info', (event) => {
     playerName: launch.playerName || 'Player',
     safeMode: launch.safeMode,
     // Mod files are served from app://game/__mods/<id>/ (see the protocol handler below).
-    mods: modsResult.mods.map((m) => ({ id: m.id, name: m.name, version: m.version, entrypoints: m.entrypoints, base: `app://game/__mods/${m.id}/` })),
+    mods: modsResult.mods.map((m) => ({ id: m.id, name: m.name, version: m.version, modApi: m.modApi, entrypoints: m.entrypoints, base: `app://game/__mods/${m.id}/` })),
     modErrors: modsResult.errors,
   };
 });

@@ -14,8 +14,11 @@ const ANY_COBBLE = { any: STONES.filter((s) => s.cobbled).map((s) => B[s.cobbled
 const sourceId = (src) => (src.startsWith('I.') ? I[src.slice(2)] : B[src]);
 
 // ---------- recipe builders ----------
-/** A shaped recipe: `in` is derived from the pattern (count of each key, in order of first use). */
-function shaped(out, pattern, key) {
+/**
+ * A shaped recipe: `in` is derived from the pattern (count of each key, in order of first use).
+ * Mods' shaped recipes are built with it too (modding.js).
+ */
+export function shaped(out, pattern, key) {
   const counts = new Map();
   for (const row of pattern) {
     for (const ch of row) {

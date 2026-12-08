@@ -21,14 +21,14 @@ import { Weather, precipitationMesh } from './weather.js';
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { FACES } from './mesher.js';
-import { emit as emitModEvent, loadedMods, connectGame } from './modding.js';
+import { emit as emitModEvent, emitSoon as emitModEventSoon, loadedMods, connectGame } from './modding.js';
 import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 import * as worlds from './worlds.js';
 import { normalizeGen, genLabel } from './gensettings.js';
 import { SURFACE_BIOME_KEYS, BIOME_KEYS, UNDER_NAMES } from './biomes.js';
 import { liveSettings, onFullscreenChange, applyUiScale as applyUiScaleTo } from './window-settings.js';
-import { Tracker, ACHIEVEMENTS, UNDER_KEYS } from './achievements.js';
+import { Tracker, achievementById, UNDER_KEYS } from './achievements.js';
 import { readRecord, noteEarned } from './achievement-record.js';
 import { renderAchievements } from './achievements-ui.js';
 import { CROPS } from './content.js';
@@ -157,8 +157,13 @@ if (save?.player) {
 
 let saving = true; // off once this world is deleted
 let saveError = '';
+// An unlock waits for the world save to reach the installation's record (syncRecord).
+let recordPending = false;
 function writeSave() {
   if (!saving) return;
+  // Both stores write at once and throw when they cannot (localStorage, or the desktop app's
+  // synchronous IPC), so a save that returned is on disk.
+  let saved = false;
   try {
     worlds.writeSave(worldId, {
       format: worlds.FORMAT, seed, spawn, mode: player.mode, difficulty, inv: inv.serialize(), selected, time: timeOfDay, weather: weather.serialize(),
@@ -176,6 +181,7 @@ function writeSave() {
       growth: world.serializeGrowth(),
       achievements: tracker.serialize(),
     });
+    saved = true;
     worlds.updateWorld(worldId, { mode: player.mode, difficulty, lastPlayed: Date.now() });
     saveError = '';
   } catch (e) {
@@ -187,6 +193,10 @@ function writeSave() {
   if (saveError || $('save-note').classList.contains('warn')) {
     $('save-note').textContent = saveError || 'Your world saves automatically.';
     $('save-note').classList.toggle('warn', Boolean(saveError));
+  }
+  if (saved && recordPending) {
+    recordPending = false;
+    syncRecord();
   }
 }
 setInterval(writeSave, 15000);
@@ -339,8 +349,11 @@ const ui = new UI(atlas, {
   dropItem: (id, count, dur) => throwItem(id, count, dur),
   dropAtFeet: (id, count, dur) => dropAtFeet(id, count, dur),
   sound: (n) => audio.play(n),
-  crafted: (id, count) => track('craft', { id, count }),
-  smelted: (id, count) => track('smelt', { id, count }),
+  // Each take of a crafting result or of a furnace's output. Achievements count it at once; mods
+  // hear of it (in any mode) once the click has finished and the items are in the cursor or the
+  // inventory, before the save an unlock queues (both run as microtasks, the mod event first).
+  crafted: (id, count) => { emitModEventSoon('craft', { id, count }); track('craft', { id, count }); },
+  smelted: (id, count) => { emitModEventSoon('smelt', { id, count }); track('smelt', { id, count }); },
   changed: () => trackArmor(),
 });
 // The crafting grid and cursor as saved: unknown items are dropped; a saved cursor stack, and what
@@ -366,18 +379,26 @@ if (player.mode === 'creative') ui.returnAll();
 
 // ---------- Achievements ----------
 // Earned only in Survival (what was earned before stays earned in Creative). Each unlock shows a
-// toast, goes into the installation's record (achievement-record.js) at once, and queues a save of
-// the world that runs once the current click or step has finished (saveSoon).
+// toast at once and queues a save of the world that runs once the current click or step has
+// finished (saveSoon). Only once that save has succeeded does it go into the installation's
+// record (achievement-record.js), so the record never holds what the world lost.
 const worldName = () => worlds.getWorld(worldId)?.name || worldEntry.name;
-const achievementName = (id) => ACHIEVEMENTS.find((a) => a.id === id)?.name ?? id;
+const achievementName = (id) => achievementById(id)?.name ?? id;
+function unlocked(ids) {
+  for (const id of ids) ui.achievementToast(achievementName(id));
+  recordPending = true;
+  saveSoon();
+}
 function track(type, data) {
   if (player.mode !== 'survival') return;
   const got = tracker.handle(type, data);
-  if (got.length === 0) return;
-  for (const id of got) ui.achievementToast(achievementName(id));
-  const name = worldName();
-  noteEarned(got.map((id) => ({ id, world: name, at: tracker.earned.get(id) })));
-  saveSoon();
+  if (got.length) unlocked(got);
+}
+// What this world earned that the record lacks goes in, with this world's name and when it was earned.
+function syncRecord() {
+  const record = readRecord();
+  const missing = [...tracker.earned].filter(([id]) => !Object.hasOwn(record, id));
+  if (missing.length) noteEarned(missing.map(([id, at]) => ({ id, world: worldName(), at })));
 }
 // The world save after an unlock waits for the click or key that earned it to finish: an unlock
 // inside a craft or a furnace take happens before the stack reaches the cursor or a slot.
@@ -393,12 +414,8 @@ const RIPE_CROPS = new Set(CROPS.filter((c) => c.ripe).map((c) => c.key));
 const harvestKey = (def) => (def.crop && def.crop.next === null && RIPE_CROPS.has(def.crop.key) ? def.crop.key : null);
 inv.onHeld = (id) => track('item', id);
 entities.onMobKilled = (type) => track('kill', type);
-// The record heals: what this world earned that the record lacks goes in, with this world's name.
-{
-  const record = readRecord();
-  const missing = [...tracker.earned].filter(([id]) => !Object.hasOwn(record, id));
-  if (missing.length) noteEarned(missing.map(([id, at]) => ({ id, world: worldName(), at })));
-}
+// The record heals: what this world's save holds that the record lacks goes in.
+syncRecord();
 // A world from before achievements: what it carries and wears counts.
 if (save && save.achievements === undefined && player.mode === 'survival') {
   inv.noteHeld();
@@ -704,6 +721,11 @@ window.addEventListener('keydown', (e) => {
     if (bound(e.code, 'achievements') && !e.repeat) { e.preventDefault(); if (ready) lock(); } else if (e.code === 'Escape') showPanel('main-panel');
     return;
   }
+  // The pause menu's main panel: the Achievements key opens its panel.
+  if (state === 'menu' && !$('main-panel').hidden && !menu.hidden && ready && !settingsScreen.capturing) {
+    if (bound(e.code, 'achievements') && !e.repeat) { e.preventDefault(); showAchievements(); }
+    return;
+  }
   if (state !== 'playing') return;
   keys.add(e.code);
   if (e.code === 'Space' || e.code === 'Tab' || /^F\d+$/.test(e.code) || e.ctrlKey || KEY_ACTIONS.some(([a]) => bound(e.code, a))) e.preventDefault();
@@ -974,6 +996,8 @@ function useBucket(b = raycast(world, player.eye(), player.look(), REACH)) {
   if (it.scoops) {
     const got = scoop(world, player.eye(), player.look(), REACH);
     if (!got) return false;
+    // Mods hear of the scooped source (in any mode): never as blockBroken, no fluid is broken as a block.
+    emitModEvent('bucketFilled', { x: got.x, y: got.y, z: got.z, id: ITEMS[got.filled].pours, item: got.filled });
     const pos = [got.x + 0.5, got.y + 0.5, got.z + 0.5];
     if (got.filled === I.LAVA_BUCKET) audio.play('place', { mat: 'stone', pos });
     else audio.play('splash', { pos });
@@ -986,7 +1010,7 @@ function useBucket(b = raycast(world, player.eye(), player.look(), REACH)) {
     const p = pour(world, b, it.pours);
     if (!p) return false;
     // Mods hear of the poured source as of any placed block (water from the palette sends the same).
-    // Scooping sends nothing: no fluid is ever broken as a block, so mods never get blockBroken for one.
+    // Scooping sends bucketFilled instead of blockBroken: no fluid is ever broken as a block.
     emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: it.pours });
     track('place', { id: it.pours, y: p[1], top: WH - 1 });
     const pos = [p[0] + 0.5, p[1] + 0.5, p[2] + 0.5];
@@ -1052,9 +1076,10 @@ function placement(b, id) {
     const d = ladderPlacement(world, b, id);
     return d && { p: d.p, id: d.id, def: BLOCKS[d.id] };
   }
-  // A slab onto the inner face of the same kind of slab fills that block.
+  // A slab onto the inner face of the same kind of slab (the same halves, def.slabs) fills that
+  // block, if it has one (def.base): a mod slab whose full block is Stone does not join Stone Slab.
   const hitDef = BLOCKS[b.id];
-  if (def.shape === 'slab' && hitDef.shape === 'slab' && hitDef.base === def.base && b.normal[1] === (hitDef.half === 'bottom' ? 1 : -1)) {
+  if (def.shape === 'slab' && def.base !== undefined && hitDef.slabs === def.slabs && b.normal[1] === (hitDef.half === 'bottom' ? 1 : -1)) {
     return { p: b.hit, id: def.base, def: BLOCKS[def.base], merge: true };
   }
   let p = b.hit.map((v, i) => v + b.normal[i]);
@@ -1066,7 +1091,7 @@ function placement(b, id) {
     const up = b.normal[1] < 0 || (b.normal[1] === 0 && b.point && b.point[1] - b.hit[1] > 0.5);
     placeId = def.slabs[up ? 'top' : 'bottom'];
     const curDef = BLOCKS[cur];
-    if (curDef.shape === 'slab' && curDef.base === def.base && curDef.half !== BLOCKS[placeId].half) {
+    if (def.base !== undefined && curDef.slabs === def.slabs && curDef.half !== BLOCKS[placeId].half) {
       return { p, id: def.base, def: BLOCKS[def.base], merge: true };
     }
     def = BLOCKS[placeId];
@@ -1405,6 +1430,13 @@ connectGame({
     return h ? { x: h.hit[0], y: h.hit[1], z: h.hit[2], id: h.id, normal: [...h.normal] } : null;
   },
   wearTool: (n) => { for (let i = 0; i < n; i++) useTool(); },
+  // A mod's own achievement (api.achievements): earned only in Survival, as the game's are.
+  grantAchievement: (id) => {
+    if (player.mode !== 'survival' || !tracker.grant(id)) return false;
+    unlocked([id]);
+    return true;
+  },
+  hasAchievement: (id) => tracker.has(id),
   tileColor: (() => {
     const cache = new Map();
     return (tile) => {

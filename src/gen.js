@@ -113,7 +113,7 @@ function flatColumn(sea, T, x0, z0) {
 
 /**
  * One 16 x 16 column of terrain. extraOres: [{ block, count, minY, maxY, size }] with
- * heights for the old world (see oreY). settings: the world's generation settings.
+ * heights for sea level 192 (see scaleY). settings: the world's generation settings.
  */
 export function generateColumn(seed, cx, cz, extraOres = [], settings) {
   seed >>>= 0;
@@ -451,11 +451,12 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
     if (o.badlands && hasBiome(BIOME.BADLANDS)) veinsOf(o, r, o.veins * rich * (o.badlands.veins - 1), o.y[0], o.badlands.top, BIOME.BADLANDS);
     if (o.spires && hasBiome(BIOME.SKYGLASS_SPIRES)) veinsOf(o, r, o.veins * rich, o.y[0], o.y[1], BIOME.SKYGLASS_SPIRES);
   }
-  // Mod ores (heights for the old world, see oreY) keep inside their band, in their own stream.
+  // Mod ores (heights for sea level 192; modding.js raises an older mod's by 144) keep inside
+  // their band, in their own stream.
   // oreRichness 0 (Custom worlds) removes them along with the game's own.
   const rng = mulberry32((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ seed) >>> 0);
   for (const o of rich > 0 ? extraOres : []) {
-    const ymin = oreY(o.minY, sea), ymax = oreY(o.maxY, sea);
+    const ymin = scaleY(o.minY, sea), ymax = scaleY(o.maxY, sea);
     for (let v = 0; v < o.count; v++) {
       let x = Math.floor(rng() * 16), y = ymin + Math.floor(rng() * (ymax - ymin)), z = Math.floor(rng() * 16);
       for (let q = 0; q < o.size; q++) {

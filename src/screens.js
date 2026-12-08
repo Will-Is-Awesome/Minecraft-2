@@ -46,8 +46,12 @@ export class CraftGrid {
     return out;
   }
 
-  /** Craft while the cells make the same recipe and its output fits in inv; returns how many times. */
-  takeAll(inv) {
+  /**
+   * Craft while the cells make the same recipe and its output fits in inv; returns how many times.
+   * Whatever of an output inv cannot hold after all goes to drop(id, count, dur) (the player's feet),
+   * as a give or a returned grid does: nothing crafted is lost.
+   */
+  takeAll(inv, drop = null) {
     const first = this.result();
     if (!first) return 0;
     let n = 0;
@@ -55,8 +59,12 @@ export class CraftGrid {
       const res = this.result();
       if (!res || res.recipe !== first.recipe || inv.room(res.out[0]) < res.out[1]) break;
       const s = this.take();
-      inv.add(s.id, s.count, s.dur);
+      const left = inv.add(s.id, s.count, s.dur);
       n++;
+      if (left > 0) {
+        if (drop) drop(s.id, left, s.dur);
+        break;
+      }
     }
     return n;
   }
@@ -216,8 +224,12 @@ export function clickSlot(ref, cursor, right) {
   return c.count > 0 ? c : null;
 }
 
-/** Shift-click: move a slot's whole stack into the targets, merging into the same item before using empty slots. */
-export function quickMove(ref, targets) {
+/**
+ * Shift-click: move a slot's whole stack into the targets, merging into the same item before using
+ * empty slots. From a takeOnly slot (an output), whatever no longer fits once it has been taken goes
+ * to drop(id, count, dur) (the player's feet), so nothing taken is lost.
+ */
+export function quickMove(ref, targets, drop = null) {
   const s = ref.get();
   if (!s) return;
   const max = maxStack(s.id);
@@ -249,7 +261,10 @@ export function quickMove(ref, targets) {
       left -= n;
     }
   }
-  if (ref.takeOnly) return;
+  if (ref.takeOnly) {
+    if (left > 0 && drop) drop(s.id, left, s.dur);
+    return;
+  }
   if (left <= 0) ref.set(null);
   else if (left !== s.count) { s.count = left; ref.set(s); }
 }
