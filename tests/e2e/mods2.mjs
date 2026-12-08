@@ -125,4 +125,183 @@ await withMods(MODS2, async (g) => {
   check(`all ${MODS2.length} 2.x mods load together`, noProblems(g), problems(g).join('; '));
 });
 
+// ---------- deepvein_ores: zinc ore in the world, its tier, smelting, brass, storage, no game metals ----------
+if (MODS2.includes('deepvein_ores')) {
+  await withMods(['deepvein_ores'], async (g, ids) => {
+    const D = (k) => ids[`deepvein_ores:${k}`];
+    const page = g.page;
+    // Every zinc ore (and deep zinc ore) in the chunks within 3 of the player's, against its ore row.
+    const gen = await page.evaluate(async (ids) => {
+      const { EXTRA_ORES } = await import('/src/world.js');
+      const { BLOCKS } = await import('/src/blocks.js');
+      const { ITEMS } = await import('/src/items.js');
+      const { WH } = await import('/src/consts.js');
+      const { world, player } = window.game;
+      const zinc = ids['deepvein_ores:zinc_ore'], deep = ids['deepvein_ores:deep_zinc_ore'];
+      const row = (id) => { const o = EXTRA_ORES.find((r) => r.block === id); return o ? [o.minY, o.maxY] : null; };
+      const rows = { zinc: row(zinc), deep: row(deep) };
+      const pcx = Math.floor(player.pos[0]) >> 4, pcz = Math.floor(player.pos[2]) >> 4;
+      const found = { zinc: 0, deep: 0 }, outside = { zinc: [], deep: [] };
+      let chunks = 0;
+      for (const c of world.chunks.values()) {
+        if (Math.abs(c.cx - pcx) > 3 || Math.abs(c.cz - pcz) > 3) continue;
+        chunks++;
+        for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) for (let y = 0; y < WH; y++) {
+          const b = world.getBlock(c.cx * 16 + x, y, c.cz * 16 + z);
+          const k = b === zinc ? 'zinc' : b === deep ? 'deep' : null;
+          if (!k) continue;
+          found[k]++;
+          if (!rows[k] || y < rows[k][0] || y > rows[k][1]) outside[k].push(y);
+        }
+      }
+      // What the mod registers: no copper, tin, silver or bronze of its own.
+      const names = [];
+      BLOCKS.forEach((b) => { if (b && b.mod === 'deepvein_ores') names.push(b.key); });
+      for (const it of Object.values(ITEMS)) if (it && it.mod === 'deepvein_ores') names.push(it.key);
+      const tiers = [BLOCKS[zinc]?.tier, BLOCKS[deep]?.tier];
+      return { rows, found, outside: { zinc: outside.zinc.slice(0, 5), deep: outside.deep.slice(0, 5) }, chunks, names, tiers, sea: world.sea };
+    }, ids);
+    check('deepvein_ores: zinc ore\'s row sits in the game\'s copper and tin band (110 to 200)', !!gen.rows.zinc && gen.rows.zinc[0] >= 110 && gen.rows.zinc[1] <= 200 && gen.sea === 192,
+      JSON.stringify({ rows: gen.rows, sea: gen.sea }));
+    check('deepvein_ores: zinc ore generates round the spawn, only between its declared heights', gen.found.zinc > 0 && gen.outside.zinc.length === 0,
+      `${gen.found.zinc} in ${gen.chunks} chunks, row ${JSON.stringify(gen.rows.zinc)}; outside: ${gen.outside.zinc.join(',')}`);
+    check('deepvein_ores: deep zinc ore generates round the spawn, only between its declared heights', gen.found.deep > 0 && gen.outside.deep.length === 0,
+      `${gen.found.deep} in ${gen.chunks} chunks, row ${JSON.stringify(gen.rows.deep)}; outside: ${gen.outside.deep.join(',')}`);
+    check('deepvein_ores: zinc ore and deep zinc ore need harvest tier 3', JSON.stringify(gen.tiers) === '[3,3]', JSON.stringify(gen.tiers));
+    const metals = gen.names.filter((k) => /copper|tin|silver|bronze/.test(k));
+    check('deepvein_ores: registers none of copper, tin, silver or bronze', gen.names.length > 0 && metals.length === 0, `${metals.join(', ')} (of ${gen.names.length})`);
+
+    // Breaking zinc ore in Survival with a stone (tier 2) and a copper (tier 3) pickaxe.
+    const mine = await page.evaluate((ids) => {
+      const { world, player, inv, entities, breakBlock } = window.game;
+      player.mode = 'survival';
+      const p = [Math.floor(player.pos[0]) + 2, Math.floor(player.pos[1]) + 6, Math.floor(player.pos[2])];
+      const raw = ids['deepvein_ores:raw_zinc'];
+      const dig = (ore, pick) => {
+        inv.slots.fill(null);
+        for (let i = 0; i < 9; i++) inv.slots[i] = { id: pick, count: 1, dur: 100 };
+        entities.items.length = 0;
+        world.setBlock(...p, ore);
+        breakBlock({ hit: p, id: ore, normal: [0, 1, 0] });
+        const gone = world.getBlock(...p) === 0;
+        const drops = entities.items.map((it) => [it.id, it.count]);
+        entities.items.length = 0;
+        return { gone, drops, raw: drops.filter(([id]) => id === raw).reduce((n, [, k]) => n + k, 0) };
+      };
+      return {
+        stone: dig(ids['deepvein_ores:zinc_ore'], ids.PICK_STONE),
+        copper: dig(ids['deepvein_ores:zinc_ore'], ids.PICK_COPPER),
+        deepStone: dig(ids['deepvein_ores:deep_zinc_ore'], ids.PICK_STONE),
+        deepCopper: dig(ids['deepvein_ores:deep_zinc_ore'], ids.PICK_COPPER),
+      };
+    }, ids);
+    check('deepvein_ores: a stone (tier 2) pickaxe breaks zinc ore and deep zinc ore but gets no drop', mine.stone.gone && mine.stone.drops.length === 0
+      && mine.deepStone.gone && mine.deepStone.drops.length === 0, JSON.stringify([mine.stone, mine.deepStone]));
+    check('deepvein_ores: a copper (tier 3) pickaxe gets one raw zinc from each', mine.copper.raw === 1 && mine.copper.drops.length === 1
+      && mine.deepCopper.raw === 1 && mine.deepCopper.drops.length === 1, JSON.stringify([mine.copper, mine.deepCopper]));
+
+    // A furnace smelts raw zinc into a zinc ingot.
+    const smelt = await page.evaluate((ids) => {
+      const { world, player } = window.game;
+      const p = [Math.floor(player.pos[0]) - 2, Math.floor(player.pos[1]) + 6, Math.floor(player.pos[2])];
+      world.setBlock(...p, ids.FURNACE);
+      const d = world.dataAt(...p);
+      d.input = { id: ids['deepvein_ores:raw_zinc'], count: 1 };
+      d.fuel = { id: ids.CHARCOAL, count: 1 };
+      world.tickFurnaces(9);
+      return { input: d.input, output: d.output && [d.output.id, d.output.count] };
+    }, ids);
+    check('deepvein_ores: a furnace (charcoal) smelts raw zinc into a zinc ingot', !smelt.input && JSON.stringify(smelt.output) === JSON.stringify([D('zinc_ingot'), 1]), JSON.stringify(smelt));
+
+    // Grids: brass from the game's copper ingots, and block <-> 9 ingots for zinc and brass.
+    const grids = await page.evaluate(async (ids) => {
+      const { CraftGrid } = await import('/src/screens.js');
+      const make = (w, cells) => {
+        const grid = new CraftGrid(w);
+        cells.forEach((id, i) => { grid.cells[i] = id ? { id, count: 1 } : null; });
+        const r = grid.result();
+        return r ? r.out : null;
+      };
+      const C = ids.COPPER_INGOT, Z = ids['deepvein_ores:zinc_ingot'], BR = ids['deepvein_ores:brass_ingot'];
+      return {
+        brass: make(2, [C, Z, Z, C]),
+        brassRow: make(3, [C, C, Z, Z, null, null, null, null, null]),
+        zincBlock: make(3, new Array(9).fill(Z)),
+        zincBack: make(2, [ids['deepvein_ores:zinc_block'], null, null, null]),
+        brassBlock: make(3, new Array(9).fill(BR)),
+        brassBack: make(2, [null, ids['deepvein_ores:brass_block'], null, null]),
+        bronze: make(2, [C, C, C, ids.TIN_INGOT]),
+      };
+    }, ids);
+    const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    check('deepvein_ores: 2 game Copper Ingots and 2 zinc ingots make 4 brass ingots, laid out any way', eq(grids.brass, [D('brass_ingot'), 4]) && eq(grids.brassRow, [D('brass_ingot'), 4]),
+      JSON.stringify([grids.brass, grids.brassRow]));
+    check('deepvein_ores: 9 zinc ingots make a zinc block and it gives 9 back', eq(grids.zincBlock, [D('zinc_block'), 1]) && eq(grids.zincBack, [D('zinc_ingot'), 9]),
+      JSON.stringify([grids.zincBlock, grids.zincBack]));
+    check('deepvein_ores: 9 brass ingots make a brass block and it gives 9 back', eq(grids.brassBlock, [D('brass_block'), 1]) && eq(grids.brassBack, [D('brass_ingot'), 9]),
+      JSON.stringify([grids.brassBlock, grids.brassBack]));
+    check('deepvein_ores: the game\'s bronze recipe still makes the game\'s Bronze Ingot', eq(grids.bronze, [ids.BRONZE_INGOT, 4]), JSON.stringify(grids.bronze));
+
+    // The achievement: craft brass at a crafting table, through its screen, in Survival.
+    const T = await page.evaluate((ids) => {
+      const { world, player, inv } = window.game;
+      player.mode = 'survival';
+      inv.slots.fill(null);
+      const p = [Math.floor(player.pos[0]) + 1, Math.floor(player.pos[1]), Math.floor(player.pos[2]) + 1];
+      world.setBlock(...p, ids.CRAFTING_TABLE);
+      return p;
+    }, ids);
+    await page.evaluate((p) => { document.getElementById('menu').hidden = true; window.game.openBlock(...p); }, T);
+    await page.waitForFunction(() => window.game.ui.screen === 'table', null, { timeout: 10000 });
+    const before = await page.evaluate(() => window.game.achievements.tracker.has('deepvein_ores:brass_tacks'));
+    await page.evaluate((ids) => {
+      const { ui } = window.game;
+      [ids.COPPER_INGOT, ids['deepvein_ores:zinc_ingot'], null, ids.COPPER_INGOT, ids['deepvein_ores:zinc_ingot']]
+        .forEach((id, i) => { ui.tableGrid.cells[i] = id ? { id, count: 1 } : null; });
+      ui.afterChange();
+    }, ids);
+    await page.click('#bs-out .slot', { modifiers: ['Shift'] });
+    const earned = await page.waitForFunction(() => window.game.achievements.tracker.has('deepvein_ores:brass_tacks'), null, { timeout: 10000 }).then(() => true, () => false);
+    const got = await page.evaluate((id) => window.game.inv.countOf(id), D('brass_ingot'));
+    check('deepvein_ores: crafting the first brass ingot earns Brass Tacks', !before && earned && got === 4, JSON.stringify({ before, earned, got }));
+    await page.keyboard.press('KeyE');
+    check('deepvein_ores: no problems after the section', noProblems(g), problems(g).join('; '));
+  });
+}
+
+// ---------- compact_blocks: each compressed block crafts and uncrafts; nine coal make the game's block ----------
+if (MODS2.includes('compact_blocks')) {
+  await withMods(['compact_blocks'], async (g, ids) => {
+    const r = await g.page.evaluate(async (ids) => {
+      const { CraftGrid } = await import('/src/screens.js');
+      const { BLOCKS } = await import('/src/blocks.js');
+      const make = (w, cells) => {
+        const grid = new CraftGrid(w);
+        cells.forEach((id, i) => { grid.cells[i] = id ? { id, count: 1 } : null; });
+        const res = grid.result();
+        return res ? res.out : null;
+      };
+      const C = (k) => ids[`compact_blocks:${k}`];
+      const pairs = [
+        ['compressed_cobble', ids.COBBLE], ['double_compressed_cobble', C('compressed_cobble')], ['compressed_dirt', ids.DIRT],
+        ['compressed_sand', ids.SAND], ['compressed_gravel', ids.GRAVEL], ['compressed_cobbled_slate', ids.COBBLED_SLATE],
+        ['compressed_cobbled_deepstone', ids.COBBLED_DEEPSTONE], ['compressed_red_sand', ids.RED_SAND], ['compressed_black_sand', ids.BLACK_SAND],
+      ];
+      const bad = [];
+      for (const [k, src] of pairs) {
+        const up = make(3, new Array(9).fill(src)), down = make(2, [C(k), null, null, null]);
+        if (C(k) === undefined || JSON.stringify(up) !== JSON.stringify([C(k), 1]) || JSON.stringify(down) !== JSON.stringify([src, 9])) bad.push(`${k}: ${JSON.stringify([up, down])}`);
+      }
+      const own = [];
+      BLOCKS.forEach((b) => { if (b && b.mod === 'compact_blocks') own.push(b.key); });
+      return { n: pairs.length, bad, coal: make(3, new Array(9).fill(ids.COAL)), coalBack: make(2, [ids.COAL_BLOCK, null, null, null]), own };
+    }, ids);
+    check(`compact_blocks: each of the ${r.n} compressed blocks crafts from 9 and uncrafts to 9`, r.bad.length === 0, r.bad.join('; '));
+    check('compact_blocks: 9 Coal make the game\'s Block of Coal (and it gives 9 Coal back)', JSON.stringify(r.coal) === JSON.stringify([ids.COAL_BLOCK, 1])
+      && JSON.stringify(r.coalBack) === JSON.stringify([ids.COAL, 9]), JSON.stringify([r.coal, r.coalBack]));
+    check('compact_blocks: registers no coal block of its own, and exactly the 9 compressed blocks', !r.own.some((k) => /coal/.test(k)) && r.own.length === 9, r.own.join(', '));
+    check('compact_blocks: no problems after the section', noProblems(g), problems(g).join('; '));
+  });
+}
+
 summary();
