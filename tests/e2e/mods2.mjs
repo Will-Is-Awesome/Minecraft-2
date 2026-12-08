@@ -304,4 +304,156 @@ if (MODS2.includes('compact_blocks')) {
   });
 }
 
+// ---------- forgewright: brass and silver tools and armor craft, harvest, wear, till; a full set earns the achievement ----------
+if (MODS2.includes('forgewright')) {
+  await withMods(['forgewright'], async (g, ids) => {
+    const page = g.page;
+    const F = (k) => ids[`forgewright:${k}`];
+    const J = (x) => JSON.stringify(x);
+    const TOOLS = ['pickaxe', 'axe', 'shovel', 'sword', 'hoe'], PIECES = ['helmet', 'chestplate', 'leggings', 'boots'];
+    const METALS = { brass: ids['deepvein_ores:brass_ingot'], silver: ids.SILVER_INGOT };
+    // The game's tool and armor shapes (src/recipes.js TOOL_SHAPES, ARMOR_SHAPES), padded to 3x3.
+    const SHAPES = {
+      pickaxe: ['MMM', ' S ', ' S '], axe: ['MM ', 'MS ', ' S '], shovel: ['M  ', 'S  ', 'S  '], sword: ['M  ', 'M  ', 'S  '], hoe: ['MM ', ' S ', ' S '],
+      helmet: ['MMM', 'M M', '   '], chestplate: ['M M', 'MMM', 'MMM'], leggings: ['MMM', 'M M', 'M M'], boots: ['M M', 'M M', '   '],
+    };
+
+    // Every tool and armor piece from its recipe, in a 3x3 grid.
+    const crafted = await page.evaluate(async ({ ids, metals, shapes }) => {
+      const { CraftGrid } = await import('/src/screens.js');
+      const out = {};
+      for (const [m, ingot] of Object.entries(metals)) for (const [k, shape] of Object.entries(shapes)) {
+        const grid = new CraftGrid(3);
+        shape.join('').split('').forEach((c, i) => { grid.cells[i] = c === 'M' ? { id: ingot, count: 1 } : c === 'S' ? { id: ids.STICK, count: 1 } : null; });
+        const r = grid.result();
+        out[`${m}_${k}`] = r ? r.out : null;
+      }
+      return out;
+    }, { ids, metals: METALS, shapes: SHAPES });
+    const wrong = Object.entries(crafted).filter(([k, out]) => F(k) === undefined || J(out) !== J([F(k), 1]));
+    check(`forgewright: all ${TOOLS.length * 2} tools and ${PIECES.length * 2} armor pieces craft from brass or silver ingots (and sticks) in the game's shapes`,
+      Object.keys(crafted).length === 18 && wrong.length === 0, wrong.map(([k, o]) => `${k}: ${J(o)}`).join('; '));
+
+    // The numbers: tiers 4 and 5, no tool or armor set equal to a game set, nothing above skyglass.
+    const stats = await page.evaluate(async ({ tools, pieces }) => {
+      const { ITEMS } = await import('/src/items.js');
+      const { TIERS, ARMOR_SETS, armorStats } = await import('/src/content.js');
+      const own = Object.values(ITEMS).filter((it) => it && it.mod === 'forgewright');
+      const by = Object.fromEntries(own.map((it) => [it.key.split(':')[1], it]));
+      const set = (m) => tools.map((t) => { const x = by[`${m}_${t}`]?.tool; return x ? [x.tier, x.speed, x.dur, x.dmg] : null; });
+      const gameSet = (t) => tools.map((type) => [t.tier, type === 'sword' ? 1 : t.speed, t.dur, (type === 'sword' ? 4 : 2) + t.dmg]);
+      const armor = (m) => pieces.map((p) => { const a = by[`${m}_${p}`]?.armor; return a ? [a.points, a.dur] : null; });
+      const gameArmor = (s) => [0, 1, 2, 3].map((i) => { const a = armorStats(i, s); return [a.points, a.dur]; });
+      return {
+        keys: own.map((it) => it.key), brass: set('brass'), silver: set('silver'), brassArmor: armor('brass'), silverArmor: armor('silver'),
+        gameTools: TIERS.map(gameSet), gameArmor: ARMOR_SETS.map(gameArmor),
+        sky: gameSet(TIERS.find((t) => t.key === 'sky')), skyArmor: gameArmor(ARMOR_SETS.find((s) => s.key === 'SKY')),
+      };
+    }, { tools: TOOLS, pieces: PIECES });
+    check('forgewright: brass tools are tier 4 and silver tools tier 5', stats.brass.every((s) => s && s[0] === 4) && stats.silver.every((s) => s && s[0] === 5),
+      J({ brass: stats.brass, silver: stats.silver }));
+    const sets = [stats.brass, stats.silver, stats.brassArmor, stats.silverArmor];
+    const equalGame = sets.filter((s, i) => (i < 2 ? stats.gameTools : stats.gameArmor).some((gs) => J(gs) === J(s)));
+    check('forgewright: no brass or silver tool set or armor set equals a game set', sets.every((s) => s.every(Boolean)) && equalGame.length === 0, J({ equalGame, sets }));
+    const above = [];
+    for (const s of [stats.brass, stats.silver]) s.forEach((row, i) => row && row.forEach((v, j) => { if (v > stats.sky[i][j]) above.push(`${J(row)} > sky ${J(stats.sky[i])}`); }));
+    for (const s of [stats.brassArmor, stats.silverArmor]) s.forEach((row, i) => row && row.forEach((v, j) => { if (v > stats.skyArmor[i][j]) above.push(`${J(row)} > sky ${J(stats.skyArmor[i])}`); }));
+    check('forgewright: no brass or silver number beats skyglass', above.length === 0, above.join('; '));
+    const metals = stats.keys.filter((k) => /copper|bronze/.test(k));
+    check('forgewright: no forgewright item key contains copper or bronze', stats.keys.length === 18 && metals.length === 0, `${metals.join(', ')} (of ${stats.keys.length})`);
+
+    // Harvesting in Survival: iron ore and skyglass ore (ORE) with a brass and a silver pickaxe, against the game's ore table.
+    const mined = await page.evaluate(async (ids) => {
+      const { ORES } = await import('/src/content.js');
+      const { world, player, inv, entities, breakBlock } = window.game;
+      player.mode = 'survival';
+      const p = [Math.floor(player.pos[0]) + 2, Math.floor(player.pos[1]) + 6, Math.floor(player.pos[2])];
+      const dig = (ore, pick) => {
+        inv.slots.fill(null);
+        for (let i = 0; i < 9; i++) inv.slots[i] = { id: pick, count: 1, dur: 100 };
+        entities.items.length = 0;
+        world.setBlock(...p, ore);
+        breakBlock({ hit: p, id: ore, normal: [0, 1, 0] });
+        const gone = world.getBlock(...p) === 0;
+        const drops = entities.items.map((it) => [it.id, it.count]);
+        entities.items.length = 0;
+        return { gone, drops };
+      };
+      const tier = (block) => ORES.find((o) => o.block === block)?.tier;
+      return {
+        ironTier: tier('IRON_ORE'), skyTier: tier('ORE'),
+        brassIron: dig(ids.IRON_ORE, ids['forgewright:brass_pickaxe']), brassSky: dig(ids.ORE, ids['forgewright:brass_pickaxe']),
+        silverSky: dig(ids.ORE, ids['forgewright:silver_pickaxe']),
+      };
+    }, ids);
+    check('forgewright: a brass pickaxe (tier 4) harvests the game\'s iron ore', mined.ironTier <= 4 && mined.brassIron.gone && J(mined.brassIron.drops) === J([[ids.RAW_IRON, 1]]), J(mined));
+    check('forgewright: the game\'s ore table puts skyglass ore at tier 5; a brass pickaxe breaks it with no drop', mined.skyTier === 5 && mined.brassSky.gone && mined.brassSky.drops.length === 0, J(mined));
+    check('forgewright: a silver pickaxe (tier 5) harvests the game\'s skyglass ore', mined.silverSky.gone && mined.silverSky.drops.length > 0 && mined.silverSky.drops.every(([id]) => id === ids.SHARD), J(mined));
+
+    // Wearing the four brass pieces: the armor points they declare, on the player and in the HUD.
+    const worn = await page.evaluate(async ({ ids, pieces }) => {
+      const { ITEMS } = await import('/src/items.js');
+      const { inv, player } = window.game;
+      player.mode = 'survival';
+      const declared = pieces.reduce((n, p) => n + (ITEMS[ids[`forgewright:brass_${p}`]]?.armor?.points || 0), 0);
+      pieces.forEach((p, i) => { const id = ids[`forgewright:brass_${p}`]; inv.armor[i] = id ? { id, count: 1, dur: ITEMS[id].armor?.dur ?? 1 } : null; });
+      await new Promise((r) => { let k = 0; const f = () => (++k >= 5 ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+      const el = document.getElementById('armor');
+      const shields = [...el.querySelectorAll('img')].reduce((n, img) => n + (img.dataset.fill === 'full' ? 2 : img.dataset.fill === 'half' ? 1 : 0), 0);
+      const points = player.armor.points();
+      inv.armor.fill(null);
+      return { declared, points, shields, hudShown: !el.hidden };
+    }, { ids, pieces: PIECES });
+    check('forgewright: wearing the four brass pieces gives the armor points they declare (player and HUD)',
+      worn.declared > 0 && worn.points === worn.declared && worn.hudShown && worn.shields === worn.declared, J(worn));
+
+    // The brass hoe tills dirt.
+    const till = await page.evaluate((ids) => {
+      const { world, player, inv } = window.game;
+      player.mode = 'survival';
+      const p = player.pos.map(Math.floor);
+      const ox = p[0] + 40, oy = p[1] + 30, oz = p[2];
+      for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) for (let y = -2; y <= 3; y++) world.setBlock(ox + x, oy + y, oz + z, y < 0 ? ids.DIRT : ids.AIR);
+      player.pos = [ox + 0.5, oy + 0.01, oz + 2.5]; player.vel = [0, 0, 0]; player.flying = true;
+      const sel = window.game.ui.game.getSelected();
+      inv.slots.fill(null);
+      inv.slots[sel] = ids['forgewright:brass_hoe'] ? { id: ids['forgewright:brass_hoe'], count: 1, dur: 100 } : null;
+      const q = [ox, oy - 1, oz];
+      const used = window.game.useHeld({ hit: q, normal: [0, 1, 0], id: world.getBlock(...q), point: [q[0] + 0.5, q[1] + 1, q[2] + 0.5] });
+      return { used, block: world.getBlock(...q), dur: inv.slots[sel]?.dur };
+    }, ids);
+    check('forgewright: the brass hoe tills dirt into farmland', till.used === true && [ids.FARMLAND, ids.FARMLAND_WET].includes(till.block), J(till));
+
+    // The achievement: craft the four brass armor pieces at a crafting table, through its screen, in Survival.
+    const T = await page.evaluate((ids) => {
+      const { world, player, inv } = window.game;
+      player.mode = 'survival';
+      player.flying = false;
+      inv.slots.fill(null);
+      const p = [Math.floor(player.pos[0]) + 1, Math.floor(player.pos[1]), Math.floor(player.pos[2]) + 1];
+      world.setBlock(...p, ids.CRAFTING_TABLE);
+      return p;
+    }, ids);
+    await page.evaluate((p) => { document.getElementById('menu').hidden = true; window.game.openBlock(...p); }, T);
+    await page.waitForFunction(() => window.game.ui.screen === 'table', null, { timeout: 10000 });
+    const earnedAfter = [];
+    for (const piece of PIECES) {
+      await page.evaluate(({ shape, ingot }) => {
+        const { ui } = window.game;
+        shape.join('').split('').forEach((c, i) => { ui.tableGrid.cells[i] = c === 'M' ? { id: ingot, count: 1 } : null; });
+        ui.afterChange();
+      }, { shape: SHAPES[piece], ingot: METALS.brass });
+      await page.click('#bs-out .slot', { modifiers: ['Shift'], timeout: 5000 }).catch(() => {});
+      earnedAfter.push(piece === 'boots'
+        ? await page.waitForFunction(() => window.game.achievements.tracker.has('forgewright:full_kit'), null, { timeout: 10000 }).then(() => true, () => false)
+        : await page.evaluate(() => window.game.achievements.tracker.has('forgewright:full_kit')));
+    }
+    const got = await page.evaluate(({ ids, pieces }) => pieces.map((p) => window.game.inv.countOf(ids[`forgewright:brass_${p}`])), { ids, pieces: PIECES });
+    check('forgewright: crafting the fourth piece of a brass armor set (not the first three) earns Fully Fitted', J(earnedAfter) === J([false, false, false, true]) && J(got) === J([1, 1, 1, 1]),
+      J({ earnedAfter, got }));
+    await page.keyboard.press('KeyE');
+    check('forgewright: no problems after the section', noProblems(g), problems(g).join('; '));
+  });
+}
+
 summary();
