@@ -933,4 +933,291 @@ if (MODS2.includes('verdant_wilds')) {
   });
 }
 
+/** In the page: the 3x3 grid's result for 9 ids or nulls (row-major), as [id, count], or null. */
+const gridSrc = `async (rows) => {
+  const { CraftGrid } = await import('/src/screens.js');
+  return rows.map((cells) => {
+    const grid = new CraftGrid(3);
+    cells.forEach((id, i) => { grid.cells[i] = id ? { id, count: 1 } : null; });
+    const r = grid.result();
+    return r ? r.out : null;
+  });
+}`;
+
+/**
+ * In the page: the player, standing on the block at `p` (flying, at rest), looks straight down at
+ * it holding `count` of `item` (or nothing), and right-clicks once through game.useHeld (mods'
+ * useItem sees the block looked at). Returns { used, looked: id of the block lookHit finds }.
+ */
+const useOnSrc = `(p, item, count) => {
+  const game = window.game, { player, inv } = game;
+  player.flying = true; player.vel = [0, 0, 0];
+  player.pos = [p[0] + 0.5, p[1] + 1, p[2] + 0.5]; player.yaw = 0; player.pitch = -Math.PI / 2 + 0.01;
+  inv.slots.fill(null);
+  if (item) inv.slots[game.ui.game.getSelected()] = { id: item, count };
+  const h = game.lookHit();
+  const looked = h && h.block ? h.block.id : null;
+  const used = game.useHeld();
+  return { used, looked };
+}`;
+
+// ---------- lumen_lanterns: gold, iron, paper (four colours) lanterns and the sea lamp craft, place and light a dark box ----------
+if (MODS2.includes('lumen_lanterns')) {
+  await withMods(['lumen_lanterns'], async (g, ids) => {
+    const page = g.page;
+    const L = (k) => ids[`lumen_lanterns:${k}`];
+    const J = (x) => JSON.stringify(x);
+    const LANTERNS = ['gold_lantern', 'iron_lantern', 'paper_lantern', 'yellow_paper_lantern', 'blue_paper_lantern', 'violet_paper_lantern', 'sea_lamp'];
+
+    // What it registers: those seven blocks; no copper or silver lantern, no glowcap, no script.
+    const reg = await page.evaluate(async () => {
+      const { BLOCKS } = await import('/src/blocks.js');
+      const { ITEMS } = await import('/src/items.js');
+      const keys = [];
+      BLOCKS.forEach((b) => { if (b && b.mod === 'lumen_lanterns') keys.push(b.key.split(':')[1]); });
+      for (const it of Object.values(ITEMS)) if (it && it.mod === 'lumen_lanterns') keys.push(it.key.split(':')[1]);
+      return keys;
+    });
+    check('lumen_lanterns: registers the gold, iron, paper (red, yellow, blue, violet) lanterns and the sea lamp; no copper, silver or glowcap',
+      J([...reg].sort()) === J([...LANTERNS].sort()), J(reg));
+    check('lumen_lanterns: has no main.js and no dependency', !man.lumen_lanterns.entrypoints.main && !Object.keys(man.lumen_lanterns.dependencies || {}).length,
+      J({ entrypoints: man.lumen_lanterns.entrypoints, dependencies: man.lumen_lanterns.dependencies }));
+
+    // Recipes, in a 3x3 grid. Gold and iron lanterns take the game's lantern shape.
+    const lantern = (ingot) => [null, ingot, null, ingot, ids.TORCH, ingot, null, ingot, null];
+    const paper = (flower) => [ids.STICK, flower, null, ids.TORCH, ids.STICK, null, null, null, null];
+    const rows = {
+      gold_lantern: [lantern(ids.GOLD_INGOT), 1], iron_lantern: [lantern(ids.IRON_INGOT), 1],
+      paper_lantern: [paper(ids.FLOWER_RED), 2], yellow_paper_lantern: [paper(ids.FLOWER_YELLOW), 2],
+      blue_paper_lantern: [paper(ids.FLOWER_BLUE), 2], violet_paper_lantern: [paper(ids.FLOWER_VIOLET), 2],
+      sea_lamp: [[ids.SHARD, ids.GLASS, null, ids.GLASS, ids.SHARD, null, null, null, null], 2],
+    };
+    const made = await page.evaluate(`(${gridSrc})(${J([...LANTERNS.map((k) => rows[k][0]), lantern(ids.COPPER_INGOT), lantern(ids.SILVER_INGOT)])})`);
+    const wrong = LANTERNS.map((k, i) => (L(k) !== undefined && J(made[i]) === J([L(k), rows[k][1]]) ? null : `${k}: ${J(made[i])}`)).filter(Boolean);
+    check('lumen_lanterns: each of the seven lanterns crafts (gold and iron from the game\'s ingots, the paper ones from the game\'s flowers)', wrong.length === 0, wrong.join('; '));
+    check('lumen_lanterns: the game\'s copper and silver lantern recipes still make the game\'s lanterns',
+      J(made[7]) === J([ids.LANTERN_COPPER, 1]) && J(made[8]) === J([ids.LANTERN_SILVER, 1]), J(made.slice(7)));
+
+    // Each placed through the game's placing code on the floor of a sealed stone box high in the air:
+    // the cell beside it is dark before and lit after.
+    const lit = await page.evaluate(async ({ ids, list }) => {
+      const { BLOCKS } = await import('/src/blocks.js');
+      const game = window.game, { world, player } = game;
+      player.mode = 'creative'; player.flying = true; player.vel = [0, 0, 0];
+      const start = player.pos.slice(), p0 = start.map(Math.floor);
+      const out = [];
+      list.forEach((id, n) => {
+        if (!BLOCKS[id]) { out.push({ id, placed: false }); return; }
+        const x = p0[0] - 12 + (n % 4) * 7, y = p0[1] + 40, z = p0[2] - 10 + Math.floor(n / 4) * 7;
+        for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let dy = 0; dy <= 4; dy++) {
+          const shell = Math.abs(dx) === 2 || Math.abs(dz) === 2 || dy === 0 || dy === 4;
+          world.setBlock(x + dx, y + dy, z + dz, shell ? ids.STONE : ids.AIR);
+        }
+        player.pos = [x + 0.5, y + 8, z + 0.5]; // clear of the box
+        const before = world.getLight(x + 1, y + 1, z);
+        const floor = [x, y, z];
+        const placed = game.placeBlock({ hit: floor, normal: [0, 1, 0], id: world.getBlock(...floor), point: [x + 0.5, y + 1, z + 0.5] }, id);
+        const after = world.getLight(x + 1, y + 1, z);
+        out.push({ id, placed, got: world.getBlock(x, y + 1, z), emits: BLOCKS[id]?.emit, before, after });
+      });
+      player.pos = start; player.vel = [0, 0, 0];
+      return out;
+    }, { ids, list: LANTERNS.map(L) });
+    const dark = lit.filter((r) => !(r.placed && r.got === r.id && r.before.block === 0 && r.before.sky === 0 && r.after.block > 0));
+    check('lumen_lanterns: each lantern places in a dark box and lights the cell beside it (light 0 before, above 0 after)', lit.length === 7 && dark.length === 0,
+      J(dark.length ? dark : lit.map((r) => [r.emits, r.after.block])));
+    check('lumen_lanterns: no problems after the section', noProblems(g), problems(g).join('; '));
+  });
+}
+
+// ---------- survivalist_kit: recipes from any wood, the campfire cooks the game's raw foods and warms, achievement ----------
+if (MODS2.includes('survivalist_kit')) {
+  await withMods(['survivalist_kit'], async (g, ids) => {
+    const page = g.page;
+    const S = (k) => ids[`survivalist_kit:${k}`];
+    const J = (x) => JSON.stringify(x);
+    const { COOKING = {} } = await import(pathToFileURL(path.join(MODS, 'survivalist_kit', 'main.js')).href);
+
+    const reg = await page.evaluate(async () => {
+      const { BLOCKS } = await import('/src/blocks.js');
+      const { ITEMS } = await import('/src/items.js');
+      const keys = [];
+      BLOCKS.forEach((b) => { if (b && b.mod === 'survivalist_kit') keys.push(b.key.split(':')[1]); });
+      for (const it of Object.values(ITEMS)) if (it && it.mod === 'survivalist_kit') keys.push(it.key.split(':')[1]);
+      return keys;
+    });
+    check('survivalist_kit: registers its five (campfire, bandage, medkit, bedroll, trail rations)',
+      J([...reg].sort()) === J(['bandage', 'bedroll', 'campfire', 'medkit', 'trail_rations']), J(reg));
+
+    // Recipes from MAPLE and MANGROVE: campfire (logs, coal or charcoal), bedroll (leaves, planks), bandage (leaves).
+    const grids = [], want = [];
+    for (const wood of ['MAPLE', 'MANGROVE']) {
+      const Lg = ids[`${wood}_LOG`], P = ids[`${wood}_PLANKS`], Lv = ids[`${wood}_LEAVES`], T = ids.STICK;
+      grids.push([null, T, null, T, ids.COAL, T, Lg, Lg, Lg]); want.push([`${wood} campfire (coal)`, [S('campfire'), 1]]);
+      grids.push([null, T, null, T, ids.CHARCOAL, T, Lg, Lg, Lg]); want.push([`${wood} campfire (charcoal)`, [S('campfire'), 1]]);
+      grids.push([Lv, Lv, Lv, P, P, P, null, null, null]); want.push([`${wood} bedroll`, [S('bedroll'), 1]]);
+      grids.push([Lv, null, null, Lv, Lv, null, null, null, null]); want.push([`${wood} bandage`, [S('bandage'), 2]]);
+    }
+    grids.push([S('bandage'), S('bandage'), S('bandage'), ids.APPLE, ids.APPLE, null, null, null, null]); want.push(['medkit', [S('medkit'), 1]]);
+    grids.push([ids.MEAT_COOKED, ids.APPLE, null, null, null, null, null, null, null]); want.push(['trail rations', [S('trail_rations'), 2]]);
+    const made = await page.evaluate(`(${gridSrc})(${J(grids)})`);
+    const wrong = want.map(([what, out], i) => (J(made[i]) === J(out) ? null : `${what}: ${J(made[i])}`)).filter(Boolean);
+    check('survivalist_kit: campfire (from logs), bedroll and bandage craft from MAPLE and from MANGROVE; medkit and trail rations craft', wrong.length === 0, wrong.join('; '));
+
+    // The mod's cooking table is every food row of the game's smelting list.
+    const gameFoods = await page.evaluate(async () => {
+      const { SMELTS } = await import('/src/recipes.js');
+      const { ITEMS } = await import('/src/items.js');
+      const { I } = await import('/src/items.js');
+      const name = (id) => Object.keys(I).find((k) => I[k] === id);
+      return SMELTS.filter((s) => typeof s.in === 'number' && ITEMS[s.in]?.food).map((s) => [name(s.in), name(s.out[0])]).sort();
+    });
+    check('survivalist_kit: its cooking table is the game\'s raw -> cooked foods (every food row of the smelting list)',
+      gameFoods.length >= 3 && J(Object.entries(COOKING).sort()) === J(gameFoods), J({ mod: COOKING, game: gameFoods }));
+
+    // Cooking over a placed campfire, in Survival: each raw food, Potato (new in 2.5, unknown to 1.0) first.
+    const fire = await page.evaluate(async (ids) => {
+      const game = window.game, { world, player } = game;
+      player.mode = 'creative'; player.flying = true;
+      const p0 = player.pos.map(Math.floor);
+      const x = p0[0] + 8, y = p0[1] + 30, z = p0[2] + 8;
+      // A stone pad from 2 west to 9 east of the campfire, open air above.
+      for (let dx = -2; dx <= 9; dx++) for (let dz = -2; dz <= 2; dz++) for (let dy = 0; dy <= 4; dy++) world.setBlock(x + dx, y + dy, z + dz, dy === 0 ? ids.STONE : ids.AIR);
+      player.pos = [x + 3.5, y + 1, z + 0.5];
+      const id = ids['survivalist_kit:campfire'];
+      const placed = id !== undefined && game.placeBlock({ hit: [x, y, z], normal: [0, 1, 0], id: ids.STONE, point: [x + 0.5, y + 1, z + 0.5] }, id);
+      return { placed, at: [x, y + 1, z], got: world.getBlock(x, y + 1, z) };
+    }, ids);
+    const order = ['POTATO', ...Object.keys(COOKING).filter((k) => k !== 'POTATO')];
+    const cooked = [];
+    let earnedBefore = null;
+    for (const raw of order) {
+      await page.evaluate(() => { window.game.player.mode = 'survival'; });
+      if (earnedBefore === null) earnedBefore = await page.evaluate(() => window.game.achievements.tracker.has('survivalist_kit:camp_cook'));
+      const use = await page.evaluate(`(${useOnSrc})(${J(fire.at)}, ${ids[raw]}, 3)`);
+      const got = await page.evaluate(({ a, b }) => [a, b].map((id) => (id == null ? null : window.game.inv.countOf(id))), { a: ids[raw], b: ids[COOKING[raw]] });
+      cooked.push({ raw, use, raw_left: got[0], cooked: got[1] });
+    }
+    check('survivalist_kit: a placed campfire, right-clicked holding 3 Potatoes, gives 3 Baked Potatoes',
+      fire.placed && fire.got === S('campfire') && cooked[0].use.looked === S('campfire') && cooked[0].raw_left === 0 && cooked[0].cooked === 3, J({ fire, potato: cooked[0] }));
+    const bad = cooked.filter((c) => c.raw_left !== 0 || c.cooked !== 3);
+    check(`survivalist_kit: the campfire cooks each of the ${order.length} raw foods of its table`, bad.length === 0, J(cooked));
+    const earned = await page.waitForFunction(() => window.game.achievements.tracker.has('survivalist_kit:camp_cook'), null, { timeout: 5000 }).then(() => true, () => false);
+    check('survivalist_kit: cooking over a campfire in Survival earns Camp Cook', earnedBefore === false && earned, J({ earnedBefore, earned }));
+
+    // Warmth: in Survival, hungry enough that the game's own healing is off, standing on the pad 2 blocks
+    // from the campfire heals; standing 8 blocks from it does not.
+    await page.evaluate(() => { document.getElementById('menu').hidden = false; });
+    await page.click('#play');
+    await page.waitForFunction(() => window.game.state === 'playing', null, { timeout: 10000 });
+    const stand = (dx) => page.evaluate(({ at, dx }) => {
+      const { player } = window.game;
+      window.game.setTime(0.25);
+      player.mode = 'survival'; player.flying = false; player.vel = [0, 0, 0];
+      player.pos = [at[0] + dx + 0.5, at[1], at[2] + 0.5];
+      player.health = 10; player.hunger = 10; player.saturation = 0;
+    }, { at: fire.at, dx });
+    // Waits `s` seconds of game time: frames' dt as the game's loop takes it (at most 0.05 s a frame,
+    // src/main.js), since a headless browser can draw far fewer frames than real time needs.
+    const gameWait = (s) => page.evaluate((s) => new Promise((done) => {
+      let acc = 0, last = performance.now();
+      const f = (now) => { acc += Math.min(0.05, (now - last) / 1000); last = now; if (acc >= s) done(); else requestAnimationFrame(f); };
+      requestAnimationFrame(f);
+    }), s);
+    const health = () => page.evaluate(() => window.game.player.health);
+    await stand(8);
+    await gameWait(6);
+    const far = await health();
+    await stand(2);
+    await gameWait(6);
+    const near = await health();
+    check('survivalist_kit: standing by a campfire in Survival heals (6 game seconds: more than 10 health); 8 blocks away it does not',
+      far === 10 && near > 10, J({ far, near }));
+    check('survivalist_kit: no problems after the section', noProblems(g), problems(g).join('; '));
+  });
+}
+
+// ---------- wayfarer_stones: waystone from any wood, named by the game's biome names, travel, return scroll, achievement ----------
+if (MODS2.includes('wayfarer_stones')) {
+  await withMods(['wayfarer_stones'], async (g, ids) => {
+    const page = g.page;
+    const W = (k) => ids[`wayfarer_stones:${k}`];
+    const J = (x) => JSON.stringify(x);
+    const grids = [], want = [];
+    for (const wood of ['ACACIA', 'MANGROVE']) {
+      const Lg = ids[`${wood}_LOG`], Lv = ids[`${wood}_LEAVES`], C = ids.COBBLE;
+      grids.push([null, ids.SHARD, null, C, Lg, C, C, C, C]); want.push([`${wood} waystone`, [W('waystone'), 1]]);
+      grids.push([ids.SHARD, ids.STICK, ids.STICK, Lv, Lv, null, null, null, null]); want.push([`${wood} return scroll`, [W('return_scroll'), 2]]);
+    }
+    const made = await page.evaluate(`(${gridSrc})(${J(grids)})`);
+    const wrong = want.map(([what, out], i) => (J(made[i]) === J(out) ? null : `${what}: ${J(made[i])}`)).filter(Boolean);
+    check('wayfarer_stones: a waystone crafts with ACACIA (and MANGROVE) logs, a return scroll with their leaves', wrong.length === 0, wrong.join('; '));
+
+    // Two waystones placed through the game's placing code, 40 blocks apart, high in the air.
+    const stones = await page.evaluate(async (ids) => {
+      const { BIOME_NAMES } = await import('/src/biomes.js');
+      const game = window.game, { world, player } = game;
+      player.mode = 'creative'; player.flying = true;
+      const p0 = player.pos.map(Math.floor);
+      const at = [];
+      for (const dx of [-20, 20]) {
+        const x = p0[0] + dx, y = p0[1] + 30, z = p0[2];
+        for (let ex = -1; ex <= 1; ex++) for (let ez = -1; ez <= 1; ez++) for (let dy = 0; dy <= 4; dy++) world.setBlock(x + ex, y + dy, z + ez, dy === 0 ? ids.STONE : ids.AIR);
+        player.pos = [x + 3.5, y + 1, z + 0.5];
+        const id = ids['wayfarer_stones:waystone'];
+        const placed = id !== undefined && game.placeBlock({ hit: [x, y, z], normal: [0, 1, 0], id: ids.STONE, point: [x + 0.5, y + 1, z + 0.5] }, id);
+        at.push({ placed, p: [x, y + 1, z], got: world.getBlock(x, y + 1, z), biome: BIOME_NAMES[world.biomeAt(x, z)] });
+      }
+      let saved = null;
+      for (let i = 0; i < localStorage.length; i++) {
+        try { const v = JSON.parse(localStorage.getItem(localStorage.key(i))); if (v && v.mods && v.mods.wayfarer_stones) saved = v.mods.wayfarer_stones; } catch { /* not JSON */ }
+      }
+      return { at, saved };
+    }, ids);
+    const names = (stones.saved?.stones || []).map((s) => s.name);
+    check('wayfarer_stones: two waystones place and are named after the game\'s name of their biome',
+      stones.at.every((s) => s.placed && s.got === W('waystone')) && names.length === 2 && stones.at.every((s, i) => names[i] === s.biome || names[i].startsWith(`${s.biome} `)),
+      J(stones));
+
+    // Every game 2.5 biome's name is its key made readable, so the names above cannot tell where a
+    // name came from: run the mod's init on a stand-in api whose biome names differ from the keys.
+    const { default: initWayfarer } = await import(pathToFileURL(path.join(MODS, 'wayfarer_stones', 'main.js')).href);
+    const handlers = {}, kept = {};
+    initWayfarer({
+      id: (n) => n, events: { on: (ev, fn) => { handlers[ev] = fn; } },
+      storage: { get: (k, d) => (k in kept ? kept[k] : d), set: (k, v) => { kept[k] = v; } },
+      world: { biome: () => 'amber_woods' }, biomes: { info: (k) => (k === 'amber_woods' ? { key: k, name: 'Stand-in Name' } : null) },
+      ui: { toast: () => {}, sound: () => {} }, achievements: { has: () => false, grant: () => true },
+    });
+    handlers.blockPlaced({ x: 1, y: 2, z: 3, id: 'wayfarer_stones:waystone' });
+    check('wayfarer_stones: a waystone takes its name from api.biomes.info (stand-in api: "Stand-in Name", not "Amber Woods")',
+      kept.stones?.[0]?.name === 'Stand-in Name', J(kept));
+
+    // Travel: in Survival, right-click the first waystone; the player arrives on the second.
+    await page.evaluate(() => { window.game.player.mode = 'survival'; });
+    const before = await page.evaluate(() => window.game.achievements.tracker.has('wayfarer_stones:far_wanderer'));
+    const [A, Bst] = stones.at.map((s) => s.p);
+    const use = await page.evaluate(`(${useOnSrc})(${J(A)}, null, 0)`);
+    const pos = await page.evaluate(() => window.game.player.pos.slice());
+    const arrived = Math.abs(pos[0] - (Bst[0] + 0.5)) < 0.01 && Math.abs(pos[2] - (Bst[2] + 0.5)) < 0.01 && Math.abs(pos[1] - (Bst[1] + 1)) < 0.01;
+    check('wayfarer_stones: right-clicking one waystone moves the player onto the other', use.looked === W('waystone') && arrived, J({ use, pos, A, B: Bst }));
+    const earned = await page.waitForFunction(() => window.game.achievements.tracker.has('wayfarer_stones:far_wanderer'), null, { timeout: 5000 }).then(() => true, () => false);
+    check('wayfarer_stones: travelling between waystones in Survival earns Far Wanderer', before === false && earned, J({ before, earned }));
+
+    // A return scroll, read far away, takes the player back to the waystone last arrived at.
+    const back = await page.evaluate((ids) => {
+      const game = window.game, { player, inv } = game;
+      player.flying = true; player.vel = [0, 0, 0];
+      player.pos = [player.pos[0] + 60, player.pos[1] + 20, player.pos[2] + 60]; player.pitch = 1.4; // looking at the sky
+      inv.slots.fill(null);
+      inv.slots[game.ui.game.getSelected()] = { id: ids['wayfarer_stones:return_scroll'], count: 2 };
+      game.useHeld();
+      return { pos: player.pos.slice(), left: inv.countOf(ids['wayfarer_stones:return_scroll']) };
+    }, ids);
+    check('wayfarer_stones: a return scroll takes the player back to the last waystone (one scroll used)',
+      Math.abs(back.pos[0] - (Bst[0] + 0.5)) < 0.01 && Math.abs(back.pos[2] - (Bst[2] + 0.5)) < 0.01 && back.left === 1, J({ back, B: Bst }));
+    check('wayfarer_stones: no problems after the section', noProblems(g), problems(g).join('; '));
+  });
+}
+
 summary();
