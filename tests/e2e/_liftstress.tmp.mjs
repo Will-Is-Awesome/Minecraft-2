@@ -1,7 +1,7 @@
 // temporary: lift up/down cycles, standing still before each sneak
 import { startGame } from './lib.mjs';
 const MODS = '/home/user/blockhaven-mods/mods';
-const host = (base) => ({ mods: [{ id: 'lift_blocks', name: 'Lift', version: '2.0.0', modApi: '^1.3.0', base: `${base}_mods/lift_blocks/`, entrypoints: { main: 'main.js' } }], playerName: 'T', gameVersion: '2.5.0-snapshot.7' });
+const host = (base) => ({ mods: [{ id: 'lift_blocks', name: 'Lift', version: '2.0.0', modApi: '^1.3.0', base: `${base}_mods/lift_blocks/`, entrypoints: { content: 'content.json', main: 'main.js' } }], playerName: 'T', gameVersion: '2.5.0-snapshot.7' });
 const g = await startGame({ query: '?seed=e2e', host, modsDir: MODS });
 const page = g.page;
 const gw = (s, until) => page.evaluate(`new Promise((done) => { let acc = 0, last = performance.now(); const f = (now) => { acc += Math.min(0.05, (now - last) / 1000); last = now; if (${until}) { done(true); return; } if (acc >= ${s}) done(false); else requestAnimationFrame(f); }; requestAnimationFrame(f); })`);
