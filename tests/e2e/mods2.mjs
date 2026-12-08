@@ -30,7 +30,7 @@
 // Each withMods starts its own browser: one at a time, never two at once.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startGame, check, summary } from './lib.mjs';
 
 const MODS = process.env.BLOCKHAVEN_MODS;
@@ -664,6 +664,266 @@ if (MODS2.includes('timberwright')) {
     const got = await page.evaluate((id) => (id == null ? 0 : window.game.inv.countOf(id)), W('shingle_stairs'));
     check('timberwright: crafting shingle stairs at a crafting table earns Raise the Roof', !a.before && a.earned && got === 4, J({ ...a, got }));
     check('timberwright: no problems after the section', noProblems(g), problems(g).join('; '));
+  });
+}
+
+/**
+ * In the page: generates fresh chunks far from the player whose centre column is in one of the
+ * biomes asked for (`want`: { biomeKey: how many }), found on a fixed grid of chunk coordinates
+ * (so the same chunks at seed e2e every run), and records every block the mods set while each
+ * chunk generates (the chunkGenerated hooks). Returns { chunks: [{ cx, cz, biome }], placed:
+ * [{ x, y, z, id, before, below, biome, cx, cz }] }: `before` is the cell before the mod set it,
+ * `below` the block under it, `biome` the key of its column. The new chunks are dropped afterwards.
+ */
+const scanChunksSrc = `async (want) => {
+  const { GEN_HOOKS, POPULATED } = await import('/src/world.js');
+  const { BIOME_KEYS } = await import('/src/biomes.js');
+  const { world, player } = window.game;
+  const pcx = Math.floor(player.pos[0]) >> 4, pcz = Math.floor(player.pos[2]) >> 4;
+  const left = { ...want }, picks = [];
+  for (let r = 0; r <= 48 && Object.values(left).some((n) => n > 0); r++) {
+    for (let i = -r; i <= r; i++) for (const [dx, dz] of [[i, -r], [i, r], [-r, i], [r, i]]) {
+      if (r && Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+      const cx = 24 + dx * 7, cz = -24 + dz * 7; // a grid every 7 chunks, centred away from the spawn
+      if (Math.abs(cx - pcx) < 12 && Math.abs(cz - pcz) < 12) continue;
+      if (picks.some((p) => p.cx === cx && p.cz === cz)) continue;
+      const biome = BIOME_KEYS[world.biomeAt(cx * 16 + 8, cz * 16 + 8)];
+      if (left[biome] > 0) { left[biome]--; picks.push({ cx, cz, biome }); }
+    }
+  }
+  const hooks = GEN_HOOKS.splice(0), placed = [];
+  let at = null;
+  GEN_HOOKS.push((raw) => {
+    const rec = { ...raw, setBlock: (x, y, z, id) => {
+      const before = raw.getBlock(x, y, z), done = raw.setBlock(x, y, z, id);
+      if (done) placed.push({ x, y, z, id, before, below: raw.getBlock(x, y - 1, z), biome: BIOME_KEYS[raw.biome(x, z)], cx: at.cx, cz: at.cz });
+      return done;
+    } };
+    for (const h of hooks) h(rec);
+  });
+  try {
+    for (const p of picks) {
+      const had = new Set(world.chunks.keys());
+      at = p;
+      world.ensure(p.cx, p.cz, POPULATED);
+      for (const [k, c] of [...world.chunks]) if (!had.has(k) && Math.abs(c.cx - p.cx) <= 1 && Math.abs(c.cz - p.cz) <= 1) world.chunks.delete(k);
+    }
+  } finally { GEN_HOOKS.length = 0; GEN_HOOKS.push(...hooks); }
+  return { chunks: picks, placed };
+}`;
+
+// ---------- hearthside_kitchen: the berry bush crop, wild bushes in forests, flour and dishes, no game crops ----------
+if (MODS2.includes('hearthside_kitchen')) {
+  await withMods(['hearthside_kitchen'], async (g, ids) => {
+    const page = g.page;
+    const H = (k) => ids[`hearthside_kitchen:${k}`];
+    const J = (x) => JSON.stringify(x);
+    const content = JSON.parse(fs.readFileSync(path.join(MODS, 'hearthside_kitchen', 'content.json'), 'utf8'));
+    const crop = content.crops.berry_bush;
+    const ripeKey = `berry_bush~${crop.stages.length - 1}`;
+
+    // What it registers: the crop's stages, berries and flour; nothing of the game's wheat or tomato.
+    const reg = await page.evaluate(async () => {
+      const { BLOCKS } = await import('/src/blocks.js');
+      const { ITEMS } = await import('/src/items.js');
+      const keys = [];
+      BLOCKS.forEach((b) => { if (b && b.mod === 'hearthside_kitchen') keys.push(b.key.split(':')[1]); });
+      for (const it of Object.values(ITEMS)) if (it && it.mod === 'hearthside_kitchen') keys.push(it.key.split(':')[1]);
+      return { keys, global: typeof globalThis.havenCrops };
+    });
+    const stages = crop.stages.map((_, i) => (i ? `berry_bush~${i}` : 'berry_bush')); // keys; ids[`hearthside_kitchen:${key}`]
+    check('hearthside_kitchen: the berry bush is an api.crops crop with stages berry_bush, ~1 ... (ripe last), planted from berries',
+      stages.every((k) => reg.keys.includes(k)) && !reg.keys.includes(`berry_bush~${crop.stages.length}`) && crop.seed === 'hearthside_kitchen:berries'
+      && H('berries') !== undefined && H('flour') !== undefined, J(reg.keys));
+    const game = reg.keys.filter((k) => /wheat|tomato|bread|soup/.test(k));
+    check('hearthside_kitchen: registers no wheat, tomato, bread or tomato soup, and sets no globalThis.havenCrops', game.length === 0 && reg.global === 'undefined', J({ game, global: reg.global }));
+
+    // Planting, growing and breaking, in Survival, on a pad high in open air.
+    const farm = await page.evaluate(async ({ ids, stages }) => {
+      const { tickCrop } = await import('/src/farming.js');
+      const { world, player, inv, entities, breakBlock } = window.game;
+      player.mode = 'survival';
+      const p = player.pos.map(Math.floor);
+      const ox = p[0] - 40, oy = p[1] + 30, oz = p[2];
+      for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) for (let y = -2; y <= 3; y++) world.setBlock(ox + x, oy + y, oz + z, y < 0 ? ids.DIRT : ids.AIR);
+      const F = [ox, oy - 1, oz], D = [ox + 2, oy - 1, oz];
+      world.setBlock(...F, ids.FARMLAND);
+      player.pos = [ox + 0.5, oy + 0.01, oz + 2.5]; player.vel = [0, 0, 0]; player.flying = true;
+      const sel = window.game.ui.game.getSelected();
+      inv.slots.fill(null);
+      inv.slots[sel] = { id: ids['hearthside_kitchen:berries'], count: 3 };
+      const hit = (q) => ({ hit: q, normal: [0, 1, 0], id: world.getBlock(...q), point: [q[0] + 0.5, q[1] + 1, q[2] + 0.5] });
+      const out = {};
+      out.onDirt = window.game.useHeld(hit(D));
+      out.aboveDirt = world.getBlock(D[0], D[1] + 1, D[2]);
+      out.planted = window.game.useHeld(hit(F));
+      const C = [F[0], F[1] + 1, F[2]];
+      out.stage0 = world.getBlock(...C);
+      out.berriesLeft = inv.countOf(ids['hearthside_kitchen:berries']);
+      // Growth: the game's random tick on the crop (farming.js tickCrop), as often as it takes.
+      const seen = [world.getBlock(...C)];
+      let ticks = 0;
+      while (ticks < 2000 && world.getBlock(...C) !== ids[stages[stages.length - 1]]) {
+        tickCrop(world, ...C);
+        ticks++;
+        if (world.getBlock(...C) !== seen[seen.length - 1]) seen.push(world.getBlock(...C));
+      }
+      for (let n = 0; n < 50; n++) tickCrop(world, ...C, () => 0);
+      out.seen = seen; out.ticks = ticks; out.after = world.getBlock(...C);
+      const dig = (q, id) => {
+        entities.items.length = 0;
+        world.setBlock(q[0], q[1] - 1, q[2], ids.FARMLAND);
+        world.setBlock(...q, id);
+        breakBlock({ hit: q, id, normal: [0, 1, 0] });
+        const r = { gone: world.getBlock(...q) === 0, drops: entities.items.map((it) => [it.id, it.count]) };
+        entities.items.length = 0;
+        return r;
+      };
+      out.young = dig(C, ids[stages[1]]);
+      out.earnedYoung = window.game.achievements.tracker.has('hearthside_kitchen:bramble_picker');
+      out.ripe = dig(C, ids[stages[stages.length - 1]]);
+      player.flying = false;
+      return out;
+    }, { ids, stages: stages.map((k) => `hearthside_kitchen:${k}`) });
+    check('hearthside_kitchen: berries plant the berry bush\'s first stage on farmland (one berry used) and do nothing on dirt',
+      farm.planted === true && farm.stage0 === H('berry_bush') && farm.berriesLeft === 2 && farm.onDirt === false && farm.aboveDirt === 0, J(farm));
+    check('hearthside_kitchen: the game\'s crop ticks grow it stage by stage to the ripe stage, where it stays',
+      J(farm.seen) === J(stages.map(H)) && farm.after === H(ripeKey), J({ seen: farm.seen, ticks: farm.ticks, after: farm.after }));
+    const sum = (drops, id) => drops.filter(([i]) => i === id).reduce((n, [, c]) => n + c, 0);
+    const young = crop.youngDrops.map(([k, n]) => [ids[k], n]);
+    check('hearthside_kitchen: breaking a young bush drops what youngDrops says', farm.young.gone && J(farm.young.drops) === J(young), J({ young: farm.young, youngDrops: crop.youngDrops }));
+    const [[, rmin, rmax]] = crop.drops, got = sum(farm.ripe.drops, H('berries'));
+    check(`hearthside_kitchen: breaking a ripe bush drops ${rmin} to ${rmax} berries and nothing else`,
+      farm.ripe.gone && got >= rmin && got <= rmax && farm.ripe.drops.every(([i]) => i === H('berries')), J(farm.ripe));
+    const earned = await page.waitForFunction(() => window.game.achievements.tracker.has('hearthside_kitchen:bramble_picker'), null, { timeout: 5000 }).then(() => true, () => false);
+    check('hearthside_kitchen: breaking a ripe bush in Survival earns Bramble Picker (a young one does not)', !farm.earnedYoung && earned, J({ earnedYoung: farm.earnedYoung, earned }));
+
+    // Wild bushes: forest chunks and desert chunks at seed e2e, every block the mod sets recorded.
+    const { BUSH_BIOMES } = await import(pathToFileURL(path.join(MODS, 'hearthside_kitchen', 'main.js')).href);
+    const want = Object.fromEntries([...BUSH_BIOMES.map((b) => [b, 4]), ['desert', 8]]);
+    const scan = await page.evaluate(`(${scanChunksSrc})(${J(want)})`);
+    const forestChunks = scan.chunks.filter((c) => c.biome !== 'desert'), desertChunks = scan.chunks.filter((c) => c.biome === 'desert');
+    const inDesert = scan.placed.filter((p) => desertChunks.some((c) => c.cx === p.cx && c.cz === p.cz));
+    check('hearthside_kitchen: the wild bush biomes are forests, and include forest but not desert', BUSH_BIOMES.includes('forest') && !BUSH_BIOMES.includes('desert')
+      && BUSH_BIOMES.every((b) => /forest|taiga|woods|rainforest/.test(b)), J(BUSH_BIOMES));
+    check(`hearthside_kitchen: wild ripe bushes generate in the ${forestChunks.length} forest chunks scanned`, forestChunks.length >= 8 && scan.placed.length > 0,
+      J({ chunks: scan.chunks, placed: scan.placed.length }));
+    check(`hearthside_kitchen: none in the ${desertChunks.length} desert chunks scanned`, desertChunks.length >= 4 && inDesert.length === 0, J({ desertChunks, inDesert }));
+    const bad = scan.placed.filter((p) => p.id !== H(ripeKey) || p.before !== ids.AIR || p.below !== ids.GRASS || !BUSH_BIOMES.includes(p.biome));
+    const perChunk = {};
+    for (const p of scan.placed) perChunk[`${p.cx},${p.cz}`] = (perChunk[`${p.cx},${p.cz}`] || 0) + 1;
+    check('hearthside_kitchen: every block it sets in generation is a ripe bush, in an air cell, on grass, in a forest column; at most 3 a chunk',
+      bad.length === 0 && Object.values(perChunk).every((n) => n <= 3), J({ bad: bad.slice(0, 5), perChunk }));
+
+    // Grids: flour from the game's wheat, each dish from its recipe, the game's bread untouched.
+    const name = (r) => ids[r];
+    const grids = await page.evaluate(async ({ ids, recipes }) => {
+      const { CraftGrid } = await import('/src/screens.js');
+      const make = (cells) => {
+        const grid = new CraftGrid(cells.length > 4 ? 3 : 2);
+        cells.forEach((id, i) => { grid.cells[i] = id ? { id, count: 1 } : null; });
+        const r = grid.result();
+        return r ? r.out : null;
+      };
+      return {
+        made: recipes.map((cells) => make(cells)),
+        bread: make([ids.WHEAT, ids.WHEAT, ids.WHEAT, null, null, null, null, null, null]),
+      };
+    }, { ids, recipes: content.recipes.map((r) => r.inputs.flatMap(([n, c]) => new Array(c).fill(name(n)))) });
+    const wrong = content.recipes.map((r, i) => (J(grids.made[i]) === J([name(r.output[0]), r.output[1]]) ? null : `${r.output[0]}: ${J(grids.made[i])}`)).filter(Boolean);
+    check(`hearthside_kitchen: flour crafts from 2 of the game's Wheat, and each of the ${content.recipes.length - 1} dishes crafts from its recipe`,
+      content.recipes[0].output[0] === 'hearthside_kitchen:flour' && J(content.recipes[0].inputs) === J([['WHEAT', 2]]) && wrong.length === 0, wrong.join('; '));
+    check('hearthside_kitchen: 3 Wheat in a row still make the game\'s Bread', J(grids.bread) === J([ids.BREAD, 1]), J(grids.bread));
+    const usesGame = ['CARROT', 'POTATO', 'PUMPKIN'].filter((k) => content.recipes.some((r) => r.inputs.some(([n]) => n === k)));
+    check('hearthside_kitchen: dishes use the game\'s Carrot, Potato and Pumpkin', usesGame.length === 3, J(usesGame));
+
+    // Eating: each food it adds, held right-click in Survival, restores the food content.json declares.
+    await page.evaluate(() => { document.getElementById('menu').hidden = false; });
+    await page.click('#play');
+    await page.waitForFunction(() => window.game.state === 'playing', null, { timeout: 10000 });
+    const foods = Object.entries(content.items).filter(([, it]) => it.food);
+    const ate = [];
+    for (const [k, it] of foods) {
+      await page.evaluate((id) => {
+        const { player, inv } = window.game;
+        player.mode = 'survival'; player.flying = false; player.hunger = 2; player.saturation = 0; player.pitch = 1.4; // looking at the sky
+        inv.slots.fill(null);
+        inv.slots[window.game.ui.game.getSelected()] = { id, count: 1 };
+      }, H(k));
+      await page.dispatchEvent('#game', 'mousedown', { button: 2 });
+      await page.waitForFunction((id) => window.game.inv.countOf(id) === 0, H(k), { timeout: 20000 }).catch(() => {});
+      await page.evaluate(() => window.dispatchEvent(new MouseEvent('mouseup', { button: 2 })));
+      const hunger = await page.evaluate(() => window.game.player.hunger);
+      ate.push([k, it.food, hunger - 2]);
+    }
+    const badFood = ate.filter(([, food, got]) => got !== food);
+    check(`hearthside_kitchen: eating each of its ${foods.length} foods restores the food it declares`, foods.length >= 7 && badFood.length === 0, J(ate));
+    // The achievement for the tart: craft one at a crafting table, in Survival.
+    const B_ = H('berries'), FL = H('flour');
+    const a = await tableCraft(page, ids, [B_, B_, B_, B_, FL, null, null, null, null], 'hearthside_kitchen:sweet_tooth');
+    const tarts = await page.evaluate((id) => window.game.inv.countOf(id), H('berry_tart'));
+    check('hearthside_kitchen: crafting a Berry Tart at a crafting table earns Sweet Tooth', !a.before && a.earned && tarts === 1, J({ ...a, tarts }));
+
+    check('hearthside_kitchen: no problems after the section', noProblems(g), problems(g).join('; '));
+  });
+}
+
+// ---------- verdant_wilds: each flower only in the biomes it names; no fern, cattail, moss, logs or cobble ----------
+if (MODS2.includes('verdant_wilds')) {
+  await withMods(['verdant_wilds'], async (g, ids) => {
+    const page = g.page;
+    const V = (k) => ids[`verdant_wilds:${k}`];
+    const J = (x) => JSON.stringify(x);
+    const { FLORA } = await import(pathToFileURL(path.join(MODS, 'verdant_wilds', 'main.js')).href);
+    const kinds = Object.keys(FLORA);
+    const own = await page.evaluate(async () => {
+      const { BLOCKS } = await import('/src/blocks.js');
+      const { ITEMS } = await import('/src/items.js');
+      const keys = [];
+      BLOCKS.forEach((b) => { if (b && b.mod === 'verdant_wilds') keys.push(b.key.split(':')[1]); });
+      for (const it of Object.values(ITEMS)) if (it && it.mod === 'verdant_wilds') keys.push(it.key.split(':')[1]);
+      return keys;
+    });
+    check('verdant_wilds: registers its seven flowers (lavender, bluebell, marigold, snowdrop and three new) and no fern, cattail or moss',
+      J([...own].sort()) === J([...kinds].sort()) && kinds.length === 7 && ['lavender', 'bluebell', 'marigold', 'snowdrop'].every((k) => kinds.includes(k))
+      && !own.some((k) => /fern|cattail|moss/.test(k)), J(own));
+    const biomes = [...new Set(kinds.flatMap((k) => FLORA[k].biomes))];
+    const added = await page.evaluate(async () => (await import('/src/biomes.js')).BIOME_KEYS.slice(9));
+    const forNew = kinds.filter((k) => FLORA[k].biomes.every((b) => added.includes(b)));
+    check('verdant_wilds: two or three of its flowers grow only in biomes game 2.5 added', forNew.length >= 2 && forNew.length <= 3, J(forNew));
+
+    // Every block it sets while chunks of each named biome (and some it names none for) generate.
+    const want = Object.fromEntries([...biomes.map((b) => [b, 3]), ['desert', 2], ['ocean', 2], ['ashlands', 2]]);
+    const scan = await page.evaluate(`(${scanChunksSrc})(${J(want)})`);
+    const keyOf = Object.fromEntries(kinds.map((k) => [V(k), k]));
+    const notFlower = scan.placed.filter((p) => !keyOf[p.id]);
+    const logsOrCobble = scan.placed.filter((p) => /LOG|COBBLE|MOSS/.test(Object.keys(ids).find((n) => ids[n] === p.id && !n.includes(':')) || ''));
+    check('verdant_wilds: it places only its flowers in generation: no log, cobble or moss blocks', notFlower.length === 0 && logsOrCobble.length === 0,
+      J({ notFlower: notFlower.slice(0, 5), logsOrCobble: logsOrCobble.length }));
+    const outside = scan.placed.filter((p) => keyOf[p.id] && (!FLORA[keyOf[p.id]].biomes.includes(p.biome) || p.before !== ids.AIR
+      || !FLORA[keyOf[p.id]].ground.map((n) => ids[n]).includes(p.below)));
+    check(`verdant_wilds: over ${scan.chunks.length} fixed chunks, each flower is set only in biomes its row names, on its ground, in an air cell`,
+      scan.placed.length > 0 && outside.length === 0, J(outside.slice(0, 5).map((p) => ({ ...p, kind: keyOf[p.id] }))));
+    const count = Object.fromEntries(kinds.map((k) => [k, scan.placed.filter((p) => p.id === V(k)).length]));
+    check('verdant_wilds: each of the seven flowers appears in the scan', kinds.every((k) => count[k] > 0), J({ count, chunks: scan.chunks.map((c) => c.biome) }));
+
+    // Field Botanist: pick each of the seven flowers in Survival.
+    const picks = await page.evaluate(({ list, grass }) => {
+      const { world, player, breakBlock } = window.game;
+      player.mode = 'survival';
+      const p = player.pos.map(Math.floor), q = [p[0] + 2, p[1] + 20, p[2]];
+      world.setBlock(q[0], q[1] - 1, q[2], grass);
+      const earned = [];
+      for (const id of list) {
+        world.setBlock(...q, id);
+        breakBlock({ hit: q, id, normal: [0, 1, 0] });
+        earned.push(window.game.achievements.tracker.has('verdant_wilds:field_botanist'));
+      }
+      return earned;
+    }, { list: kinds.map(V), grass: ids.GRASS });
+    const earned = await page.waitForFunction(() => window.game.achievements.tracker.has('verdant_wilds:field_botanist'), null, { timeout: 5000 }).then(() => true, () => false);
+    check('verdant_wilds: picking all seven flowers in Survival earns Field Botanist, not before the seventh', picks.slice(0, 6).every((e) => !e) && earned, J({ picks, earned }));
+    check('verdant_wilds: no problems after the section', noProblems(g), problems(g).join('; '));
   });
 }
 
