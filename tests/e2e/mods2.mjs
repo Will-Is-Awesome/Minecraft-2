@@ -851,12 +851,12 @@ if (MODS2.includes('hearthside_kitchen')) {
         inv.slots[window.game.ui.game.getSelected()] = { id, count: 1 };
       }, H(k));
       await page.dispatchEvent('#game', 'mousedown', { button: 2 });
-      await page.waitForFunction((id) => window.game.inv.countOf(id) === 0, H(k), { timeout: 20000 }).catch(() => {});
+      const eaten = await page.waitForFunction((id) => window.game.inv.countOf(id) === 0, H(k), { timeout: 20000 }).then(() => true, () => false);
       await page.evaluate(() => window.dispatchEvent(new MouseEvent('mouseup', { button: 2 })));
       const hunger = await page.evaluate(() => window.game.player.hunger);
-      ate.push([k, it.food, hunger - 2]);
+      ate.push([k, it.food, hunger - 2, eaten ? 'eaten' : 'not eaten in 20 s']);
     }
-    const badFood = ate.filter(([, food, got]) => got !== food);
+    const badFood = ate.filter(([, food, got, eaten]) => got !== food || eaten !== 'eaten');
     check(`hearthside_kitchen: eating each of its ${foods.length} foods restores the food it declares`, foods.length >= 7 && badFood.length === 0, J(ate));
     // The achievement for the tart: craft one at a crafting table, in Survival.
     const B_ = H('berries'), FL = H('flour');
@@ -904,6 +904,12 @@ if (MODS2.includes('verdant_wilds')) {
       || !FLORA[keyOf[p.id]].ground.map((n) => ids[n]).includes(p.below)));
     check(`verdant_wilds: over ${scan.chunks.length} fixed chunks, each flower is set only in biomes its row names, on its ground, in an air cell`,
       scan.placed.length > 0 && outside.length === 0, J(outside.slice(0, 5).map((p) => ({ ...p, kind: keyOf[p.id] }))));
+    // Drifts differ from chunk to chunk: one fixed set of drift spots would allow at most 2 drifts x 14
+    // tries = 28 cells (relative to the chunk) however many chunks are scanned.
+    const cells = new Set(scan.placed.map((p) => `${p.x & 15},${p.z & 15}`));
+    const flowerChunks = new Set(scan.placed.map((p) => `${p.cx},${p.cz}`));
+    check('verdant_wilds: drift spots differ between chunks (more than 28 distinct cells within the chunk over the scan)',
+      cells.size > 28 && flowerChunks.size >= 10, J({ cells: cells.size, chunks: flowerChunks.size }));
     const count = Object.fromEntries(kinds.map((k) => [k, scan.placed.filter((p) => p.id === V(k)).length]));
     check('verdant_wilds: each of the seven flowers appears in the scan', kinds.every((k) => count[k] > 0), J({ count, chunks: scan.chunks.map((c) => c.biome) }));
 
