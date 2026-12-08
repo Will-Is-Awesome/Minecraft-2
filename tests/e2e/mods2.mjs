@@ -1357,6 +1357,19 @@ if (MODS2.includes('runic_arcana')) {
     const glow = await page.waitForFunction(() => window.game.achievements.tracker.has('runic_arcana:gloom_to_glow'), null, { timeout: 5000 }).then(() => true, () => false);
     check('runic_arcana: the arcane altar turns one Gloom Essence into 4 lumina shards and earns Gloom to Glow (Survival)',
       altar.looked === R('arcane_altar') && J(got) === J([0, 4]) && glow, J({ altar, got, glow }));
+    // Its crop table is the game's own: all six crops' last stages, and the pumpkin's last vine growing into a Pumpkin.
+    const { GAME_CROPS: RUNIC_CROPS = {}, GROWS_INTO = {} } = await import(pathToFileURL(path.join(MODS, 'runic_arcana', 'main.js')).href);
+    const gameCrops = await page.evaluate(async () => {
+      const { CROPS } = await import('/src/content.js');
+      const { B, BLOCKS } = await import('/src/blocks.js');
+      const name = (id) => Object.keys(B).find((k) => B[k] === id);
+      const last = Object.fromEntries(CROPS.map((c) => [c.block, c.stages - 1]));
+      const into = {};
+      for (const c of CROPS) { const n = BLOCKS[B[`${c.block}_${c.stages - 1}`]].crop.next; if (n !== null) into[c.block] = name(n); }
+      return { last, into };
+    });
+    check('runic_arcana: its crop table is the game\'s CROPS (six crops, last stages, the pumpkin vine grows into a Pumpkin)',
+      Object.keys(gameCrops.last).length === 6 && J(RUNIC_CROPS) === J(gameCrops.last) && J(GROWS_INTO) === J(gameCrops.into), J({ mod: [RUNIC_CROPS, GROWS_INTO], game: gameCrops }));
     check('runic_arcana: no problems after the section', noProblems(g), problems(g).join('; '));
   });
 
@@ -1503,6 +1516,34 @@ if (MODS2.includes('brassworks')) {
     const wetAfter = await page.evaluate(({ wet, ids }) => [1, 2, 3].map((d) => window.game.world.getBlock(wet[0], wet[1] - d, wet[2])), { wet, ids });
     check('brassworks: a drill digs the stone under it and stops at water, leaving it and what lies below',
       J(wetAfter) === J([0, ids.WATER, ids.STONE]), J({ wetAfter, want: [0, ids.WATER, ids.STONE] }));
+    // A drill stops at another Brassworks machine in its shaft: the machine and what it holds survive.
+    const gp = await page.evaluate(`(${padSrc})(${J(ids)}, ${ids.STONE}, -22)`);
+    const gen = [gp[0], gp[1] + 2, gp[2]], rig = [gp[0], gp[1] + 4, gp[2]];
+    await page.evaluate(({ gen, ids }) => { if (ids['brassworks:cobble_generator'] !== undefined) window.game.world.setBlock(...gen, ids['brassworks:cobble_generator']); }, { gen, ids });
+    await page.evaluate(`(${useOnSrc})(${J(gen)}, null, 0)`); // connect the generator
+    await ticks(6, 3); // it makes cobblestone
+    await page.evaluate(({ gen, rig, ids }) => {
+      const { world } = window.game;
+      world.setBlock(gen[0], gen[1] + 1, gen[2], ids.STONE);
+      if (ids['brassworks:drill_rig'] !== undefined) world.setBlock(...rig, ids['brassworks:drill_rig']);
+    }, { gen, rig, ids });
+    await page.evaluate(`(${useOnSrc})(${J(rig)}, null, 0)`);
+    await page.evaluate(`(${useOnSrc})(${J(rig)}, ${ids.COAL}, 2)`);
+    await ticks(20, 2);
+    const genAfter = await page.evaluate(({ gen }) => [window.game.world.getBlock(gen[0], gen[1] + 1, gen[2]), window.game.world.getBlock(...gen)], { gen });
+    await page.evaluate(({ rig }) => window.game.world.setBlock(...rig, 0), { rig }); // out of the way of the look down at the generator
+    const genUse = await page.evaluate(`(${useOnSrc})(${J(gen)}, null, 0)`);
+    const genCobble = await page.evaluate((ids) => window.game.inv.countOf(ids.COBBLE), ids);
+    check('brassworks: a drill above a cobblestone generator digs down to it and stops; the generator and its cobblestone survive',
+      genAfter[0] === 0 && genAfter[1] === M('cobble_generator') && genUse.looked === M('cobble_generator') && genCobble >= 4, J({ genAfter, genUse, genCobble }));
+
+    // Its crop table is the game's own: every field crop, its last stage and its seed (the pumpkin has no ripe stage).
+    const { GAME_CROPS: BRASS_CROPS = {} } = await import(pathToFileURL(path.join(MODS, 'brassworks', 'main.js')).href);
+    const gameRipe = await page.evaluate(async () => {
+      const { CROPS } = await import('/src/content.js');
+      return Object.fromEntries(CROPS.filter((c) => c.ripe).map((c) => [c.block, { last: c.stages - 1, seed: c.seed }]));
+    });
+    check('brassworks: its crop table (block, last stage, seed) is the game\'s CROPS with a ripe stage', J(BRASS_CROPS) === J(gameRipe), J({ mod: BRASS_CROPS, game: gameRipe }));
     check('brassworks: no problems after the section', noProblems(g), problems(g).join('; '));
   });
 }
