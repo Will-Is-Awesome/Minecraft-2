@@ -463,4 +463,208 @@ if (MODS2.includes('forgewright')) {
   });
 }
 
+/**
+ * Crafts once at a crafting table through its screen, in Survival: lays `cells` (9 ids or nulls,
+ * row-major) in the table grid, shift-clicks the output, waits for `achievement` ('mod:key').
+ * Returns { before, earned }. Closes the screen.
+ */
+async function tableCraft(page, ids, cells, achievement) {
+  const T = await page.evaluate((ids) => {
+    const { world, player, inv } = window.game;
+    player.mode = 'survival';
+    player.flying = false;
+    inv.slots.fill(null);
+    const p = [Math.floor(player.pos[0]) + 1, Math.floor(player.pos[1]), Math.floor(player.pos[2]) + 1];
+    world.setBlock(...p, ids.CRAFTING_TABLE);
+    return p;
+  }, ids);
+  await page.evaluate((p) => { document.getElementById('menu').hidden = true; window.game.openBlock(...p); }, T);
+  await page.waitForFunction(() => window.game.ui.screen === 'table', null, { timeout: 10000 });
+  const before = await page.evaluate((a) => window.game.achievements.tracker.has(a), achievement);
+  await page.evaluate((cells) => {
+    const { ui } = window.game;
+    cells.forEach((id, i) => { ui.tableGrid.cells[i] = id ? { id, count: 1 } : null; });
+    ui.afterChange();
+  }, cells);
+  await page.click('#bs-out .slot', { modifiers: ['Shift'], timeout: 5000 }).catch(() => {});
+  const earned = await page.waitForFunction((a) => window.game.achievements.tracker.has(a), achievement, { timeout: 10000 }).then(() => true, () => false);
+  await page.keyboard.press('KeyE');
+  return { before, earned };
+}
+
+/**
+ * In the page: places each id through the game's placing code on top of its own floor cell, the
+ * player standing clear and looking north. Returns [{ id, placed, got, shape, half, facing, joined }]
+ * per id; for the ids in `again` it places the same block a second time on the first and `joined`
+ * is what the cell holds after that.
+ */
+const placeEachSrc = `async (ids, list, again) => {
+  const { BLOCKS } = await import('/src/blocks.js');
+  const game = window.game, { world, player } = game;
+  player.mode = 'creative'; player.flying = true; player.vel = [0, 0, 0];
+  const start = player.pos.slice(), p0 = start.map(Math.floor);
+  const ox = p0[0] - 6, oy = p0[1] + 40, oz = p0[2] - 12;
+  const out = [];
+  list.forEach((id, n) => {
+    if (!BLOCKS[id]) { out.push({ id, placed: false }); return; }
+    const x = ox + (n % 7) * 2, z = oz + Math.floor(n / 7) * 6; // rows of 7, inside the loaded chunks
+    for (let y = -1; y <= 2; y++) world.setBlock(x, oy + y, z, y < 0 ? ids.STONE : ids.AIR);
+    player.pos = [x + 0.5, oy + 0.01, z + 4.5]; player.yaw = 0; player.pitch = -0.3; // looking north (-z)
+    const hit = (h) => ({ hit: h, normal: [0, 1, 0], id: world.getBlock(...h), point: [h[0] + 0.5, h[1] + 1, h[2] + 0.5] });
+    const placed = game.placeBlock(hit([x, oy - 1, z]), id);
+    let got = world.getBlock(x, oy, z);
+    let joined = null;
+    if (again.includes(id)) { game.placeBlock(hit([x, oy, z]), id); joined = world.getBlock(x, oy, z); }
+    out.push({ id, placed, got, shape: BLOCKS[got]?.shape, half: BLOCKS[got]?.half, facing: BLOCKS[got]?.facing, joined });
+  });
+  player.pos = start; player.vel = [0, 0, 0];
+  return out;
+}`;
+
+// ---------- masons_palette: chiseled, tile and pillar forms of five game stones craft and place; tile slabs and stairs ----------
+if (MODS2.includes('masons_palette')) {
+  await withMods(['masons_palette'], async (g, ids) => {
+    const page = g.page;
+    const M = (k) => ids[`masons_palette:${k}`];
+    const J = (x) => JSON.stringify(x);
+    // The five families: the game's raw, polished and bricks of each.
+    const FAMILIES = {
+      stone: ['STONE', 'POLISHED_STONE', 'STONE_BRICKS'], slate: ['SLATE', 'POLISHED_SLATE', 'SLATE_BRICKS'],
+      granite: ['GRANITE', 'POLISHED_GRANITE', 'GRANITE_BRICKS'], marble: ['MARBLE', 'POLISHED_MARBLE', 'MARBLE_BRICKS'],
+      basalt: ['BASALT', 'POLISHED_BASALT', 'BASALT_BRICKS'],
+    };
+    // What each recipe is: [mod key, grid width, cells as letters, output count]. P polished, K bricks, T tiles.
+    const recipes = [];
+    for (const [f, [, P, K]] of Object.entries(FAMILIES)) {
+      const L = { P: ids[P], K: ids[K], T: M(`${f}_tiles`) };
+      const cells = (s) => [...s].map((c) => (c === '.' ? null : L[c]));
+      recipes.push([`chiseled_${f}`, 3, cells('K..K.....'), 2], [`chiseled_${f}`, 2, cells('.K.K'), 2]);
+      recipes.push([`${f}_tiles`, 2, cells('PKKP'), 4]);
+      recipes.push([`${f}_pillar`, 3, cells('.P..P..P.'), 3]);
+      recipes.push([`${f}_tile_slab`, 3, cells('......TTT'), 6]);
+      recipes.push([`${f}_tile_stairs`, 3, cells('T..TT.TTT'), 4]);
+    }
+    const r = await page.evaluate(async ({ ids, recipes }) => {
+      const { CraftGrid } = await import('/src/screens.js');
+      const { BLOCKS } = await import('/src/blocks.js');
+      const { EXTRA_ORES } = await import('/src/world.js');
+      const make = (w, cells) => {
+        const grid = new CraftGrid(w);
+        cells.forEach((id, i) => { grid.cells[i] = id ? { id, count: 1 } : null; });
+        const res = grid.result();
+        return res ? res.out : null;
+      };
+      const made = recipes.map(([k, w, cells]) => make(w, cells));
+      const own = [];
+      BLOCKS.forEach((b, i) => { if (b && b.mod === 'masons_palette' && !b.key.includes('~')) own.push([b.key.split(':')[1], b.shape, b.base === undefined ? null : BLOCKS[b.base].key]); });
+      return {
+        made, own,
+        ores: EXTRA_ORES.filter((o) => BLOCKS[o.block]?.mod === 'masons_palette').length,
+        stoneSquare: make(2, [ids.STONE, ids.STONE, ids.STONE, ids.STONE]),
+      };
+    }, { ids, recipes });
+    const wrong = recipes.map(([k, w, , n], i) => (M(k) !== undefined && J(r.made[i]) === J([M(k), n]) ? null : `${k} (${w}x${w}): ${J(r.made[i])}`)).filter(Boolean);
+    check(`masons_palette: all ${recipes.length} recipes (chiseled, tiles, pillar, tile slab, tile stairs of 5 families) craft from the family's game stone`,
+      wrong.length === 0, wrong.join('; '));
+    const full = r.own.filter(([, shape]) => shape === 'cube');
+    check('masons_palette: 15 full blocks (chiseled, tiles, pillar of 5 families) and a slab and stairs of each tile block; no ores',
+      full.length === 15 && r.own.length === 25 && r.ores === 0, J(r));
+    check('masons_palette: tile slabs join into their tile block (full)', Object.keys(FAMILIES).every((f) => r.own.some(([k, , base]) => k === `${f}_tile_slab` && base === `masons_palette:${f}_tiles`)), J(r.own));
+    check('masons_palette: 4 game Stone in a square still make 4 of the game\'s Polished Stone', J(r.stoneSquare) === J([ids.POLISHED_STONE, 4]), J(r.stoneSquare));
+    const names = r.own.map(([k]) => k);
+    const gameStones = names.filter((k) => /^(polished_|cobble|mossy|sandstone|limestone|stone_bricks)|_bricks$/.test(k) || Object.keys(FAMILIES).includes(k));
+    check('masons_palette: registers none of the game\'s stones, polished or brick forms', gameStones.length === 0, gameStones.join(', '));
+
+    // Each block places through the game's placing code; slabs and stairs report their shape.
+    const fulls = full.map(([k]) => M(k));
+    const slabs = Object.keys(FAMILIES).map((f) => M(`${f}_tile_slab`)), stairs = Object.keys(FAMILIES).map((f) => M(`${f}_tile_stairs`));
+    const placed = await page.evaluate(`(${placeEachSrc})(${J(ids)}, ${J([...fulls, ...slabs, ...stairs])}, ${J(slabs)})`);
+    const at = (id) => placed.find((p) => p.id === id);
+    const badFull = fulls.filter((id) => !(at(id)?.placed && at(id).got === id && at(id).shape === 'cube'));
+    check('masons_palette: each of the 15 full blocks places', fulls.length === 15 && badFull.length === 0, J(badFull.map(at)));
+    const badSlab = Object.keys(FAMILIES).filter((f, i) => {
+      const p = at(slabs[i]);
+      return !(p?.placed && p.got === slabs[i] && p.shape === 'slab' && p.half === 'bottom' && p.joined === M(`${f}_tiles`));
+    });
+    check('masons_palette: each tile slab places as a bottom slab (shape slab) and a second one joins it into the tile block', badSlab.length === 0, J(slabs.map(at)));
+    const badStairs = stairs.filter((id) => !(at(id)?.placed && at(id).shape === 'stairs' && at(id).facing === 'n' && at(id).got === id));
+    check('masons_palette: each tile stairs places facing north (shape stairs)', badStairs.length === 0, J(stairs.map(at)));
+
+    // The achievement: craft a pillar at a crafting table, in Survival.
+    const cells = [null, ids.POLISHED_MARBLE, null, null, ids.POLISHED_MARBLE, null, null, ids.POLISHED_MARBLE, null];
+    const a = await tableCraft(page, ids, cells, 'masons_palette:raised_in_stone');
+    const got = await page.evaluate((id) => (id == null ? 0 : window.game.inv.countOf(id)), M('marble_pillar'));
+    check('masons_palette: crafting a pillar at a crafting table earns Raised in Stone', !a.before && a.earned && got === 3, J({ ...a, got }));
+    check('masons_palette: no problems after the section', noProblems(g), problems(g).join('; '));
+  });
+}
+
+// ---------- timberwright: parquet, shingles, crate, bookshelf, lattice from any wood; shingle slab and stairs ----------
+if (MODS2.includes('timberwright')) {
+  await withMods(['timberwright'], async (g, ids) => {
+    const page = g.page;
+    const W = (k) => ids[`timberwright:${k}`];
+    const J = (x) => JSON.stringify(x);
+    // [mod key, grid width, cells as letters, output count]. P planks, L leaves, S stick, C coal, H charcoal, Q shingles.
+    const recipes = [];
+    for (const wood of ['MAPLE', 'MANGROVE']) {
+      const L = { P: ids[`${wood}_PLANKS`], L: ids[`${wood}_LEAVES`], S: ids.STICK, C: ids.COAL, H: ids.CHARCOAL };
+      const cells = (s) => [...s].map((c) => (c === '.' ? null : L[c]));
+      recipes.push(
+        [wood, 'parquet', 3, cells('PP..PP...'), 4],
+        [wood, 'shingles', 2, cells('PPPC'), 4], [wood, 'shingles', 2, cells('PPHP'), 4],
+        [wood, 'crate', 3, cells('PSPP.PPSP'), 1],
+        [wood, 'bookshelf', 3, cells('PPPLLLPPP'), 1],
+        [wood, 'lattice', 3, cells('S.S.P.S.S'), 4],
+      );
+    }
+    const r = await page.evaluate(async ({ ids, recipes, Q }) => {
+      const { CraftGrid } = await import('/src/screens.js');
+      const { BLOCKS } = await import('/src/blocks.js');
+      const make = (w, cells) => {
+        const grid = new CraftGrid(w);
+        cells.forEach((id, i) => { grid.cells[i] = id ? { id, count: 1 } : null; });
+        const res = grid.result();
+        return res ? res.out : null;
+      };
+      const own = [];
+      BLOCKS.forEach((b) => { if (b && b.mod === 'timberwright' && !b.key.includes('~')) own.push([b.key.split(':')[1], b.shape, b.base === undefined ? null : BLOCKS[b.base].key]); });
+      return {
+        made: recipes.map(([, , w, cells]) => make(w, cells)), own,
+        birchSquare: make(2, [ids.BIRCH_PLANKS, ids.BIRCH_PLANKS, ids.BIRCH_PLANKS, ids.BIRCH_PLANKS]),
+        mapleSquare: make(2, [ids.MAPLE_PLANKS, ids.MANGROVE_PLANKS, ids.MAPLE_PLANKS, ids.MANGROVE_PLANKS]),
+        slab: make(3, [null, null, null, null, null, null, Q, Q, Q]),
+        stairs: make(3, [Q, null, null, Q, Q, null, Q, Q, Q]),
+      };
+    }, { ids, recipes, Q: W('shingles') });
+    for (const wood of ['MAPLE', 'MANGROVE']) {
+      const wrong = recipes.map(([w, k, , , n], i) => (w !== wood || (W(k) !== undefined && J(r.made[i]) === J([W(k), n])) ? null : `${k}: ${J(r.made[i])}`)).filter(Boolean);
+      check(`timberwright: parquet, shingles (coal and charcoal), crate, bookshelf and lattice each craft from ${wood} planks`, wrong.length === 0, wrong.join('; '));
+    }
+    check('timberwright: 4 Birch Planks in a square make the game\'s Crafting Table (and mixed planks too)',
+      J(r.birchSquare) === J([ids.CRAFTING_TABLE, 1]) && J(r.mapleSquare) === J([ids.CRAFTING_TABLE, 1]), J([r.birchSquare, r.mapleSquare]));
+    check('timberwright: shingles make 6 shingle slabs and 4 shingle stairs', J(r.slab) === J([W('shingle_slab'), 6]) && J(r.stairs) === J([W('shingle_stairs'), 4]), J([r.slab, r.stairs]));
+    const keys = r.own.map(([k]) => k).sort();
+    check('timberwright: registers the five wooden blocks and a shingle slab and stairs, no planks',
+      J(keys) === J(['bookshelf', 'crate', 'lattice', 'parquet', 'shingle_slab', 'shingle_stairs', 'shingles']) && r.own.some(([k, , base]) => k === 'shingle_slab' && base === 'timberwright:shingles'),
+      J(r.own));
+
+    // The shingle slab and stairs place and report their shape.
+    const list = [W('shingle_slab'), W('shingle_stairs'), W('parquet'), W('lattice')];
+    const placed = await page.evaluate(`(${placeEachSrc})(${J(ids)}, ${J(list)}, ${J([W('shingle_slab')])})`);
+    const [slab, stairs, parquet, lattice] = placed;
+    check('timberwright: a shingle slab places as a bottom slab (shape slab) and a second one joins it into shingles',
+      slab.placed && slab.got === W('shingle_slab') && slab.shape === 'slab' && slab.half === 'bottom' && slab.joined === W('shingles'), J(slab));
+    check('timberwright: shingle stairs place facing north (shape stairs)', stairs.placed && stairs.got === W('shingle_stairs') && stairs.shape === 'stairs' && stairs.facing === 'n', J(stairs));
+    check('timberwright: parquet and lattice place', parquet.placed && parquet.got === W('parquet') && lattice.placed && lattice.got === W('lattice'), J([parquet, lattice]));
+
+    // The achievement: craft shingle stairs at a crafting table, in Survival.
+    const Q = W('shingles');
+    const a = await tableCraft(page, ids, [Q, null, null, Q, Q, null, Q, Q, Q], 'timberwright:raise_the_roof');
+    const got = await page.evaluate((id) => (id == null ? 0 : window.game.inv.countOf(id)), W('shingle_stairs'));
+    check('timberwright: crafting shingle stairs at a crafting table earns Raise the Roof', !a.before && a.earned && got === 4, J({ ...a, got }));
+    check('timberwright: no problems after the section', noProblems(g), problems(g).join('; '));
+  });
+}
+
 summary();
