@@ -1220,4 +1220,291 @@ if (MODS2.includes('wayfarer_stones')) {
   });
 }
 
+/**
+ * In the page: an open test bed high above the player: a 7 x 7 pad of `floor` at height y (the
+ * player's + 30), air from 2 below it to 5 above it. Returns [x, y, z], the pad's centre.
+ */
+const padSrc = `(ids, floor, dx) => {
+  const { world, player } = window.game;
+  const p0 = player.pos.map(Math.floor);
+  const x = p0[0] + dx, y = p0[1] + 30, z = p0[2];
+  for (let i = -3; i <= 3; i++) for (let k = -3; k <= 3; k++) for (let j = -2; j <= 5; j++) world.setBlock(x + i, y + j, z + k, j === 0 ? floor : ids.AIR);
+  return [x, y, z];
+}`;
+
+/**
+ * In the page: the player, in Survival, stands on `p` looking down, holding `wand` with `shards` lumina
+ * shards elsewhere in the inventory, and right-clicks once (game.useHeld). Returns { looked, shards }.
+ */
+const wandSrc = `(p, wand, shard, shards) => {
+  const game = window.game, { player, inv } = game;
+  player.mode = 'survival'; player.flying = true; player.vel = [0, 0, 0];
+  player.pos = [p[0] + 0.5, p[1] + 1, p[2] + 0.5]; player.yaw = 0; player.pitch = -Math.PI / 2 + 0.01;
+  inv.slots.fill(null);
+  const sel = game.ui.game.getSelected();
+  inv.slots[sel] = { id: wand, count: 1 };
+  if (shards) inv.slots[(sel + 1) % 9] = { id: shard, count: shards };
+  const h = game.lookHit();
+  const looked = h && h.block ? h.block.id : null;
+  game.useHeld();
+  return { looked, shards: inv.countOf(shard) };
+}`;
+
+// ---------- runic_arcana: lumina ore deep down, the growth wand on game and mod crops, no shard for nothing, recipes, achievements ----------
+if (MODS2.includes('runic_arcana')) {
+  await withMods(['runic_arcana', 'hearthside_kitchen'], async (g, ids) => {
+    const page = g.page;
+    const R = (k) => ids[`runic_arcana:${k}`];
+    const J = (x) => JSON.stringify(x);
+
+    const reg = await page.evaluate(async () => {
+      const { BLOCKS } = await import('/src/blocks.js');
+      const { ITEMS } = await import('/src/items.js');
+      const keys = [];
+      BLOCKS.forEach((b) => { if (b && b.mod === 'runic_arcana') keys.push(b.key.split(':')[1]); });
+      for (const it of Object.values(ITEMS)) if (it && it.mod === 'runic_arcana') keys.push(it.key.split(':')[1]);
+      return keys.sort();
+    });
+    check('runic_arcana: registers its nine (lumina ore, altar, wisp light, shard, three wands, two runes)',
+      J(reg) === J(['arcane_altar', 'lumina_ore', 'lumina_shard', 'rune_daybreak', 'rune_healing', 'wand_blink', 'wand_growth', 'wand_light', 'wisp_light']), J(reg));
+
+    // Lumina ore round the spawn, against its ore row, which lies below the game's iron band.
+    const gen = await page.evaluate(async (ids) => {
+      const { EXTRA_ORES } = await import('/src/world.js');
+      const { ORES } = await import('/src/content.js');
+      const { BLOCKS } = await import('/src/blocks.js');
+      const { WH } = await import('/src/consts.js');
+      const { world, player } = window.game;
+      const ore = ids['runic_arcana:lumina_ore'];
+      const o = EXTRA_ORES.find((r) => r.block === ore);
+      const row = o ? [o.minY, o.maxY] : null;
+      const pcx = Math.floor(player.pos[0]) >> 4, pcz = Math.floor(player.pos[2]) >> 4;
+      let found = 0, chunks = 0;
+      const outside = [];
+      for (const c of world.chunks.values()) {
+        if (Math.abs(c.cx - pcx) > 3 || Math.abs(c.cz - pcz) > 3) continue;
+        chunks++;
+        for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) for (let y = 0; y < WH; y++) {
+          if (world.getBlock(c.cx * 16 + x, y, c.cz * 16 + z) !== ore) continue;
+          found++;
+          if (!row || y < row[0] || y > row[1]) outside.push(y);
+        }
+      }
+      return { row, found, chunks, outside: outside.slice(0, 5), iron: ORES.find((r) => r.key === 'IRON').y, tier: BLOCKS[ore]?.tier };
+    }, ids);
+    check('runic_arcana: lumina ore\'s row lies below the game\'s iron band', !!gen.row && gen.row[1] < gen.iron[0], J({ row: gen.row, iron: gen.iron }));
+    check('runic_arcana: lumina ore generates round the spawn, only between its declared heights', gen.found > 0 && gen.outside.length === 0,
+      `${gen.found} in ${gen.chunks} chunks, row ${J(gen.row)}; outside: ${gen.outside.join(',')}`);
+    check('runic_arcana: lumina ore needs harvest tier 2', gen.tier === 2, J(gen.tier));
+
+    // Recipes; the growth wand from MAPLE and from MANGROVE leaves.
+    const T = ids.STICK, L = R('lumina_shard'), C = ids.COBBLE;
+    const grids = [], want = [];
+    for (const wood of ['MAPLE', 'MANGROVE']) {
+      const V = ids[`${wood}_LEAVES`];
+      grids.push([V, L, V, L, T, L, null, T, null]); want.push([`growth wand (${wood} leaves)`, [R('wand_growth'), 1]]);
+    }
+    grids.push([L, ids.GLASS, L, L, C, L, C, C, C]); want.push(['arcane altar', [R('arcane_altar'), 1]]);
+    grids.push([L, ids.SHARD, L, L, T, L, null, T, null]); want.push(['blink wand', [R('wand_blink'), 1]]);
+    grids.push([ids.TORCH, L, ids.TORCH, L, T, L, null, T, null]); want.push(['light wand', [R('wand_light'), 1]]);
+    grids.push([L, L, ids.APPLE, C, null, null, null, null, null]); want.push(['rune of mending', [R('rune_healing'), 1]]);
+    grids.push([L, L, L, ids.TORCH, C, null, null, null, null]); want.push(['rune of daybreak', [R('rune_daybreak'), 1]]);
+    const made = await page.evaluate(`(${gridSrc})(${J(grids)})`);
+    const wrong = want.map(([what, out], i) => (J(made[i]) === J(out) ? null : `${what}: ${J(made[i])}`)).filter(Boolean);
+    check('runic_arcana: the growth wand crafts from MAPLE and from MANGROVE leaves; altar, wands and runes craft', wrong.length === 0, wrong.join('; '));
+
+    // The growth wand, in Survival, on a crop on farmland in the middle of a stone pad.
+    const grow = async (crop, shards) => {
+      const p = await page.evaluate(`(${padSrc})(${J(ids)}, ${ids.STONE}, 6)`);
+      await page.evaluate(({ p, ids, crop }) => {
+        const { world } = window.game;
+        world.setBlock(p[0], p[1], p[2], ids.FARMLAND);
+        world.setBlock(p[0], p[1] + 1, p[2], ids[crop]);
+      }, { p, ids, crop });
+      const use = await page.evaluate(`(${wandSrc})(${J(p)}, ${R('wand_growth')}, ${L}, ${shards})`);
+      const after = await page.evaluate(({ p }) => window.game.world.getBlock(p[0], p[1] + 1, p[2]), { p });
+      return { ...use, after };
+    };
+    const earnedBefore = await page.evaluate(() => window.game.achievements.tracker.has('runic_arcana:green_thumb'));
+    const young = await grow('WHEAT_CROP_1', 3);
+    check('runic_arcana: the growth wand on young game Wheat (stage 1) moves it one stage (to stage 2) and takes one shard',
+      young.after === ids.WHEAT_CROP_2 && young.shards === 2, J(young));
+    const ripe = await grow('WHEAT_CROP_3', 3);
+    check('runic_arcana: the growth wand on ripe game Wheat changes nothing and takes no shard', ripe.after === ids.WHEAT_CROP_3 && ripe.shards === 3, J(ripe));
+    const bush = await grow('hearthside_kitchen:berry_bush~1', 3);
+    check('runic_arcana: the growth wand on a young Hearthside berry bush (~1) moves it one stage (~2) and takes one shard',
+      bush.after === ids['hearthside_kitchen:berry_bush~2'] && bush.shards === 2, J(bush));
+    const earned = await page.waitForFunction(() => window.game.achievements.tracker.has('runic_arcana:green_thumb'), null, { timeout: 5000 }).then(() => true, () => false);
+    check('runic_arcana: growing a crop with the wand in Survival earns Green Thumb', earnedBefore === false && earned, J({ earnedBefore, earned }));
+
+    // Without Verdant Wilds the wand on grass does nothing: no block changes, no shard, no error.
+    const p = await page.evaluate(`(${padSrc})(${J(ids)}, ${ids.GRASS}, -6)`);
+    const snap = `(p) => { const out = []; const { world } = window.game;
+      for (let i = -3; i <= 3; i++) for (let k = -3; k <= 3; k++) for (let j = -2; j <= 5; j++) out.push(world.getBlock(p[0] + i, p[1] + j, p[2] + k)); return out.join(','); }`;
+    const before = await page.evaluate(`(${snap})(${J(p)})`);
+    const errorsBefore = g.errors.length;
+    const tries = [];
+    for (let i = 0; i < 8; i++) tries.push((await page.evaluate(`(${wandSrc})(${J(p)}, ${R('wand_growth')}, ${L}, 3)`)).shards);
+    const afterGrass = await page.evaluate(`(${snap})(${J(p)})`);
+    check('runic_arcana: without Verdant Wilds the growth wand on grass (8 tries) changes no block, takes no shard and throws nothing',
+      before === afterGrass && tries.every((n) => n === 3) && g.errors.length === errorsBefore, J({ tries, errors: g.errors.slice(errorsBefore), same: before === afterGrass }));
+
+    // The altar turns Gloom Essence into four shards and earns Gloom to Glow.
+    const ap = await page.evaluate(`(${padSrc})(${J(ids)}, ${ids.STONE}, 14)`);
+    await page.evaluate(({ ap, id }) => window.game.world.setBlock(ap[0], ap[1], ap[2], id), { ap, id: R('arcane_altar') });
+    const altar = await page.evaluate(`(${useOnSrc})(${J(ap)}, ${ids.ESSENCE}, 1)`);
+    const got = await page.evaluate((ids) => [window.game.inv.countOf(ids.ESSENCE), window.game.inv.countOf(ids['runic_arcana:lumina_shard'])], ids);
+    const glow = await page.waitForFunction(() => window.game.achievements.tracker.has('runic_arcana:gloom_to_glow'), null, { timeout: 5000 }).then(() => true, () => false);
+    check('runic_arcana: the arcane altar turns one Gloom Essence into 4 lumina shards and earns Gloom to Glow (Survival)',
+      altar.looked === R('arcane_altar') && J(got) === J([0, 4]) && glow, J({ altar, got, glow }));
+    check('runic_arcana: no problems after the section', noProblems(g), problems(g).join('; '));
+  });
+
+  // With Verdant Wilds the wand plants its flowers on grass, spending a shard for each try that did.
+  if (MODS2.includes('verdant_wilds')) {
+    await withMods(['runic_arcana', 'verdant_wilds'], async (g, ids) => {
+      const page = g.page;
+      const J = (x) => JSON.stringify(x);
+      const L = ids['runic_arcana:lumina_shard'];
+      const flowers = ['lavender', 'bluebell', 'marigold', 'snowdrop', 'heather', 'marsh_iris', 'fire_lily'].map((k) => ids[`verdant_wilds:${k}`]);
+      const p = await page.evaluate(`(${padSrc})(${J(ids)}, ${ids.GRASS}, -6)`);
+      const r = [];
+      for (let i = 0; i < 6; i++) {
+        const use = await page.evaluate(`(${wandSrc})(${J(p)}, ${ids['runic_arcana:wand_growth']}, ${L}, 3)`);
+        const above = await page.evaluate((p) => {
+          const { world } = window.game, out = [];
+          for (let i = -3; i <= 3; i++) for (let k = -3; k <= 3; k++) { const b = world.getBlock(p[0] + i, p[1] + 1, p[2] + k); if (b) out.push(b); }
+          return out;
+        }, p);
+        r.push({ shards: use.shards, above });
+      }
+      const all = r[r.length - 1].above;
+      const spentRight = r.every((t, i) => t.shards === (t.above.length > (i ? r[i - 1].above.length : 0) ? 2 : 3));
+      check('runic_arcana: with Verdant Wilds the growth wand plants only Verdant flowers on grass, one shard for each try that planted',
+        all.length > 0 && all.every((b) => flowers.includes(b)) && spentRight, J(r));
+      check('runic_arcana: no problems with Verdant Wilds', noProblems(g), problems(g).join('; '));
+    });
+  }
+}
+
+// ---------- brassworks: harvester (ripe game and mod crops, replant, unripe left), drill rig to below y 126, recipes, achievement ----------
+if (MODS2.includes('brassworks')) {
+  await withMods(['brassworks', 'hearthside_kitchen'], async (g, ids) => {
+    const page = g.page;
+    const M = (k) => ids[`brassworks:${k}`];
+    const J = (x) => JSON.stringify(x);
+    const ticks = (n, dt) => page.evaluate(async ({ n, dt }) => {
+      const { emit } = await import('/src/modding.js');
+      for (let i = 0; i < n; i++) emit('tick', { dt });
+    }, { n, dt });
+
+    const reg = await page.evaluate(async () => {
+      const { BLOCKS } = await import('/src/blocks.js');
+      const { ITEMS } = await import('/src/items.js');
+      const keys = [];
+      BLOCKS.forEach((b) => { if (b && b.mod === 'brassworks') keys.push(b.key.split(':')[1]); });
+      for (const it of Object.values(ITEMS)) if (it && it.mod === 'brassworks') keys.push(it.key.split(':')[1]);
+      return keys.sort();
+    });
+    check('brassworks: registers its four (generator, drill rig, harvester, brass gear)',
+      J(reg) === J(['brass_gear', 'cobble_generator', 'crop_harvester', 'drill_rig']), J(reg));
+    check('brassworks: depends on deepvein_ores ^2.0.0 only', J(man.brassworks.dependencies) === J({ deepvein_ores: '^2.0.0' }) && !man.brassworks.optionalDependencies,
+      J({ dependencies: man.brassworks.dependencies, optional: man.brassworks.optionalDependencies }));
+
+    const BR = ids['deepvein_ores:brass_ingot'], G = M('brass_gear'), C = ids.COBBLE, N = ids.BRONZE_INGOT;
+    const grids = [
+      [BR, null, null, BR, null, null, null, null, null],
+      [C, G, C, BR, null, BR, C, G, C],
+      [G, G, G, N, ids.PICK_STONE, N, null, N, null],
+      [G, ids.AXE_STONE, G, BR, null, BR, null, null, null],
+    ];
+    const want = [['brass gear', [G, 1]], ['cobblestone generator', [M('cobble_generator'), 1]], ['drill rig (game Bronze Ingots)', [M('drill_rig'), 1]], ['crop harvester', [M('crop_harvester'), 1]]];
+    const made = await page.evaluate(`(${gridSrc})(${J(grids)})`);
+    const wrong = want.map(([what, out], i) => (J(made[i]) === J(out) ? null : `${what}: ${J(made[i])}`)).filter(Boolean);
+    check('brassworks: gear, generator, drill rig (from the game\'s Bronze Ingot) and harvester craft', wrong.length === 0, wrong.join('; '));
+
+    // The harvester, placed through the game's placing code on a stone pad, with ripe Wheat, unripe
+    // Carrot and a ripe berry bush on farmland 2 blocks from it.
+    const p = await page.evaluate(`(${padSrc})(${J(ids)}, ${ids.STONE}, 6)`);
+    const set = await page.evaluate(({ p, ids }) => {
+      const game = window.game, { world, player } = game;
+      player.mode = 'creative';
+      const [x, y, z] = p;
+      const put = (dx, dz, crop) => { world.setBlock(x + dx, y, z + dz, ids.FARMLAND); world.setBlock(x + dx, y + 1, z + dz, ids[crop]); };
+      put(2, 0, 'WHEAT_CROP_3'); put(-2, 0, 'CARROT_CROP_1'); put(0, 2, 'hearthside_kitchen:berry_bush~3');
+      player.pos = [x + 0.5, y + 1, z - 1.5];
+      const id = ids['brassworks:crop_harvester'];
+      const placed = id !== undefined && game.placeBlock({ hit: [x, y, z], normal: [0, 1, 0], id: ids.STONE, point: [x + 0.5, y + 1, z + 0.5] }, id);
+      return { placed };
+    }, { p, ids });
+    await ticks(2, 2.5); // one harvester step (every 4 s)
+    const field = await page.evaluate(({ p }) => {
+      const { world } = window.game, [x, y, z] = p;
+      return { wheat: world.getBlock(x + 2, y + 1, z), carrot: world.getBlock(x - 2, y + 1, z), bush: world.getBlock(x, y + 1, z + 2) };
+    }, { p });
+    check('brassworks: the harvester replants ripe game Wheat at its first stage and leaves the unripe Carrot alone',
+      set.placed && field.wheat === ids.WHEAT_CROP_0 && field.carrot === ids.CARROT_CROP_1, J({ set, field, want: [ids.WHEAT_CROP_0, ids.CARROT_CROP_1] }));
+    check('brassworks: the harvester harvests a ripe Hearthside berry bush and replants it', field.bush === ids['hearthside_kitchen:berry_bush'], J(field));
+    await page.evaluate(() => { window.game.player.mode = 'survival'; });
+    const before = await page.evaluate(() => window.game.achievements.tracker.has('brassworks:clockwork_harvest'));
+    const take = await page.evaluate(`(${useOnSrc})(${J([p[0], p[1] + 1, p[2]])}, null, 0)`);
+    const got = await page.evaluate((ids) => ['WHEAT', 'CARROT', 'hearthside_kitchen:berries'].map((k) => window.game.inv.countOf(ids[k])), ids);
+    check('brassworks: right-clicking the harvester hands over wheat and berries, and no carrot', take.looked === M('crop_harvester') && got[0] >= 1 && got[1] === 0 && got[2] >= 1, J({ take, got }));
+    const earned = await page.waitForFunction(() => window.game.achievements.tracker.has('brassworks:clockwork_harvest'), null, { timeout: 5000 }).then(() => true, () => false);
+    check('brassworks: collecting a harvest from the harvester in Survival earns Clockwork Harvest', before === false && earned, J({ before, earned }));
+
+    // The drill rig at y 300 over a column with no fluid down to y 100, fuelled with 8 coal.
+    const drill = await page.evaluate(async (ids) => {
+      const { BLOCKS } = await import('/src/blocks.js');
+      const { world, player } = window.game;
+      const p0 = player.pos.map(Math.floor);
+      if (ids['brassworks:drill_rig'] === undefined) return null;
+      for (let d = 0; d < 40; d++) {
+        const x = p0[0] + 3 + d, z = p0[2] - 5;
+        let ok = true;
+        for (let y = 299; y >= 100 && ok; y--) if (BLOCKS[world.getBlock(x, y, z)].hardness < 0 && world.getBlock(x, y, z) !== 0) ok = false;
+        if (!ok) continue;
+        // Iron ore (tier 3: more than the drill's stone pickaxe) and copper ore (tier 2) on the way down.
+        world.setBlock(x, 296, z, ids.IRON_ORE); world.setBlock(x, 295, z, ids.COPPER_ORE);
+        world.setBlock(x, 300, z, ids['brassworks:drill_rig']);
+        return { x, z, at125: world.getBlock(x, 125, z) };
+      }
+      return null;
+    }, ids);
+    const D = drill && [drill.x, 300, drill.z];
+    const adopt = D && await page.evaluate(`(${useOnSrc})(${J(D)}, null, 0)`);
+    const fuel = D && await page.evaluate(`(${useOnSrc})(${J(D)}, ${ids.COAL}, 8)`);
+    const coalLeft = await page.evaluate((ids) => window.game.inv.countOf(ids.COAL), ids);
+    await ticks(400, 2);
+    const dug = D && await page.evaluate(({ x, z }) => {
+      const { world } = window.game;
+      let low = 300;
+      while (low > 1 && world.getBlock(x, low - 1, z) === 0) low--;
+      return { low, at125: world.getBlock(x, 125, z) };
+    }, drill);
+    const out = D && await page.evaluate(`(${useOnSrc})(${J(D)}, null, 0)`);
+    const items = await page.evaluate((ids) => ['RAW_IRON', 'RAW_COPPER', 'COBBLE'].map((k) => window.game.inv.countOf(ids[k])), ids);
+    check('brassworks: a drill rig at y 300, fuelled with 8 coal, digs its shaft to below y 126',
+      !!drill && adopt.looked === M('drill_rig') && coalLeft === 0 && dug.low < 126 && dug.at125 === 0, J({ drill, adopt, fuel, coalLeft, dug }));
+    check('brassworks: the drill keeps what a stone pickaxe harvests (copper ore, stone) and gets nothing from iron ore', items[0] === 0 && items[1] >= 1 && items[2] > 0, J({ out, items }));
+
+    // A drill stops at water and leaves it.
+    const wp = await page.evaluate(`(${padSrc})(${J(ids)}, ${ids.STONE}, -14)`);
+    const wet = await page.evaluate(({ p, ids }) => {
+      const { world } = window.game, [x, y, z] = [p[0], p[1] + 4, p[2]];
+      if (ids['brassworks:drill_rig'] === undefined) return [x, y, z];
+      world.setBlock(x, y, z, ids['brassworks:drill_rig']);
+      world.setBlock(x, y - 1, z, ids.STONE); world.setBlock(x, y - 2, z, ids.WATER); world.setBlock(x, y - 3, z, ids.STONE);
+      return [x, y, z];
+    }, { p: wp, ids });
+    await page.evaluate(`(${useOnSrc})(${J(wet)}, null, 0)`);
+    await page.evaluate(`(${useOnSrc})(${J(wet)}, ${ids.COAL}, 2)`);
+    await ticks(20, 2);
+    const wetAfter = await page.evaluate(({ wet, ids }) => [1, 2, 3].map((d) => window.game.world.getBlock(wet[0], wet[1] - d, wet[2])), { wet, ids });
+    check('brassworks: a drill digs the stone under it and stops at water, leaving it and what lies below',
+      J(wetAfter) === J([0, ids.WATER, ids.STONE]), J({ wetAfter, want: [0, ids.WATER, ids.STONE] }));
+    check('brassworks: no problems after the section', noProblems(g), problems(g).join('; '));
+  });
+}
+
 summary();
