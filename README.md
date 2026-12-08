@@ -86,14 +86,15 @@ Game 2.4.0 adds mod API **1.2**, with much more room for mods:
 - `api.isBlock(id)` says whether a numeric id is a block. Use it instead of checking `id < 256`.
 
 Game 2.5.0 adds mod API **1.3** (from `2.5.0-snapshot.7`):
-- **Recipes:** `api.recipes.add({ output, pattern, key })` for shaped recipes (the old `{ output, inputs }` form stays shapeless), `api.recipes.addSmelting({ input, output })` and `api.recipes.addFuel({ item, seconds })`. A shaped recipe's output count is capped at the item's stack limit.
+- **Recipes:** `api.recipes.add({ output, pattern, key })` for shaped recipes (the old `{ output, inputs }` form stays shapeless), `api.recipes.addSmelting({ input, output })` and `api.recipes.addFuel({ item, seconds })`. An output count above the item's stack limit is an error, not capped down: in a shaped recipe, in a smelting recipe, and in a 1.3 mod's shapeless recipe (whose counts must be whole numbers from 1 to 64).
 - **Blocks:** `shape: 'slab'` (with `full`, the block two halves make) and `shape: 'stairs'`. Their other forms are `mod:key~top` and `mod:key~e`, `~s`, `~w`. `gravity` is refused on slabs and stairs.
 - **Items:** `armor: { slot, points, durability }`, and `hoe` as a tool type.
 - **Crops:** `api.crops.register(key, { name, stages, seed, drops, youngDrops })`.
 - **Achievements:** `api.achievements.register(key, { name, hint, hidden })`, `grant(key)` and `has(key)`, for the mod's own achievements only.
 - **World:** `api.world.height`, `api.world.seaLevel` and `api.world.underBiome(x, y, z)`; `api.biomes.keys`, `api.biomes.underground` and `api.biomes.info(key)`.
-- **Events:** `craft` and `smelt` (`{ id, count }`), `bucketFilled` (`{ x, y, z, id, item }`), and `height` and `seaLevel` on the `chunkGenerated` payload.
+- **Events:** `craft` and `smelt` (`{ id, count }`, sent once the items have reached the cursor or the inventory), `bucketFilled` (`{ x, y, z, id, item }`), and `height` and `seaLevel` on the `chunkGenerated` payload.
 - **content.json:** shaped `recipes`, `smelting`, `fuels`, `crops` and `achievements`.
+- **Checks:** a 1.3 ore's `block` must be a block. The members new in 1.3 (shaped recipes, smelting, fuels, crops, registering achievements) must be called while the mod loads, not from `ready` or later. A mod that fails to load has its `api` stop working: registering anything through it is an error.
 - A mod says which API it was written for with `modApi` in its `blockhaven.mod.json`; the desktop game reads it from the mod's folder. Before 1.3 (or no range), tiers and ore heights keep their old meanings. For a 1.3 mod, tiers are 1–7 as written and ore heights are real heights from 1 to 495, written for sea level 192 and moved with a Custom world's sea level like the game's own ores.
 - In 2.5 the game's own blocks and textures take more room, so mods get block ids 64–255, then 24576 and up (about 41,000 in all), and about 3,000 textures.
 

@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadMod, modEntry, fakeGame } from './modhelp.mjs';
-import { writtenBefore13, loadMods, connectGame } from '../../src/modding.js';
+import { writtenBefore13, loadMods, connectGame, emit, emitSoon } from '../../src/modding.js';
+import { Inventory } from '../../src/items.js';
+import { CraftGrid, quickMove, furnaceSlots, slotRefs } from '../../src/screens.js';
+import { FUELS } from '../../src/recipes.js';
 import { B, BLOCKS } from '../../src/blocks.js';
 import { I, ITEMS, creativeItems } from '../../src/items.js';
 import { RECIPES, SMELTS, needsTable, isBulk, matchGrid, recipeMatches, smeltResult, fuelTime } from '../../src/recipes.js';
@@ -871,4 +874,187 @@ test('an old mod\'s recipe with inputs and a stray pattern stays shapeless', asy
   assert.equal(strict.ok, true, strict.error);
   assert.deepEqual(recipesOf('m').map((y) => y.pattern), [['DD']]);
   for (let i = RECIPES.length - 1; i >= 0; i--) if (RECIPES[i].mod === 'm') RECIPES.splice(i, 1);
+});
+
+// ---------- Fixes from the whole-branch review ----------
+// A stand-in game with a real inventory: all slots but the last full of dirt.
+function oneFreeSlot() {
+  const inv = new Inventory();
+  for (let i = 0; i < inv.slots.length - 1; i++) inv.slots[i] = { id: B.DIRT, count: 64 };
+  const dropped = [];
+  const drop = (id, count) => dropped.push([id, count]);
+  fakeGame({ inv, entities: { spawnItem: drop }, refresh() {}, player: { mode: 'survival', pos: [0, 0, 0], survival: true } });
+  const has = (id) => inv.slots.reduce((n, s) => n + (s && s.id === id ? s.count : 0), 0);
+  const fell = (id) => dropped.reduce((n, [d, c]) => n + (d === id ? c : 0), 0);
+  return { inv, dropped, drop, has, fell };
+}
+
+test('a mod that gives items when the player crafts or smelts loses the player nothing', async () => {
+  const r = await loadMod('bonus', withApi('bonus', `
+    globalThis.__bonusSeen = [];
+    const give = (e) => { if (!globalThis.__bonusOn) return; globalThis.__bonusSeen.push([e.id, e.count, api.player.count(e.id)]); api.player.give('STICK', 1); };
+    api.events.on('smelt', give);
+    api.events.on('craft', give);`));
+  assert.equal(r.ok, true, r.error);
+  globalThis.__bonusOn = true;
+  try {
+    // The game sends the event once the take has landed (emitSoon): the handler sees the ingots.
+    let t = oneFreeSlot();
+    let f = { input: null, fuel: null, output: { id: I.IRON_INGOT, count: 8 }, cook: 0 };
+    quickMove(furnaceSlots(f, (id, n) => emitSoon('smelt', { id, count: n })).output, slotRefs(t.inv.slots), t.drop);
+    assert.equal(t.has(I.IRON_INGOT), 8);
+    globalThis.__bonusSeen.length = 0;
+    await null;
+    assert.deepEqual(globalThis.__bonusSeen, [[I.IRON_INGOT, 8, 8]]);
+    assert.equal(t.fell(I.STICK) + t.has(I.STICK), 1);
+    assert.equal(f.output, null);
+    // Even an event sent inside the take (a stick takes the free slot first): the ingots fall at the feet.
+    t = oneFreeSlot();
+    f = { input: null, fuel: null, output: { id: I.IRON_INGOT, count: 8 }, cook: 0 };
+    quickMove(furnaceSlots(f, (id, n) => emit('smelt', { id, count: n })).output, slotRefs(t.inv.slots), t.drop);
+    assert.equal(t.has(I.IRON_INGOT) + t.fell(I.IRON_INGOT) + (f.output ? f.output.count : 0), 8);
+    assert.equal(t.has(I.STICK) + t.fell(I.STICK), 1);
+    // Crafting all with one free slot, both ways.
+    for (const send of [(st) => emitSoon('craft', { id: st.id, count: st.count }), (st) => emit('craft', { id: st.id, count: st.count })]) {
+      t = oneFreeSlot();
+      const g = new CraftGrid(2);
+      g.onCraft = send;
+      g.cells[0] = { id: B.LOG, count: 1 };
+      const [out, n] = g.result().out;
+      globalThis.__bonusSeen.length = 0;
+      assert.equal(g.takeAll(t.inv, t.drop), 1);
+      await null;
+      assert.equal(g.isEmpty(), true);
+      assert.equal(t.has(out) + t.fell(out), n, 'every crafted item is in the inventory or at the feet');
+      assert.equal(t.has(I.STICK) + t.fell(I.STICK), 1);
+      assert.equal(globalThis.__bonusSeen.length, 1);
+      if (send.toString().includes('emitSoon')) assert.deepEqual(globalThis.__bonusSeen, [[out, n, n]], 'sent after the take, the handler counts what was crafted');
+    }
+  } finally {
+    globalThis.__bonusOn = false;
+    connectGame(null);
+  }
+});
+
+test('emitSoon sends each queued event once, in order, after the current step', async () => {
+  const r = await loadMod('order', withApi('order', `globalThis.__order = []; api.events.on('craft', (e) => globalThis.__order.push(e.count));`));
+  assert.equal(r.ok, true, r.error);
+  emitSoon('craft', { id: 1, count: 1 });
+  emitSoon('craft', { id: 1, count: 2 });
+  assert.deepEqual(globalThis.__order, []);
+  await null;
+  assert.deepEqual(globalThis.__order, [1, 2]);
+});
+
+test('a failed mod\'s api registers nothing more', async () => {
+  const r = await loadMod('dead', withApi('dead', `api.blocks.register('rock', { texture: '#123456' }); throw new Error('boom');`));
+  assert.equal(r.ok, false);
+  const api = apiOf('dead');
+  const calls = [
+    () => api.blocks.register('later', {}),
+    () => api.items.register('later', {}),
+    () => api.crops.register('later', { stages: ['#111111', '#222222'], seed: 'dead:x', drops: [['DIRT', 1]] }),
+    () => api.recipes.add({ output: 'STONE', pattern: ['D'], key: { D: 'DIRT' } }),
+    () => api.recipes.add({ output: ['STONE', 1], inputs: [['DIRT', 1]] }),
+    () => api.recipes.addSmelting({ input: 'DIRT', output: 'STONE' }),
+    () => api.recipes.addFuel({ item: 'DIRT', seconds: 5 }),
+    () => api.worldgen.addOre({ block: 'STONE' }),
+    () => api.achievements.register('later', { name: 'n', hint: 'h' }),
+    () => api.achievements.grant('later'),
+    () => api.events.on('tick', () => {}),
+  ];
+  for (const call of calls) assert.throws(call, { message: 'dead: this mod failed to load' }, String(call));
+  leftNothing('dead');
+  assert.equal(achievementById('dead:later'), undefined);
+  // The same id loading again later works.
+  const again = await loadMod('dead', `export default (api) => { /* again */ api.blocks.register('rock', { texture: '#123456' }); }`);
+  assert.equal(again.ok, true, again.error);
+});
+
+test('a 1.3 ore must be a block', async () => {
+  const item = await loadMod('m', `export default (api) => { /* ore item */ api.worldgen.addOre({ block: 'COAL' }); }`);
+  assert.equal(item.error, 'm: ores[0].block: must be a block');
+  const air = await loadMod('m', `export default (api) => { /* ore air */ api.worldgen.addOre({ block: 'AIR' }); }`);
+  assert.equal(air.error, 'm: ores[0].block: no such block or item');
+  leftNothing('m');
+  const json = await loadMod('m', undefined, { content: { ores: [{ block: 'STONE' }, { block: 'COAL' }] } });
+  assert.equal(json.error, 'm: ores[1].block: must be a block');
+  leftNothing('m');
+  // An old mod is unchanged.
+  const old = await loadMod('oldore', `export default (api) => { api.worldgen.addOre({ block: 'COAL' }); }`, { modApi: '^1.1.0' });
+  assert.equal(old.ok, true, old.error);
+  assert.deepEqual(oresOf('oldore').map((o) => o.block), [I.COAL]);
+  for (let i = EXTRA_ORES.length - 1; i >= 0; i--) if (EXTRA_ORES[i].mod === 'oldore') EXTRA_ORES.splice(i, 1);
+});
+
+test('1.3 members register only while the mod loads', async () => {
+  const r = await loadMod('later', withApi('later', `
+    api.items.register('seed', { texture: '#335533' });
+    api.events.on('ready', () => {});`));
+  assert.equal(r.ok, true, r.error);
+  const api = apiOf('later');
+  const refused = [
+    ['recipes', () => api.recipes.add({ output: 'STONE', pattern: ['D'], key: { D: 'DIRT' } })],
+    ['smelting', () => api.recipes.addSmelting({ input: 'DIRT', output: 'STONE' })],
+    ['fuels', () => api.recipes.addFuel({ item: 'DIRT', seconds: 5 })],
+    ['crops', () => api.crops.register('wheat', { stages: ['#111111', '#222222'], seed: 'later:seed', drops: [['DIRT', 1]] })],
+    ['achievements', () => api.achievements.register('late', { name: 'n', hint: 'h' })],
+  ];
+  for (const [section, call] of refused) assert.throws(call, { message: `later: ${section}: register while the mod loads` }, section);
+  assert.equal(FUELS.has(B.DIRT), false);
+  assert.equal(achievementById('later:late'), undefined);
+  assert.equal(BLOCKS.some((b) => b && b.mod === 'later'), false);
+  // Members older than 1.3 keep working as before.
+  const id = api.blocks.register('after', { texture: '#445544' });
+  assert.equal(BLOCKS[id].mod, 'later');
+  assert.doesNotThrow(() => api.events.on('tick', () => {}));
+  assert.doesNotThrow(() => api.recipes.add({ output: ['STONE', 1], inputs: [['DIRT', 1]] }));
+});
+
+test('a definition that is not an object is refused with the mod and field', async () => {
+  const cases = [
+    [{ ores: [null] }, 'm: ores[0]: must be an object'],
+    [{ ores: ['STONE'] }, 'm: ores[0]: must be an object'],
+    [{ blocks: { a: null } }, 'm: blocks.a: must be an object'],
+    [{ blocks: { a: 'STONE' } }, 'm: blocks.a: must be an object'],
+    [{ items: { a: null } }, 'm: items.a: must be an object'],
+    [{ crops: { a: null } }, 'm: crops.a: must be an object'],
+  ];
+  for (const [content, error] of cases) {
+    const bad = await loadMod('m', undefined, { content });
+    assert.equal(bad.error, error, JSON.stringify(content));
+    leftNothing('m');
+  }
+  // An old mod: null was a TypeError and is now this message; other values keep their old meaning.
+  const oldNull = await loadMod('m', undefined, { content: { ores: [null], blocks: {} }, modApi: '^1.1.0' });
+  assert.equal(oldNull.error, 'm: ores[0]: must be an object');
+  const oldBlock = await loadMod('m', undefined, { content: { blocks: { a: null } }, modApi: '^1.1.0' });
+  assert.equal(oldBlock.error, 'm: blocks.a: must be an object');
+  const oldText = await loadMod('oldtext', undefined, { content: { blocks: { a: 'x' } }, modApi: '^1.1.0' });
+  assert.equal(oldText.ok, true, oldText.error);
+});
+
+test('a 1.3 shapeless recipe\'s counts are whole numbers 1-64', async () => {
+  const cases = [
+    [{ output: ['DIRT', -5], inputs: [['STONE', 1]] }, 'm: recipes[0].output: must be a whole number from 1 to 64'],
+    [{ output: ['DIRT', 1.5], inputs: [['STONE', 1]] }, 'm: recipes[0].output: must be a whole number from 1 to 64'],
+    [{ output: ['DIRT', 65], inputs: [['STONE', 1]] }, 'm: recipes[0].output: must be a whole number from 1 to 64'],
+    [{ output: ['LAVA_BUCKET', 2], inputs: [['STONE', 1]] }, 'm: recipes[0].output: must be a whole number from 1 to 1'],
+    [{ output: ['DIRT', 1], inputs: [['STONE', -1]] }, 'm: recipes[0].inputs[0]: must be a whole number from 1 to 64'],
+    [{ output: ['DIRT', 1], inputs: [['STONE', 1], ['SAND', 0]] }, 'm: recipes[0].inputs[1]: must be a whole number from 1 to 64'],
+    [{ output: ['DIRT', 1], inputs: [['STONE', '2']] }, 'm: recipes[0].inputs[0]: must be a whole number from 1 to 64'],
+  ];
+  for (const [recipe, error] of cases) {
+    const bad = await loadMod('m', undefined, { content: { recipes: [recipe] } });
+    assert.equal(bad.error, error, JSON.stringify(recipe));
+    leftNothing('m');
+  }
+  const ok = await loadMod('sl13', undefined, { content: { recipes: [{ output: 'DIRT', inputs: [['STONE'], [['SAND', 'GRAVEL'], 2]] }, { output: ['DIRT', 64], inputs: [['STONE', 64]] }] } });
+  assert.equal(ok.ok, true, ok.error);
+  assert.deepEqual(recipesOf('sl13').map((x) => [x.out, x.in.map(([, n]) => n)]), [[[B.DIRT, 1], [1, 2]], [[B.DIRT, 64], [64]]]);
+  // An old mod keeps `n | 0 || 1`.
+  const old = await loadMod('sl12', undefined, { content: { recipes: [{ output: ['DIRT', -5], inputs: [['STONE', -1], ['SAND', 0]] }] }, modApi: '^1.2.0' });
+  assert.equal(old.ok, true, old.error);
+  assert.deepEqual(recipesOf('sl12').map((x) => [x.out, x.in]), [[[B.DIRT, -5], [[B.STONE, -1], [B.SAND, 1]]]]);
+  for (const id of ['sl13', 'sl12']) for (let i = RECIPES.length - 1; i >= 0; i--) if (RECIPES[i].mod === id) RECIPES.splice(i, 1);
 });

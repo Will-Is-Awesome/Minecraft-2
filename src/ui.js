@@ -21,7 +21,8 @@ export class UI {
   constructor(atlas, game) {
     this.atlas = atlas;
     // { inv, player, world, getSelected, setSelected, mode(), dropItem(id,count,dur), dropAtFeet(id,count,dur), sound(name),
-    //   crafted(id, count), smelted(id, count), changed() } — the last three for achievements.
+    //   crafted(id, count), smelted(id, count), changed() }: crafted and smelted (each take of a
+    //   result) for achievements and mod events, changed for achievements.
     this.game = game;
     this.screen = null; // null | 'inventory' | 'table' | 'furnace' | 'chest'
     this.open = null;   // the open table, furnace or chest: { kind, pos: [x, y, z], data }
@@ -38,6 +39,8 @@ export class UI {
     // The inventory's 2×2 crafting grid and its recipe book.
     this.grid = new CraftGrid(2);
     this.grid.onCraft = (st) => this.crafted(st.id, st.count);
+    // Where a take's items that no longer fit go: the player's feet.
+    this.dropLeft = (id, count, dur) => this.game.dropAtFeet(id, count, dur);
     this.book = new RecipeBook(this, $('recipes'), {
       grid: this.grid, searchId: 'recipe-search',
       onChange: () => { this.afterChange(); },
@@ -348,7 +351,7 @@ export class UI {
       const right = e.button === 2;
       if (e.shiftKey && !right && shift) {
         if (typeof shift === 'function') shift();
-        else quickMove(ref, shift);
+        else quickMove(ref, shift, this.dropLeft);
       } else this.cursor = clickSlot(ref, this.cursor, right);
       this.afterChange('click');
     });
@@ -498,7 +501,7 @@ export class UI {
     gridEl.style.gridTemplateColumns = `repeat(${grid.w}, 46px)`;
     grid.cells.forEach((_, i) => gridEl.appendChild(this.refSlotEl(this.cellRef(grid, i), all)));
     outEl.innerHTML = '';
-    const out = this.refSlotEl(this.outRef(grid), () => { grid.takeAll(this.game.inv); });
+    const out = this.refSlotEl(this.outRef(grid), () => { grid.takeAll(this.game.inv, this.dropLeft); });
     out.classList.add('out');
     outEl.appendChild(out);
   }
@@ -620,7 +623,7 @@ export class RecipeBook {
       if (ok && all) {
         let made = 0;
         for (;;) {
-          const n = this.grid.takeAll(inv);
+          const n = this.grid.takeAll(inv, ui.dropLeft);
           made += n;
           if (n === 0 || !this.grid.fill(r, inv)) break;
         }

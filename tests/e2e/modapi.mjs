@@ -313,6 +313,65 @@ try {
   check('the mod grants first_pearl: the toast reads "<i>Pearl</i> Diver" as text', toast,
     await page.evaluate(() => document.querySelector('#ach-toast b')?.innerHTML));
   await shot(page, 'modapi-toast.png');
+  // A handler that gives an item on smelt and craft, with one free slot: shift-clicking 8 glass
+  // out of the furnace (no achievement counts it), or crafting all from a log, loses nothing. The event comes once the
+  // take has landed, so the handler counts it; the given stick falls at the player's feet.
+  const giveSetup = (out) => page.evaluate(async ([p, out]) => {
+    const { B } = await import('/src/blocks.js');
+    const { I } = await import('/src/items.js');
+    const { inv, world, entities } = window.game, rec = window.__api13;
+    if (!rec.giving) {
+      rec.giving = [];
+      const give = (e) => { if (rec.giveOn) { rec.giving.push([e.id, e.count, rec.api.player.count(e.id)]); rec.api.player.give('STICK', 1); } };
+      rec.api.events.on('smelt', give);
+      rec.api.events.on('craft', give);
+    }
+    rec.giving.length = 0;
+    rec.giveOn = true;
+    rec.savedSlots = inv.slots.map((s) => (s ? { ...s } : null));
+    for (let i = 0; i < inv.slots.length; i++) inv.slots[i] = i === 20 ? null : { id: B.DIRT, count: 64 };
+    entities.items.length = 0;
+    if (out === 'furnace') world.data.get(...p).output = { id: B.GLASS, count: 8 };
+    window.game.ui.render();
+    for (let n = 0; n < 3; n++) await new Promise((r) => requestAnimationFrame(r));
+    return { glass: B.GLASS, stick: I.STICK };
+  }, [FURN, out]);
+  const giveResult = (id) => page.evaluate(async ([p, id]) => {
+    for (let n = 0; n < 3; n++) await new Promise((r) => requestAnimationFrame(r));
+    const { inv, world, entities, ui } = window.game, rec = window.__api13;
+    const { I } = await import('/src/items.js');
+    const on = (list, of) => list.reduce((n, s) => n + (s && s.id === of ? s.count : 0), 0);
+    const out = world.data.get(...p)?.output;
+    const r = {
+      inv: on(inv.slots, id), dropped: on(entities.items, id), slot: out && out.id === id ? out.count : 0, cursor: on([ui.cursor], id),
+      sticks: on(inv.slots, I.STICK) + on(entities.items, I.STICK), seen: [...rec.giving],
+    };
+    rec.giveOn = false;
+    rec.savedSlots.forEach((s, i) => { inv.slots[i] = s; });
+    entities.items.length = 0;
+    return r;
+  }, [FURN, id]);
+  const gi = await giveSetup('furnace');
+  await shiftClick('#fu-out .slot');
+  const gf = await giveResult(gi.glass);
+  check('a giving smelt handler, one free slot: shift-clicking 8 glass out loses none, the handler counts all 8, the stick falls',
+    gf.inv + gf.dropped + gf.slot + gf.cursor === 8 && gf.inv === 8 && gf.sticks === 1 && JSON.stringify(gf.seen) === JSON.stringify([[gi.glass, 8, 8]]), JSON.stringify(gf));
+  await closeScreen();
+  await openInv();
+  await giveSetup('craft');
+  const planks = await page.evaluate(async () => {
+    const { B } = await import('/src/blocks.js');
+    window.game.ui.grid.cells[0] = { id: B.LOG, count: 1 };
+    window.game.ui.render();
+    const r = window.game.ui.grid.result();
+    return r && r.out;
+  });
+  await shiftClick('#craft-out .slot');
+  const gc = await giveResult(planks?.[0]);
+  const gridLeft = await page.evaluate(() => window.game.ui.grid.isEmpty());
+  check('a giving craft handler, one free slot: crafting all from a log gives every plank, the handler counts them, the stick falls',
+    !!planks && gc.inv + gc.dropped + gc.cursor === planks[1] && gc.inv === planks[1] && gc.sticks === 1 && gridLeft
+    && JSON.stringify(gc.seen) === JSON.stringify([[planks[0], planks[1], planks[1]]]), JSON.stringify({ planks, gc, gridLeft }));
   await closeScreen();
 
   // ---------- armor ----------

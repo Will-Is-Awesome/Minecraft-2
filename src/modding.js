@@ -167,10 +167,24 @@ function hashStr(str) {
 }
 
 // ---------- the API given to each mod ----------
-function createApi(mod, base, pending) {
+// `life` is this load of the mod: { loaded, dead }, set by loadMods once it has loaded or failed.
+function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
   const old = writtenBefore13(mod);
   // Shared by every section: errors read "<mod id>: <where>: <problem>".
   const fail = (where, problem) => { throw new Error(`${mod.id}: ${where}: ${problem}`); };
+  /**
+   * Every registering member starts here. A mod that failed to load registers nothing more (its
+   * api may still be held by a timer it started). A member new in 1.3 (`isNew`) works only while
+   * the mod loads: its steps run when the mod's init has finished. Older members keep their ways.
+   */
+  const alive = (section, isNew) => {
+    if (life.dead) throw new Error(`${mod.id}: this mod failed to load`);
+    if (isNew && life.loaded) fail(section, 'register while the mod loads');
+  };
+  /** A definition must be an object: before 1.3 only null was refused (it failed with a TypeError then). */
+  const defAt = (where, def) => {
+    if (def === null || (!old && (typeof def !== 'object' || Array.isArray(def)))) fail(where, 'must be an object');
+  };
   const refAt = (where, ref) => {
     let id;
     try { id = resolve(ref); } catch (e) { fail(where, e.message); }
@@ -227,13 +241,16 @@ function createApi(mod, base, pending) {
   } : refAt;
   const addShapeless = (where, recipe) => late(() => {
     const [outRef, outN] = outputAt(`${where}.output`, recipe.output);
-    const out = [shapelessRef(`${where}.output`, outRef), outN | 0 || 1];
+    // Counts: lenient before 1.3; from 1.3 whole numbers 1-64, the output's within its stack.
+    const out = [shapelessRef(`${where}.output`, outRef), old ? outN | 0 || 1 : countAt(`${where}.output`, recipe.output, outN)];
+    if (!old) intAt(`${where}.output`, out[1], 1, Math.min(64, stackLimit(out[0])));
     if (!Array.isArray(recipe.inputs)) fail(`${where}.inputs`, 'must be a list of [name, count]');
     const inputs = recipe.inputs.map((e, j) => {
       const at = `${where}.inputs[${j}]`;
       if (!Array.isArray(e)) fail(at, 'must be [name, count]');
       const [r, n] = e;
-      return [Array.isArray(r) ? { any: r.map((x) => shapelessRef(at, x)), label: `any of ${r.length}` } : shapelessRef(at, r), n | 0 || 1];
+      const count = old ? n | 0 || 1 : intAt(at, e.length < 2 ? 1 : n, 1, 64);
+      return [Array.isArray(r) ? { any: r.map((x) => shapelessRef(at, x)), label: `any of ${r.length}` } : shapelessRef(at, r), count];
     });
     const ids = [out[0], ...inputs.flatMap(([ing]) => (typeof ing === 'number' ? [ing] : ing.any))];
     if (old && !ids.every(isKnownItem)) {
@@ -328,7 +345,9 @@ function createApi(mod, base, pending) {
        * the bottom slab's or the north stairs'. `full` names the cube two halves make.
        */
       register(key, def = {}) {
+        alive('blocks', false);
         const full = qualify(key);
+        defAt(`blocks.${key}`, def);
         const shape = def.shape || 'cube';
         if (!SHAPES.includes(shape)) fail(`blocks.${key}.shape`, `must be ${SHAPES.slice(0, -1).join(', ')} or ${SHAPES.at(-1)}`);
         const forms = FORMS[shape] || [['', {}]];
@@ -377,7 +396,7 @@ function createApi(mod, base, pending) {
         if (shape === 'stairs') { const stairs = Object.fromEntries(FACINGS.map((f, i) => [f, ids[i]])); for (const b of blocks) b.stairs = stairs; }
         if (def.drops === null) for (const b of blocks) b.drop = null;
         else if (def.drops !== undefined) {
-          // Resolved after all mods load so drops can name items registered later.
+          // Resolved once this mod's init has finished, so drops can name items it registers later.
           late(() => {
             const drop = Array.isArray(def.drops) ? def.drops.map(([r, n]) => [resolve(r), n | 0 || 1]) : resolve(def.drops);
             for (const b of blocks) b.drop = drop;
@@ -416,7 +435,9 @@ function createApi(mod, base, pending) {
        * A tool's type is pickaxe, axe, shovel, sword or (1.3) hoe. Armor is from 1.3.
        */
       register(key, def = {}) {
+        alive('items', false);
         const full = qualify(key);
+        defAt(`items.${key}`, def);
         if (names.has(full)) throw new Error(`${full} is already registered`);
         let armor = null;
         if (def.armor != null && !old) { // before 1.3 `armor` meant nothing and is ignored, as it was
@@ -470,10 +491,12 @@ function createApi(mod, base, pending) {
        * recipe book can still pick this one and craft it.
        */
       add(recipe) {
+        // Before 1.3 `pattern` meant nothing: an old mod's recipe with inputs stays shapeless.
+        const isShaped = !!recipe && typeof recipe === 'object' && recipe.pattern !== undefined && !(old && recipe.inputs !== undefined);
+        alive('recipes', isShaped);
         const where = `recipes[${recipeCount++}]`;
         if (!recipe || typeof recipe !== 'object') fail(where, 'must be { output, inputs } or { output, pattern, key }');
-        // Before 1.3 `pattern` meant nothing: an old mod's recipe with inputs stays shapeless.
-        if (recipe.pattern !== undefined && !(old && recipe.inputs !== undefined)) addShaped(where, recipe);
+        if (isShaped) addShaped(where, recipe);
         else addShapeless(where, recipe);
       },
       /**
@@ -481,6 +504,7 @@ function createApi(mod, base, pending) {
        * 1-64 and at most the output's stack. An input that already smelts keeps its result (warned).
        */
       addSmelting(s) {
+        alive('smelting', true);
         const where = `smelting[${smeltCount++}]`;
         if (!s || typeof s !== 'object') fail(where, 'must be { input, output }');
         const input = ingredientAt(`${where}.input`, s.input);
@@ -500,6 +524,7 @@ function createApi(mod, base, pending) {
       },
       /** Make an item burn in a furnace (1.3): { item: ref, seconds: 1-3200 }. An existing fuel keeps its time (warned). */
       addFuel(f) {
+        alive('fuels', true);
         const where = `fuels[${fuelCount++}]`;
         if (!f || typeof f !== 'object') fail(where, 'must be { item, seconds }');
         const seconds = intAt(`${where}.seconds`, f.seconds, 1, 3200);
@@ -523,7 +548,9 @@ function createApi(mod, base, pending) {
        * Each stage is a block: "<key>", "<key>~1", ... Returns stage 0's id; the seed plants it on farmland.
        */
       register(key, def = {}) {
+        alive('crops', true);
         const full = qualify(key), at = `crops.${key}`;
+        defAt(at, def);
         const stages = def.stages;
         if (!Array.isArray(stages) || stages.length < 2 || stages.length > 8) fail(`${at}.stages`, 'must be 2 to 8 textures');
         const stageNames = stages.map((_, i) => (i ? `${full}~${i}` : full));
@@ -567,7 +594,9 @@ function createApi(mod, base, pending) {
       // Rows hold heights for sea level 192. Before 1.3 heights were for the old 128-tall
       // world and are clamped, then raised by 144; from 1.3 they are real (1-495) and checked.
       addOre(o) {
+        alive('ores', false);
         const where = `ores[${oreCount++}]`;
+        if (o === null || o === undefined || (!old && (typeof o !== 'object' || Array.isArray(o)))) fail(where, 'must be an object');
         if (old) {
           late(() => {
             EXTRA_ORES.push({
@@ -586,8 +615,11 @@ function createApi(mod, base, pending) {
         if (minY > maxY) fail(`${where}.minY`, `must not be above maxY (${maxY})`);
         const count = intAt(`${where}.veinsPerChunk`, o.veinsPerChunk ?? 4, 0, 64);
         const size = intAt(`${where}.size`, o.size ?? 5, 1, 32);
+        const blockRef = o.block;
         late(() => {
-          EXTRA_ORES.push({ block: refAt(`${where}.block`, o.block), count, minY, maxY, size, mod: mod.id });
+          const block = refAt(`${where}.block`, blockRef);
+          if (!isBlockId(block) || block === B.AIR) fail(`${where}.block`, 'must be a block');
+          EXTRA_ORES.push({ block, count, minY, maxY, size, mod: mod.id });
         });
       },
     },
@@ -695,6 +727,7 @@ function createApi(mod, base, pending) {
       return {
         /** Add one: { name (1-40 characters), hint (1-80), hidden? (true: '???' until earned) }. Returns 'mod:key'. */
         register(key, def) {
+          alive('achievements', true);
           const at = `achievements.${key}`;
           if (typeof key !== 'string' || !KEY_RE.test(key)) fail(at, 'Invalid key (use lowercase letters, digits and _)');
           if (achievementById(`${mod.id}:${key}`)) fail(at, 'already registered');
@@ -708,7 +741,7 @@ function createApi(mod, base, pending) {
           return id;
         },
         /** Earn one of this mod's in the open world: true if it was earned now (only in Survival, once). Needs a loaded world. */
-        grant(key) { const id = own(key); return need().grantAchievement(id) === true; },
+        grant(key) { alive('achievements', false); const id = own(key); return need().grantAchievement(id) === true; },
         /** Has the open world earned one of this mod's? Needs a loaded world. */
         has(key) { const id = own(key); return need().hasAchievement(id) === true; },
       };
@@ -740,11 +773,13 @@ function createApi(mod, base, pending) {
        * 'useItem' ({ item, count, hit, preventDefault }),
        * 'chunkGenerated' ({ cx, cz, x0, z0, height, seaLevel, getBlock, setBlock, topY, biome, random })
        * (height and seaLevel from 1.3), and from 1.3 'craft' ({ id, count }: a crafting result taken),
-       * 'smelt' ({ id, count }: items taken from a furnace's output) and 'bucketFilled'
+       * 'smelt' ({ id, count }: items taken from a furnace's output), both sent once the items have
+       * reached the cursor or the inventory, and 'bucketFilled'
        * ({ x, y, z, id, item }: a bucket scooped the source at x, y, z; id is the fluid's block, item
        * the filled bucket). Scooping never sends blockBroken. All are sent in any game mode.
        */
       on(event, fn) {
+        alive('events', false);
         if (!listeners.has(event)) listeners.set(event, []);
         listeners.get(event).push({ modId: mod.id, fn });
       },
@@ -825,6 +860,19 @@ export function emit(event, payload) {
   }
 }
 
+// Sent by emitSoon, in order, once the click or step that queued them has finished.
+const soon = [];
+function flushSoon() { for (const [event, payload] of soon.splice(0)) emit(event, payload); }
+/**
+ * Send an event once the current click or step has finished (a microtask later), each queued
+ * event once and in order. The game sends `craft` and `smelt` this way: a take is reported after
+ * the items have landed in the cursor or the inventory.
+ */
+export function emitSoon(event, payload) {
+  if (!soon.length) queueMicrotask(flushSoon);
+  soon.push([event, payload]);
+}
+
 function applyContent(api, content) {
   for (const [key, def] of Object.entries(content.blocks || {})) api.blocks.register(key, def);
   for (const [key, def] of Object.entries(content.items || {})) api.items.register(key, def);
@@ -847,8 +895,9 @@ export async function loadMods(mods) {
     const record = { id: m.id, name: m.name || m.id, version: m.version, ok: true, error: null };
     loadedMods.push(record);
     const before = { tasks: pending.length, late: pending.lateResolve.length };
+    const life = { loaded: false, dead: false };
     try {
-      const api = createApi(m, m.base, pending);
+      const api = createApi(m, m.base, pending, life);
       const ep = m.entrypoints || {};
       if (ep.content) {
         const res = await fetch(new URL(ep.content, m.base));
@@ -865,8 +914,10 @@ export async function loadMods(mods) {
       for (const fn of pending.lateResolve.slice(before.late)) fn();
       await Promise.all(pending.slice(before.tasks));
       undoers.delete(m.id); // loaded: nothing left to undo
+      life.loaded = true;
       console.log(`Loaded mod ${m.id} ${m.version}`);
     } catch (e) {
+      life.dead = true; // what it still holds of its api registers nothing more
       record.ok = false;
       record.error = e.message || String(e);
       pending.lateResolve.length = before.late; // drop its queued steps
