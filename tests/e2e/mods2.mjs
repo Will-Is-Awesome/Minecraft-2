@@ -857,9 +857,11 @@ if (MODS2.includes('hearthside_kitchen')) {
       }, H(k));
       await page.dispatchEvent('#game', 'mousedown', { button: 2 });
       const eaten = await page.waitForFunction((id) => window.game.inv.countOf(id) === 0, H(k), { timeout: 20000 }).then(() => true, () => false);
+      // What the game was doing when a food was not eaten (seen once in a full run, for berries, the first food).
+      const why = eaten ? null : await page.evaluate(() => ({ state: window.game.state, useBlocked: window.game.useBlocked, pitch: window.game.player.pitch, held: window.game.inv.slots[window.game.ui.game.getSelected()] }));
       await page.evaluate(() => window.dispatchEvent(new MouseEvent('mouseup', { button: 2 })));
       const hunger = await page.evaluate(() => window.game.player.hunger);
-      ate.push([k, it.food, hunger - 2, eaten ? 'eaten' : 'not eaten in 20 s']);
+      ate.push([k, it.food, hunger - 2, eaten ? 'eaten' : `not eaten in 20 s: ${JSON.stringify(why)}`]);
     }
     const badFood = ate.filter(([, food, got, eaten]) => got !== food || eaten !== 'eaten');
     check(`hearthside_kitchen: eating each of its ${foods.length} foods restores the food it declares`, foods.length >= 7 && badFood.length === 0, J(ate));
@@ -1674,7 +1676,7 @@ if (MODS2.includes('lift_blocks')) {
     const goingUp = await page.waitForFunction(() => window.game.achievements.tracker.has('lift_blocks:going_up'), null, { timeout: 5000 }).then(() => true, () => false);
     check('lift_blocks: jumping on a lift at y 300 carries the player up to the lift at y 340', grounded && up, J({ grounded, upPos }));
     check('lift_blocks: riding a lift up in Survival earns Going Up', goingUpBefore === false && goingUp, J({ goingUpBefore, goingUp }));
-    const landedOk = await page.waitForFunction(() => window.game.player.onGround, null, { timeout: 5000 }).then(() => true, () => false);
+    const landedOk = await page.waitForFunction(() => window.game.player.onGround, null, { timeout: 5000, polling: 50 }).then(() => true, () => false);
     const landed = await page.evaluate(() => window.game.player.pos.slice());
     await page.keyboard.down('ShiftLeft');
     const down = await page.waitForFunction(() => window.game.player.pos[1] > 300.5 && window.game.player.pos[1] < 302, null, { timeout: 5000 }).then(() => true, () => false);
@@ -1899,6 +1901,52 @@ if (MODS2.includes('feller_and_vein')) {
     const zincWeak = await breakAt(zw, 'PICK_STONE', true, rest);
     check('feller_and_vein: a stone pickaxe on a deep zinc vein (tier 3) gets nothing and leaves the vein', Object.keys(zincWeak.drops).length === 0 && zincWeak.left.every((n) => n === 'deepvein_ores:deep_zinc_ore'), J(zincWeak));
     check('feller_and_vein: no problems after the section', noProblems(g), problems(g).join('; '));
+  });
+}
+
+
+// ---------- all 16: achievements, and every block placing and every item given with all loaded ----------
+if (MODS2.length === 16) {
+  await withMods(MODS2, async (g, ids) => {
+    const page = g.page;
+    const J = (x) => JSON.stringify(x);
+    const r = await page.evaluate(async (ids) => {
+      const { BLOCKS } = await import('/src/blocks.js');
+      const { ITEMS } = await import('/src/items.js');
+      const { allAchievements } = await import('/src/achievements.js');
+      const game = window.game, { world, player, inv } = game;
+      const perMod = {};
+      for (const a of allAchievements()) if (a.mod) perMod[a.mod] = (perMod[a.mod] || 0) + 1;
+      // Every mod block a player can hold (not the later forms of a slab or stairs, not crop stages).
+      const blocks = [];
+      BLOCKS.forEach((b, id) => { if (b && b.mod && b.creative !== false && !b.crop) blocks.push(id); });
+      const items = Object.values(ITEMS).filter((it) => it && it.mod).map((it) => it.id);
+      player.mode = 'creative'; player.flying = true; player.vel = [0, 0, 0];
+      const start = player.pos.slice(), p0 = start.map(Math.floor);
+      const ox = p0[0] - 8, oy = p0[1] + 40, oz = p0[2] - 12;
+      const badPlace = [];
+      blocks.forEach((id, n) => {
+        const x = ox + (n % 9) * 2, z = oz + Math.floor(n / 9) * 3;
+        for (let y = -1; y <= 2; y++) world.setBlock(x, oy + y, z, y < 0 ? ids.GRASS : ids.AIR);
+        player.pos = [x + 0.5, oy + 0.01, z + 2.5]; player.yaw = 0; player.pitch = -0.3;
+        const placed = game.placeBlock({ hit: [x, oy - 1, z], normal: [0, 1, 0], id: ids.GRASS, point: [x + 0.5, oy, z + 0.5] }, id);
+        const got = world.getBlock(x, oy, z);
+        if (!placed || (got !== id && BLOCKS[got]?.item !== id)) badPlace.push(`${BLOCKS[id].mod}:${BLOCKS[id].key} placed=${placed} got=${BLOCKS[got]?.key ?? got}`);
+      });
+      player.pos = start; player.vel = [0, 0, 0];
+      const badGive = [];
+      for (const id of items) {
+        inv.slots.fill(null);
+        const left = inv.add(id, 1);
+        if (left !== 0 || inv.countOf(id) !== 1) badGive.push(`${ITEMS[id].mod}:${ITEMS[id].key} left=${left}`);
+      }
+      inv.slots.fill(null);
+      return { perMod, total: Object.values(perMod).reduce((a, b) => a + b, 0), blocks: blocks.length, items: items.length, badPlace, badGive };
+    }, ids);
+    check(`all 16: the mods register between 16 and 26 achievements (${r.total})`, r.total >= 16 && r.total <= 26, J(r.perMod));
+    check(`all 16: each of the ${r.blocks} mod blocks places`, r.blocks > 0 && r.badPlace.length === 0, r.badPlace.join('; '));
+    check(`all 16: each of the ${r.items} mod items can be given`, r.items > 0 && r.badGive.length === 0, r.badGive.join('; '));
+    check('all 16: no problems after the section', noProblems(g), problems(g).join('; '));
   });
 }
 
