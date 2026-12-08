@@ -113,6 +113,24 @@ function problems(g) {
 /** True when every loaded mod is ok and the game logged no mod warning (and no error). */
 const noProblems = (g) => problems(g).length === 0;
 
+/**
+ * Waits `s` seconds of game time: frames' dt as the game's loop takes it (at most 0.05 s a frame,
+ * src/main.js), since a headless browser can draw far fewer frames than real time needs. With
+ * `until` (an expression evaluated in the page after each frame) it resolves as soon as that is
+ * true. Resolves true, or false when `until` never became true in `s` game seconds.
+ */
+function gameWait(page, s, until = null) {
+  return page.evaluate(`new Promise((done) => {
+    let acc = 0, last = performance.now();
+    const f = (now) => {
+      acc += Math.min(0.05, (now - last) / 1000); last = now;
+      ${until ? `if (${until}) { done(true); return; }` : ''}
+      if (acc >= ${Number(s)}) done(${until ? 'false' : 'true'}); else requestAnimationFrame(f);
+    };
+    requestAnimationFrame(f);
+  })`);
+}
+
 // ---------- base: every 2.x mod loads alone (smallest set) and all load together ----------
 for (const id of MODS2) {
   await withMods([id], async (g) => {
@@ -420,7 +438,7 @@ if (MODS2.includes('forgewright')) {
       const p = player.pos.map(Math.floor);
       const ox = p[0] + 40, oy = p[1] + 30, oz = p[2];
       for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) for (let y = -2; y <= 3; y++) world.setBlock(ox + x, oy + y, oz + z, y < 0 ? ids.DIRT : ids.AIR);
-      player.pos = [ox + 0.5, oy + 0.01, oz + 2.5]; player.vel = [0, 0, 0]; player.flying = true;
+      player.pos = [ox + 0.5, oy + 0.01, oz + 2.5]; player.vel = [0, 0, 0]; player.fly = true;
       const sel = window.game.ui.game.getSelected();
       inv.slots.fill(null);
       inv.slots[sel] = ids['forgewright:brass_hoe'] ? { id: ids['forgewright:brass_hoe'], count: 1, dur: 100 } : null;
@@ -434,7 +452,7 @@ if (MODS2.includes('forgewright')) {
     const T = await page.evaluate((ids) => {
       const { world, player, inv } = window.game;
       player.mode = 'survival';
-      player.flying = false;
+      player.fly = false;
       inv.slots.fill(null);
       const p = [Math.floor(player.pos[0]) + 1, Math.floor(player.pos[1]), Math.floor(player.pos[2]) + 1];
       world.setBlock(...p, ids.CRAFTING_TABLE);
@@ -477,7 +495,7 @@ async function tableCraft(page, ids, cells, achievement) {
   const T = await page.evaluate((ids) => {
     const { world, player, inv } = window.game;
     player.mode = 'survival';
-    player.flying = false;
+    player.fly = false;
     inv.slots.fill(null);
     const p = [Math.floor(player.pos[0]) + 1, Math.floor(player.pos[1]), Math.floor(player.pos[2]) + 1];
     world.setBlock(...p, ids.CRAFTING_TABLE);
@@ -506,7 +524,7 @@ async function tableCraft(page, ids, cells, achievement) {
 const placeEachSrc = `async (ids, list, again) => {
   const { BLOCKS } = await import('/src/blocks.js');
   const game = window.game, { world, player } = game;
-  player.mode = 'creative'; player.flying = true; player.vel = [0, 0, 0];
+  player.mode = 'creative'; player.fly = true; player.vel = [0, 0, 0];
   const start = player.pos.slice(), p0 = start.map(Math.floor);
   const ox = p0[0] - 6, oy = p0[1] + 40, oz = p0[2] - 12;
   const out = [];
@@ -753,7 +771,7 @@ if (MODS2.includes('hearthside_kitchen')) {
       for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) for (let y = -2; y <= 3; y++) world.setBlock(ox + x, oy + y, oz + z, y < 0 ? ids.DIRT : ids.AIR);
       const F = [ox, oy - 1, oz], D = [ox + 2, oy - 1, oz];
       world.setBlock(...F, ids.FARMLAND);
-      player.pos = [ox + 0.5, oy + 0.01, oz + 2.5]; player.vel = [0, 0, 0]; player.flying = true;
+      player.pos = [ox + 0.5, oy + 0.01, oz + 2.5]; player.vel = [0, 0, 0]; player.fly = true;
       const sel = window.game.ui.game.getSelected();
       inv.slots.fill(null);
       inv.slots[sel] = { id: ids['hearthside_kitchen:berries'], count: 3 };
@@ -787,7 +805,7 @@ if (MODS2.includes('hearthside_kitchen')) {
       out.young = dig(C, ids[stages[1]]);
       out.earnedYoung = window.game.achievements.tracker.has('hearthside_kitchen:bramble_picker');
       out.ripe = dig(C, ids[stages[stages.length - 1]]);
-      player.flying = false;
+      player.fly = false;
       return out;
     }, { ids, stages: stages.map((k) => `hearthside_kitchen:${k}`) });
     check('hearthside_kitchen: berries plant the berry bush\'s first stage on farmland (one berry used) and do nothing on dirt',
@@ -851,17 +869,18 @@ if (MODS2.includes('hearthside_kitchen')) {
     for (const [k, it] of foods) {
       await page.evaluate((id) => {
         const { player, inv } = window.game;
-        player.mode = 'survival'; player.flying = false; player.hunger = 2; player.saturation = 0; player.pitch = 1.4; // looking at the sky
+        player.mode = 'survival'; player.fly = false; player.hunger = 2; player.saturation = 0; player.pitch = 1.4; // looking at the sky
         inv.slots.fill(null);
         inv.slots[window.game.ui.game.getSelected()] = { id, count: 1 };
       }, H(k));
       await page.dispatchEvent('#game', 'mousedown', { button: 2 });
-      const eaten = await page.waitForFunction((id) => window.game.inv.countOf(id) === 0, H(k), { timeout: 20000 }).then(() => true, () => false);
-      // What the game was doing when a food was not eaten (seen once in a full run, for berries, the first food).
+      // Eating takes 1.4 s of game time (src/main.js): wait in game time, not wall-clock time.
+      const eaten = await gameWait(page, 4, `window.game.inv.countOf(${H(k)}) === 0`);
+      // What the game was doing when a food was not eaten.
       const why = eaten ? null : await page.evaluate(() => ({ state: window.game.state, useBlocked: window.game.useBlocked, pitch: window.game.player.pitch, held: window.game.inv.slots[window.game.ui.game.getSelected()] }));
       await page.evaluate(() => window.dispatchEvent(new MouseEvent('mouseup', { button: 2 })));
       const hunger = await page.evaluate(() => window.game.player.hunger);
-      ate.push([k, it.food, hunger - 2, eaten ? 'eaten' : `not eaten in 20 s: ${JSON.stringify(why)}`]);
+      ate.push([k, it.food, hunger - 2, eaten ? 'eaten' : `not eaten in 4 game seconds: ${JSON.stringify(why)}`]);
     }
     const badFood = ate.filter(([, food, got, eaten]) => got !== food || eaten !== 'eaten');
     check(`hearthside_kitchen: eating each of its ${foods.length} foods restores the food it declares`, foods.length >= 7 && badFood.length === 0, J(ate));
@@ -958,7 +977,7 @@ const gridSrc = `async (rows) => {
  */
 const useOnSrc = `(p, item, count) => {
   const game = window.game, { player, inv } = game;
-  player.flying = true; player.vel = [0, 0, 0];
+  player.fly = true; player.vel = [0, 0, 0];
   player.pos = [p[0] + 0.5, p[1] + 1, p[2] + 0.5]; player.yaw = 0; player.pitch = -Math.PI / 2 + 0.01;
   inv.slots.fill(null);
   if (item) inv.slots[game.ui.game.getSelected()] = { id: item, count };
@@ -1010,7 +1029,7 @@ if (MODS2.includes('lumen_lanterns')) {
     const lit = await page.evaluate(async ({ ids, list }) => {
       const { BLOCKS } = await import('/src/blocks.js');
       const game = window.game, { world, player } = game;
-      player.mode = 'creative'; player.flying = true; player.vel = [0, 0, 0];
+      player.mode = 'creative'; player.fly = true; player.vel = [0, 0, 0];
       const start = player.pos.slice(), p0 = start.map(Math.floor);
       const out = [];
       list.forEach((id, n) => {
@@ -1085,7 +1104,7 @@ if (MODS2.includes('survivalist_kit')) {
     // Cooking over a placed campfire, in Survival: each raw food, Potato (new in 2.5, unknown to 1.0) first.
     const fire = await page.evaluate(async (ids) => {
       const game = window.game, { world, player } = game;
-      player.mode = 'creative'; player.flying = true;
+      player.mode = 'creative'; player.fly = true;
       const p0 = player.pos.map(Math.floor);
       const x = p0[0] + 8, y = p0[1] + 30, z = p0[2] + 8;
       // A stone pad from 2 west to 9 east of the campfire, open air above.
@@ -1124,23 +1143,16 @@ if (MODS2.includes('survivalist_kit')) {
     const stand = (dx) => page.evaluate(({ at, dx }) => {
       const { player } = window.game;
       window.game.setTime(0.25);
-      player.mode = 'survival'; player.flying = false; player.vel = [0, 0, 0];
+      player.mode = 'survival'; player.fly = false; player.vel = [0, 0, 0];
       player.pos = [at[0] + dx + 0.5, at[1], at[2] + 0.5];
       player.health = 10; player.hunger = 10; player.saturation = 0;
     }, { at: fire.at, dx });
-    // Waits `s` seconds of game time: frames' dt as the game's loop takes it (at most 0.05 s a frame,
-    // src/main.js), since a headless browser can draw far fewer frames than real time needs.
-    const gameWait = (s) => page.evaluate((s) => new Promise((done) => {
-      let acc = 0, last = performance.now();
-      const f = (now) => { acc += Math.min(0.05, (now - last) / 1000); last = now; if (acc >= s) done(); else requestAnimationFrame(f); };
-      requestAnimationFrame(f);
-    }), s);
     const health = () => page.evaluate(() => window.game.player.health);
     await stand(8);
-    await gameWait(6);
+    await gameWait(page, 6);
     const far = await health();
     await stand(2);
-    await gameWait(6);
+    await gameWait(page, 6);
     const near = await health();
     check('survivalist_kit: standing by a campfire in Survival heals (6 game seconds: more than 10 health); 8 blocks away it does not',
       far === 10 && near > 10, J({ far, near }));
@@ -1168,7 +1180,7 @@ if (MODS2.includes('wayfarer_stones')) {
     const stones = await page.evaluate(async (ids) => {
       const { BIOME_NAMES } = await import('/src/biomes.js');
       const game = window.game, { world, player } = game;
-      player.mode = 'creative'; player.flying = true;
+      player.mode = 'creative'; player.fly = true;
       const p0 = player.pos.map(Math.floor);
       const at = [];
       for (const dx of [-20, 20]) {
@@ -1218,7 +1230,7 @@ if (MODS2.includes('wayfarer_stones')) {
     // A return scroll, read far away, takes the player back to the waystone last arrived at.
     const back = await page.evaluate((ids) => {
       const game = window.game, { player, inv } = game;
-      player.flying = true; player.vel = [0, 0, 0];
+      player.fly = true; player.vel = [0, 0, 0];
       player.pos = [player.pos[0] + 60, player.pos[1] + 20, player.pos[2] + 60]; player.pitch = 1.4; // looking at the sky
       inv.slots.fill(null);
       inv.slots[game.ui.game.getSelected()] = { id: ids['wayfarer_stones:return_scroll'], count: 2 };
@@ -1249,7 +1261,7 @@ const padSrc = `(ids, floor, dx) => {
  */
 const wandSrc = `(p, wand, shard, shards) => {
   const game = window.game, { player, inv } = game;
-  player.mode = 'survival'; player.flying = true; player.vel = [0, 0, 0];
+  player.mode = 'survival'; player.fly = true; player.vel = [0, 0, 0];
   player.pos = [p[0] + 0.5, p[1] + 1, p[2] + 0.5]; player.yaw = 0; player.pitch = -Math.PI / 2 + 0.01;
   inv.slots.fill(null);
   const sel = game.ui.game.getSelected();
@@ -1650,8 +1662,12 @@ if (MODS2.includes('lift_blocks')) {
     const page = g.page;
     const J = (x) => JSON.stringify(x);
     const LIFT = ids['lift_blocks:lift'];
-    const made = await page.evaluate(`(${gridSrc})(${J([[ids.COBBLE, ids.COBBLE, ids.COBBLE, ids.COBBLE, ids.SHARD, ids.GLASS, null, null, null]])})`);
-    check('lift_blocks: two lifts craft from 4 Cobblestone, a Shard and Glass', J(made) === J([[LIFT, 2]]), J(made));
+    const made = await page.evaluate(`(${gridSrc})(${J([
+      [ids.COBBLE, ids.COBBLE, ids.COBBLE, ids.COBBLE, ids.COPPER_INGOT, ids.GLASS, null, null, null],
+      [ids.COBBLE, ids.COBBLE, ids.COBBLE, ids.COBBLE, ids.SHARD, ids.GLASS, null, null, null],
+    ])})`);
+    check('lift_blocks: two lifts craft from 4 Cobblestone, a Copper Ingot and Glass (no Skyglass Shard: made before iron)',
+      J(made) === J([[LIFT, 2], null]), J(made));
 
     const col = await page.evaluate(({ ids, LIFT }) => {
       const { world, player } = window.game;
@@ -1661,28 +1677,32 @@ if (MODS2.includes('lift_blocks')) {
       return [x, z];
     }, { ids, LIFT });
     await play(page);
-    // Standing on the lift at y 300 in Survival; wait until on the ground, then jump.
+    // Standing on the lift at y 300 in Survival; wait until standing on it, then jump. Standing is
+    // read from the position and the vertical speed: the game's onGround is true only on a frame
+    // whose downward move collides (src/physics.js), and all waits are in game time.
+    const standing = (top) => `Math.abs(window.game.player.pos[1] - ${top}) < 0.01 && Math.abs(window.game.player.vel[1]) < 0.01`;
     await page.evaluate(({ col }) => {
       const { player } = window.game;
       player.mode = 'survival'; player.fly = false; player.vel = [0, 0, 0];
       player.pos = [col[0] + 0.5, 301, col[1] + 0.5];
     }, { col });
-    const grounded = await page.waitForFunction(() => window.game.player.onGround, null, { timeout: 5000 }).then(() => true, () => false);
+    const grounded = await gameWait(page, 3, standing(301));
     const goingUpBefore = await page.evaluate(() => window.game.achievements.tracker.has('lift_blocks:going_up'));
     await page.keyboard.down('Space');
-    const up = await page.waitForFunction(() => window.game.player.pos[1] > 340.5 && window.game.player.pos[1] < 343, null, { timeout: 5000 }).then(() => true, () => false);
+    const up = await gameWait(page, 3, 'window.game.player.pos[1] > 340.5 && window.game.player.pos[1] < 343');
     await page.keyboard.up('Space');
     const upPos = await page.evaluate(() => window.game.player.pos.slice());
     const goingUp = await page.waitForFunction(() => window.game.achievements.tracker.has('lift_blocks:going_up'), null, { timeout: 5000 }).then(() => true, () => false);
     check('lift_blocks: jumping on a lift at y 300 carries the player up to the lift at y 340', grounded && up, J({ grounded, upPos }));
     check('lift_blocks: riding a lift up in Survival earns Going Up', goingUpBefore === false && goingUp, J({ goingUpBefore, goingUp }));
-    const landedOk = await page.waitForFunction(() => window.game.player.onGround, null, { timeout: 5000, polling: 50 }).then(() => true, () => false);
-    const landed = await page.evaluate(() => window.game.player.pos.slice());
+    // Landed and standing still on the upper lift (its top is y 341), then sneak.
+    const landedOk = await gameWait(page, 3, standing(341));
+    const landed = await page.evaluate(() => ({ pos: window.game.player.pos.slice(), vel: window.game.player.vel.slice() }));
     await page.keyboard.down('ShiftLeft');
-    const down = await page.waitForFunction(() => window.game.player.pos[1] > 300.5 && window.game.player.pos[1] < 302, null, { timeout: 5000 }).then(() => true, () => false);
+    const down = await gameWait(page, 3, 'window.game.player.pos[1] > 300.5 && window.game.player.pos[1] < 302');
     await page.keyboard.up('ShiftLeft');
     const downPos = await page.evaluate(() => window.game.player.pos.slice());
-    check('lift_blocks: sneaking on the lift at y 340 brings the player down to the lift at y 300', up && landedOk && down, J({ up, landedOk, landed, downPos }));
+    check('lift_blocks: standing still on the lift at y 340 and sneaking brings the player down to the lift at y 300', up && landedOk && down, J({ up, landedOk, landed, downPos }));
     check('lift_blocks: no problems after the section', noProblems(g), problems(g).join('; '));
   });
 }
@@ -1921,7 +1941,7 @@ if (MODS2.length === 16) {
       const blocks = [];
       BLOCKS.forEach((b, id) => { if (b && b.mod && b.creative !== false && !b.crop) blocks.push(id); });
       const items = Object.values(ITEMS).filter((it) => it && it.mod).map((it) => it.id);
-      player.mode = 'creative'; player.flying = true; player.vel = [0, 0, 0];
+      player.mode = 'creative'; player.fly = true; player.vel = [0, 0, 0];
       const start = player.pos.slice(), p0 = start.map(Math.floor);
       const ox = p0[0] - 8, oy = p0[1] + 40, oz = p0[2] - 12;
       const badPlace = [];
