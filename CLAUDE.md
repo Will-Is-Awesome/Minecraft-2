@@ -1,0 +1,72 @@
+# Blockhaven (the game)
+
+A voxel sandbox game ("Block Haven"). Browser ES modules in `src/`, wrapped in Electron (`desktop/`)
+for the builds players get through the launcher. No bundler and no framework.
+
+## Commands
+
+```bash
+npm test                      # unit tests (node --test), about 490, fast
+node tests/e2e/<file>.mjs     # one end-to-end file in headless Chromium
+npm run test:e2e              # every e2e file in turn; takes well over 10 minutes
+npm start                     # the game in Electron
+```
+
+- `tests/e2e/mods.mjs` and `mods2.mjs` test the Haven Unbound mods and need a Blockhaven-Mods
+  checkout: `BLOCKHAVEN_MODS_REPO=<mods>/repository node tests/e2e/mods.mjs` (published 1.0.0
+  files) and `BLOCKHAVEN_MODS=<mods>/mods node tests/e2e/mods2.mjs` (2.x sources, 191 checks).
+- `tests/e2e/modapi.mjs` covers the mod API itself.
+
+## Pitfalls
+
+- Run one browser-like process at a time (Chromium e2e or Electron). Two at once run a cloud
+  container out of memory. Don't run `npm test` during an e2e run either.
+- In a cloud session run e2e files one by one, or the full run in the background; a single call
+  times out at 10 minutes.
+- Never `assert.deepEqual` large typed arrays (chunk data); it hangs. Compare lengths and a hash
+  or loop.
+- Under a headless Linux container Electron needs `xvfb-run` and `--no-sandbox`.
+
+## Layout
+
+- `src/modding.js`: the mod API (currently 1.3). Its public docs live in Minecraft-2-Modding-Support
+  (`docs/api.md`); change both together, and add the feature to that repository's examples.
+- `src/gen.js`, `terrain.js`, `biomes.js`, `features.js`: world generation. `blocks.js`, `items.js`,
+  `recipes.js`, `content.js`: content tables. `world.js`, `sections.js`, `mesher.js`, `workers.js`:
+  chunks and meshing.
+- `releases/`: the version list the launcher reads from `main`. Written by CI; see `releases/README.md`.
+- `docs/superpowers/specs` and `plans`: the 2.5 design and its seven section plans.
+- `docs/handoff.md`: the cross-repository picture.
+
+## Publishing
+
+Merging a change to `version` in `package.json` into `main` publishes that version to players: the
+Desktop builds workflow builds all platforms, creates the GitHub release and tag `v<version>`, and
+commits `releases/`. The merged pull request's title becomes the changelog players see, so title
+version-bump pull requests for players. Versions with `-snapshot.N` are snapshots; a plain version
+is a release and is offered to every player as an update. Don't bump the version unless asked.
+
+## The whole project
+
+This repository is one of six. The shared picture (how they fit, where things stand, what is
+parked, decisions made and why) is in the game repository: [docs/handoff.md](https://github.com/Will-Is-Awesome/Minecraft-2/blob/main/docs/handoff.md).
+Read it when a task touches more than this repository.
+
+## Working with the owner
+
+- Open a pull request only when asked. Never create releases or tags by hand unless asked.
+- Don't watch or subscribe to pull requests; the owner reports problems.
+- Merging to `main` can publish to players (see "Publishing" above). Say so before asking for a merge.
+- When you settle something the owner didn't decide, list it in your final message as a ruling,
+  with what it costs if wrong, and list what you did not verify.
+- All art, names and content are original. Never recreate a specific existing game's content.
+- No AI model names in commits, code or docs.
+
+## Keep this file current
+
+This file and `docs/handoff.md` in the game repository are how the next session learns the
+project. In the same pull request as your work, update this file when commands, layout, publishing
+steps or pitfalls here change, and update the handoff's "Where things stand", "Parked" and
+"Decisions" sections when a version ships, something is parked or picked up, or a decision is made.
+Keep both short: state facts that will still be true next month, link to docs for detail, and
+delete what stopped being true.
