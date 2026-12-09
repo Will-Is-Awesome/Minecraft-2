@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "api14",
+  "name": "API 1.4 test",
+  "version": "1.0.0",
+  "description": "Test mod for mod API 1.4: a deep ore form, a pillar, a wild crop, a food that returns its bowl, a furnace, a storage block, memory, a HUD panel, keys and events.",
+  "gameVersions": ">=2.5.1-0",
+  "modApi": "^1.4.0",
+  "entrypoints": { "content": "content.json", "main": "main.js" }
+}

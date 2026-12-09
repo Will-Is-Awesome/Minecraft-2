@@ -15,7 +15,8 @@ npm start                     # the game in Electron
 - `tests/e2e/mods.mjs` and `mods2.mjs` test the Haven Unbound mods and need a Blockhaven-Mods
   checkout: `BLOCKHAVEN_MODS_REPO=<mods>/repository node tests/e2e/mods.mjs` (published 1.0.0
   files) and `BLOCKHAVEN_MODS=<mods>/mods node tests/e2e/mods2.mjs` (2.x sources, 191 checks).
-- `tests/e2e/modapi.mjs` covers the mod API itself.
+- `tests/e2e/modapi.mjs` covers the mod API up to 1.3 and `modapi14.mjs` what 1.4 added (test mods in
+  `tests/mods/`). Unit tests for 1.4 are in `tests/unit/modding14.test.mjs`.
 
 ## Pitfalls
 
@@ -29,7 +30,8 @@ npm start                     # the game in Electron
 
 ## Layout
 
-- `src/modding.js`: the mod API (currently 1.3). Its public docs live in Minecraft-2-Modding-Support
+- `src/modding.js`: the mod API (currently 1.4). A mod's `modApi` decides what it gets: one written
+  before 1.4 sees exactly what game 2.5.0 gave it (`writtenBefore14`). Its public docs live in Minecraft-2-Modding-Support
   (`docs/api.md`); change both together, and add the feature to that repository's examples.
 - `src/gen.js`, `terrain.js`, `biomes.js`, `features.js`: world generation. `blocks.js`, `items.js`,
   `recipes.js`, `content.js`: content tables. `world.js`, `sections.js`, `mesher.js`, `workers.js`:
