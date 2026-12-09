@@ -6,20 +6,21 @@
 //   - entrypoints.main:    an ES module exporting `default` or `init`, called with the API
 // Full documentation: the Minecraft-2-Modding-Support repository (docs/api.md).
 import { B, BLOCKS, FLOW_BASE, defineBlock, refreshBlockTables, isBlockId, MOD_HIGH_BLOCK_IDS, VANILLA_TILES } from './blocks.js';
-import { I, ITEMS, CREATIVE_ITEMS, isKnownItem, itemDef, stackLimit } from './items.js';
-import { RECIPES, SMELTS, FUELS, shaped, smeltResult } from './recipes.js';
+import { I, ITEMS, CREATIVE_ITEMS, isKnownItem, itemDef, stackLimit, pickItem, canHarvest, maxDur } from './items.js';
+import { RECIPES, SMELTS, FUELS, shaped, smeltResult, fuelTime } from './recipes.js';
 import { EXTRA_ORES, GEN_HOOKS } from './world.js';
 import { BIOME_KEYS, BIOME_NAMES, BIOMES, UNDER_NAMES } from './biomes.js';
 import { WH } from './consts.js';
 import { blockDrops } from './blocks.js';
 import { EXTRA_TILES, TILE, MAX_TILE } from './textures.js';
-import { modTier } from './content.js';
+import { modTier, CROPS } from './content.js';
 import { FACINGS } from './shapes.js';
+import { REDUCED } from './armor.js';
 import { tickCrop } from './farming.js';
 import { modStoreKey } from './worlds.js';
 import { removeModAchievements, registerAchievement, achievementById, UNDER_KEYS } from './achievements.js';
 
-export const MOD_API_VERSION = '1.3.0';
+export const MOD_API_VERSION = '1.4.0';
 
 // Ids handed to mods, in order. Blocks: 64..255, then 24576..65535 (the world stores 16-bit
 // block ids). Items: 1024..16383, then 65536 and up. Textures: the rest of the atlas.
@@ -33,13 +34,31 @@ const KEY_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const TOOLS = ['pickaxe', 'axe', 'shovel', 'sword'];
 const ITEM_TOOLS = [...TOOLS, 'hoe']; // an item's tool.type (hoe from 1.3); a block's tool is one of TOOLS
 const SHAPES = ['cube', 'cross', 'slab', 'stairs'];
+const SHAPES_14 = [...SHAPES, 'pillar']; // pillar from 1.4
 // The blocks a slab or stairs registers (1.3): [name suffix, fields]. The first is the one
 // returned, in the creative palette and dropped by the others.
 const FORMS = {
   slab: [['', { half: 'bottom' }], ['~top', { half: 'top' }]],
   stairs: FACINGS.map((f, i) => [i ? `~${f}` : '', { facing: f }]),
+  // A pillar (1.4) stands upright, or lies along x or z: the top texture on its two ends.
+  pillar: [['', { axis: 'y' }], ['~x', { axis: 'x' }], ['~z', { axis: 'z' }]],
 };
 const ARMOR_SLOTS = ['helmet', 'chestplate', 'leggings', 'boots'];
+const FURNACE_SLOTS = ['input', 'fuel', 'output']; // api.world.container (1.4)
+const PANEL_CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-right']; // api.ui.panel (1.4)
+const panelMods = new Set(); // mods that have their HUD panel
+/** Mods' keys (api.keys.register, 1.4), in load order: { id: '<mod>:<name>', label, defaultKey, fn, modId }. */
+export const MOD_KEYS = [];
+const KEYS_PER_MOD = 16;
+const MEMORY_MAX = 4096; // characters of JSON a block's memory may hold (1.4)
+// A block with a front (1.4: a storage block with a front texture): north first, as stairs.
+const FACING_FORMS = FACINGS.map((f, i) => [i ? `~${f}` : '', { facing: f }]);
+// A mod furnace (1.4): the four facings unlit, then lit ("<key>~lit", "~lit_e", ...).
+const FURNACE_FORMS = [...FACING_FORMS, ...FACINGS.map((f, i) => [i ? `~lit_${f}` : '~lit', { facing: f, lit: true }])];
+// api.world.placeBlock (1.4): the side of the cell a block rests against, towards that block; and
+// the way the placer looks for each facing (n is -z, as shapes.js facingFromLook reads it).
+const FACE_VECS = { down: [0, -1, 0], up: [0, 1, 0], north: [0, 0, -1], south: [0, 0, 1], east: [1, 0, 0], west: [-1, 0, 0] };
+const LOOK_VECS = { n: [0, 0, -1], s: [0, 0, 1], e: [1, 0, 0], w: [-1, 0, 0] };
 // A mod crop's stages grow as the game's crops do (farming.js).
 const growCrop = (world, x, y, z, rnd) => tickCrop(world, x, y, z, rnd);
 const SOUNDS = ['stone', 'dirt', 'grass', 'sand', 'wood', 'glass', 'snow'];
@@ -50,12 +69,17 @@ const STORE_KEY = 'blockhaven-mod-store2';
 // (the desktop game reads it from the mod's blockhaven.mod.json). No readable range means
 // before 1.3. A mod written before 1.3 keeps the old meanings: tool tiers 1-3 (3 = skyglass,
 // read through modTier) and ore heights for the old 128-tall world (144 is added).
-export const writtenBefore13 = (mod) => {
+const writtenBefore = (mod, minor) => {
   const m = typeof mod.modApi === 'string' ? /(\d+)\.(\d+)/.exec(mod.modApi) : null;
   if (!m) return true;
   const [a, b] = [+m[1], +m[2]];
-  return a < 1 || (a === 1 && b < 3);
+  return a < 1 || (a === 1 && b < minor);
 };
+export const writtenBefore13 = (mod) => writtenBefore(mod, 3);
+// The same rule for 1.4: a mod written before 1.4 gets exactly what game 2.5.0 gave it. Keys new in
+// 1.4 that 2.5.0 ignored stay ignored, values 2.5.0 refused stay refused, and blocks a script places
+// or breaks never send it events.
+export const writtenBefore14 = (mod) => writtenBefore(mod, 4);
 
 // The running game (world, player, inventory, ...). main.js connects it once
 // the world exists; until then the world/player API throws a clear error.
@@ -93,7 +117,7 @@ GEN_HOOKS.push((raw) => {
   });
 });
 
-const listeners = new Map(); // event -> [{ modId, fn }]
+const listeners = new Map(); // event -> [{ modId, fn, pre14 }]
 const undoers = new Map();   // modId -> [fn], run if the mod is rolled back
 const names = new Map();     // 'mod:key' -> id, for everything mods registered
 const tileOf = new Map();    // 'mod:texture' -> atlas tile index
@@ -170,6 +194,7 @@ function hashStr(str) {
 // `life` is this load of the mod: { loaded, dead }, set by loadMods once it has loaded or failed.
 function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
   const old = writtenBefore13(mod);
+  const pre14 = writtenBefore14(mod);
   // Shared by every section: errors read "<mod id>: <where>: <problem>".
   const fail = (where, problem) => { throw new Error(`${mod.id}: ${where}: ${problem}`); };
   /**
@@ -338,21 +363,31 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
     blocks: {
       /**
        * Register a block. Returns its numeric id.
-       * def: { name, texture | textures: { all, top, side, bottom }, shape: 'cube'|'cross'|'slab'|'stairs',
+       * def: { name, texture | textures: { all, top, side, bottom }, shape: 'cube'|'cross'|'slab'|'stairs'|'pillar',
        *        hardness, tool, tier, light (0-15), transparent, solid, gravity, sound,
        *        drops: null | ref | [[ref, count], ...], creative (default true), full (slab only) }
        * A slab (1.3) also registers "<key>~top", stairs "<key>~e", "~s" and "~w"; the id returned is
        * the bottom slab's or the north stairs'. `full` names the cube two halves make.
+       * A pillar (1.4, shape 'pillar') also registers "<key>~x" and "<key>~z", lying along x and z;
+       * placing it lies it along the axis of the face clicked. `interactive` (1.4) marks a block with
+       * a use of its own (blocks.info says so).
        */
       register(key, def = {}) {
         alive('blocks', false);
         const full = qualify(key);
         defAt(`blocks.${key}`, def);
         const shape = def.shape || 'cube';
-        if (!SHAPES.includes(shape)) fail(`blocks.${key}.shape`, `must be ${SHAPES.slice(0, -1).join(', ')} or ${SHAPES.at(-1)}`);
-        const forms = FORMS[shape] || [['', {}]];
+        const shapes = pre14 ? SHAPES : SHAPES_14;
+        if (!shapes.includes(shape)) fail(`blocks.${key}.shape`, `must be ${shapes.slice(0, -1).join(', ')} or ${shapes.at(-1)}`);
+        // 1.4: a furnace (four facings, each lit and unlit) or a storage block (the chest's screen;
+        // four facings when it has a front texture). 2.5.0 ignored both keys.
+        const furnace = !pre14 && !!def.furnace, storage = !pre14 && !!def.storage;
+        if (furnace && (storage || shape !== 'cube')) fail(`blocks.${key}.furnace`, 'cannot be combined with storage or a shape other than cube');
+        if (storage && shape !== 'cube') fail(`blocks.${key}.storage`, 'cannot be combined with a shape other than cube');
+        const fronted = furnace || (storage && !!(def.textures && def.textures.front));
+        const forms = furnace ? FURNACE_FORMS : fronted ? FACING_FORMS : FORMS[shape] || [['', {}]];
         for (const [sfx] of forms) if (names.has(full + sfx)) throw new Error(`${full + sfx} is already registered`);
-        const part = forms.length > 1;
+        const part = shape === 'slab' || shape === 'stairs';
         if (part && def.transparent) fail(`blocks.${key}.transparent`, 'slabs and stairs cannot be transparent');
         // Before 1.3 neither key meant anything, so an old mod's stray `full` is ignored as it was.
         const fullRef = shape === 'slab' || !old ? def.full : undefined;
@@ -368,7 +403,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         const cross = shape === 'cross';
         const transparent = cross || !!def.transparent;
         const common = {
-          shape,
+          shape: shape === 'pillar' ? 'cube' : shape, // a pillar is drawn, lit and collides as a cube
           opaque: !transparent && !part, // a slab or stairs is drawn as a shape (its faces still hide neighbours)
           cutout: transparent && !cross,
           solid: part || (def.solid ?? !cross),
@@ -382,18 +417,39 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
           support: cross,
           sound: SOUNDS.includes(def.sound) ? def.sound : cross ? 'grass' : 'stone',
           mod: mod.id,
+          ...(!pre14 && def.interactive ? { interactive: true } : {}),
+          ...(furnace ? { use: 'furnace', data: 'furnace', interactive: true } : {}),
+          ...(storage ? { use: 'chest', data: 'chest', interactive: true } : {}),
+          ...(fronted ? { front: texture(tx.front || tx.side || all, full) } : {}),
         };
+        const frontLit = furnace ? texture(tx.frontLit || tx.front || tx.side || all, full) : 0;
         const ids = [];
         for (const [sfx, fields] of forms) {
           const id = allocate('blocks', full + sfx, BLOCK_IDS, blockTaken);
           const later = ids.length ? { drop: ids[0], item: ids[0], creative: false } : {};
-          BLOCKS[id] = defineBlock(String(def.name || key), top, side, bottom, { ...common, ...fields, ...later, key: full + sfx });
+          const lit = fields.lit ? { front: frontLit, emit: Math.max(13, common.emit) } : {};
+          BLOCKS[id] = defineBlock(String(def.name || key), top, side, bottom, { ...common, ...fields, ...later, ...lit, key: full + sfx });
           names.set(full + sfx, id);
           ids.push(id);
         }
         const blocks = ids.map((id) => BLOCKS[id]);
+        for (const b of blocks) b.family = ids[0]; // one block in its forms: a mod's memory for it stays across them (1.4)
         if (shape === 'slab') { const slabs = { bottom: ids[0], top: ids[1] }; for (const b of blocks) b.slabs = slabs; }
         if (shape === 'stairs') { const stairs = Object.fromEntries(FACINGS.map((f, i) => [f, ids[i]])); for (const b of blocks) b.stairs = stairs; }
+        if (shape === 'pillar') { const pillars = { y: ids[0], x: ids[1], z: ids[2] }; for (const b of blocks) b.pillars = pillars; }
+        if (fronted) {
+          // Placed with the front towards the player (main.js placement reads `facings`), as the
+          // game's Furnace and Chest; a furnace's lit and unlit forms each know the other (litFurnace).
+          const unlit = Object.fromEntries(FACINGS.map((f, i) => [f, ids[i]]));
+          for (let i = 0; i < 4; i++) Object.assign(blocks[i], { facings: unlit, base: ids[0] });
+          if (furnace) {
+            const litF = Object.fromEntries(FACINGS.map((f, i) => [f, ids[4 + i]]));
+            for (let i = 0; i < 4; i++) {
+              Object.assign(blocks[4 + i], { facings: litF, base: ids[0], litPair: ids[i] });
+              blocks[i].litPair = ids[4 + i];
+            }
+          }
+        }
         if (def.drops === null) for (const b of blocks) b.drop = null;
         else if (def.drops !== undefined) {
           // Resolved once this mod's init has finished, so drops can name items it registers later.
@@ -413,15 +469,48 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         if (def.creative !== false) CREATIVE_ITEMS.push(ids[0]);
         return ids[0];
       },
+      /**
+       * A mod's memory for one of its blocks (1.4): { get(), set(value) }. The value is anything JSON
+       * can hold, up to 4096 characters as JSON, saved with the world. It stays while the block turns
+       * between its own forms (facings, lit and unlit, pillar axes) and is gone once the block is
+       * broken or replaced. set(null) forgets it. Needs the block there and its chunk loaded.
+       */
+      memory(x, y, z) {
+        const at = [fl(x), fl(y), fl(z)];
+        const check = () => {
+          const w = need().world;
+          if (!(w.getChunk(at[0] >> 4, at[2] >> 4)?.state >= 2)) fail('blocks.memory', 'chunk not loaded');
+          if (BLOCKS[w.getBlock(...at)].mod !== mod.id) fail('blocks.memory', 'not a block of this mod');
+          return w;
+        };
+        check();
+        return {
+          get() { const d = check().memoryAt(...at, false); return d && d.mem !== undefined ? structuredClone(d.mem) : null; },
+          set(value) {
+            const w = check();
+            if (value === null || value === undefined) { const d = w.memoryAt(...at, false); if (d) { delete d.mem; if (d.type === 'memory') w.data.remove(...at); } return; }
+            let json;
+            try { json = JSON.stringify(value); } catch { json = undefined; }
+            if (json === undefined) fail('blocks.memory', 'value must be something JSON can hold');
+            if (json.length > MEMORY_MAX) fail('blocks.memory', `value larger than ${MEMORY_MAX} characters`);
+            w.memoryAt(...at, true).mem = JSON.parse(json);
+          },
+        };
+      },
       /** What a block drops when mined (1.1): [[id, count], ...]. Random drops are rolled each call. */
       drops: (ref) => blockDrops(resolve(ref)).map(([id, n]) => [id, n]),
-      /** Facts about any block (1.1): { id, key, name, shape, hardness, tool, tier, light, solid, transparent, color }. */
+      /** Facts about any block (1.1): { id, key, name, shape, hardness, tool, tier, light, solid, transparent, color }; from 1.4 also interactive, item (what places it) and crop ({ key, stage, stages, next, first, seed, ripe }, { key, wild, first, seed } or null). */
       info(ref) {
         const id = resolve(ref), b = BLOCKS[id];
         if (!isBlockId(id) || !b || (b === BLOCKS[B.AIR] && id !== B.AIR)) return null;
         return {
           id, key: nameOf(id), name: b.name, shape: b.shape, hardness: b.hardness, tool: b.tool, tier: b.tier,
           light: b.emit, solid: !!b.solid, transparent: !b.opaque, color: game && b.top !== undefined ? game.tileColor(b.top) : null,
+          // 1.4: does it act when right-clicked, or is it tracked by its mod? The item that places it
+          // (what picking it gives), and its crop facts.
+          interactive: !!(b.interactive || b.use || b.toggle),
+          item: pickItem(id, true),
+          crop: cropInfo(id),
         };
       },
     },
@@ -451,6 +540,15 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         const id = allocate('items', full, ITEM_IDS, itemTaken);
         const item = { id, name: String(def.name || key), tile: texture(def.texture || '#ff00ff', full), stack: Math.max(1, Math.min(64, def.stack ?? 64)), mod: mod.id, key: full };
         if (def.food) { item.food = +def.food; item.sat = +(def.saturation ?? def.food * 0.6); }
+        if (def.returns !== undefined && !pre14) {
+          // 1.4: what is left in the slot when one is eaten (as the game's Tomato Soup leaves a Bowl).
+          const ref = def.returns;
+          late(() => {
+            const back = refAt(`items.${key}.returns`, ref);
+            if (isBlockId(back)) fail(`items.${key}.returns`, 'must be an item');
+            item.returns = back;
+          });
+        }
         if (def.tool) {
           const t = def.tool;
           if (!ITEM_TOOLS.includes(t.type)) throw new Error(`${full}: tool.type must be one of ${ITEM_TOOLS.join(', ')}`);
@@ -522,6 +620,10 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
           SMELTS.push({ in: ing, out: [out, count], mod: mod.id });
         });
       },
+      /** What one of an item smelts into (1.4), from the game's and every mod's rows: [id, count] or null. */
+      smeltResult(ref) { const r = smeltResult(resolve(ref)); return r ? [r[0], r[1]] : null; },
+      /** The seconds an item burns in a furnace (1.4), or 0. */
+      fuelTime: (ref) => fuelTime(resolve(ref)),
       /** Make an item burn in a furnace (1.3): { item: ref, seconds: 1-3200 }. An existing fuel keeps its time (warned). */
       addFuel(f) {
         alive('fuels', true);
@@ -546,6 +648,8 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
        * Register a crop (1.3): { name, stages: 2-8 textures, seed: an item of this mod,
        * drops: [[ref, min, max = min], ...] (the last stage), youngDrops (the others; default the seed) }.
        * Each stage is a block: "<key>", "<key>~1", ... Returns stage 0's id; the seed plants it on farmland.
+       * 1.4: `wild` (a texture) also registers "<key>~wild", a plant on grass that never grows and
+       * drops `wildDrops` (default: the ripe drops), for the mod to place in generation.
        */
       register(key, def = {}) {
         alive('crops', true);
@@ -558,7 +662,14 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         const ripe = dropsAt(`${at}.drops`, def.drops, false);
         const young = def.youngDrops === undefined ? null : dropsAt(`${at}.youngDrops`, def.youngDrops, true);
         const seedRef = def.seed, name = String(def.name || key);
+        // A wild form (1.4): a plant on grass that never grows and drops the harvest, as the game's
+        // Wild Wheat and the like; the mod places it where it likes from chunkGenerated.
+        const wild = !pre14 && def.wild !== undefined;
+        const wildName = `${full}~wild`;
+        if (wild && names.has(wildName)) throw new Error(`${wildName} is already registered`);
+        const wildDrops = wild && def.wildDrops !== undefined ? dropsAt(`${at}.wildDrops`, def.wildDrops, false) : null;
         const tiles = stages.map((spec) => texture(spec, full));
+        const wildTile = wild ? texture(def.wild, full) : null;
         const ids = [];
         stageNames.forEach((n, stage) => {
           const id = allocate('blocks', n, BLOCK_IDS, blockTaken);
@@ -571,6 +682,16 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
           ids.push(id);
         });
         ids.forEach((id, i) => { BLOCKS[id].crop.next = ids[i + 1] ?? null; });
+        let wildId = null;
+        if (wild) {
+          // No `crop` field: a crop block off farmland is removed. `wildOf` names the crop instead.
+          wildId = allocate('blocks', wildName, BLOCK_IDS, blockTaken);
+          BLOCKS[wildId] = defineBlock(`Wild ${name}`, wildTile, wildTile, wildTile, {
+            shape: 'cross', opaque: false, solid: false, lightOp: 0, hardness: 0, replaceable: true, support: true,
+            sound: 'grass', creative: false, category: 'plants', wildOf: full, mod: mod.id, key: wildName,
+          });
+          names.set(wildName, wildId);
+        }
         late(() => {
           let seed = null;
           try { seed = resolve(seedRef); } catch { /* not a name: refused below */ }
@@ -584,13 +705,14 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
             BLOCKS[id].item = seed;
             BLOCKS[id].drop = i === ids.length - 1 ? ripeDrop : youngDrop;
           });
+          if (wildId !== null) Object.assign(BLOCKS[wildId], { item: seed, drop: wildDrops ? rolls(wildDrops) : ripeDrop });
         });
         return ids[0];
       },
     },
 
     worldgen: {
-      /** Generate ore veins in stone: { block, veinsPerChunk, minY, maxY, size } */
+      /** Generate ore veins in stone: { block, veinsPerChunk, minY, maxY, size, deep (1.4: the block placed instead in Deepstone) } */
       // Rows hold heights for sea level 192. Before 1.3 heights were for the old 128-tall
       // world and are clamped, then raised by 144; from 1.3 they are real (1-495) and checked.
       addOre(o) {
@@ -616,10 +738,16 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         const count = intAt(`${where}.veinsPerChunk`, o.veinsPerChunk ?? 4, 0, 64);
         const size = intAt(`${where}.size`, o.size ?? 5, 1, 32);
         const blockRef = o.block;
+        const deepRef = pre14 ? undefined : o.deep; // 1.4: the form placed in Deepstone; 2.5.0 ignored the key
         late(() => {
           const block = refAt(`${where}.block`, blockRef);
           if (!isBlockId(block) || block === B.AIR) fail(`${where}.block`, 'must be a block');
-          EXTRA_ORES.push({ block, count, minY, maxY, size, mod: mod.id });
+          let deep = 0;
+          if (deepRef !== undefined) {
+            deep = refAt(`${where}.deep`, deepRef);
+            if (!isBlockId(deep) || deep === B.AIR) fail(`${where}.deep`, 'must be a block');
+          }
+          EXTRA_ORES.push({ block, count, minY, maxY, size, deep, mod: mod.id });
         });
       },
     },
@@ -630,18 +758,127 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       getBlock: (x, y, z) => need().world.getBlock(fl(x), fl(y), fl(z)),
       /** Whether the chunk holding x, z is loaded (getBlock returns air for unloaded chunks). */
       isLoaded(x, z) { const c = need().world.getChunk(fl(x) >> 4, fl(z) >> 4); return !!c && c.state >= 2; },
-      /** Set a block (saved with the world). Returns true if it changed. */
-      setBlock: (x, y, z, ref) => need().world.setBlock(fl(x), fl(y), fl(z), resolve(ref)),
-      /** Break a block like the player would: particles, sound and (optionally) its drops. */
-      breakBlock(x, y, z, { drops = true } = {}) {
+      /**
+       * Set a block (saved with the world). Returns true if it changed. 1.4: { events: true } sends
+       * blockBroken for the block it replaces and blockPlaced for the new one, with `by` this mod's id,
+       * to mods written for 1.4 or later.
+       */
+      setBlock(x, y, z, ref, opts = {}) {
+        const events = !pre14 && !!opts?.events; // 2.5.0 had no options here
+        const g = need(), id = resolve(ref);
+        x = fl(x); y = fl(y); z = fl(z);
+        const old = events ? g.world.getBlock(x, y, z) : 0;
+        if (!g.world.setBlock(x, y, z, id)) return false;
+        if (events) {
+          if (old) emit('blockBroken', { x, y, z, id: old, by: mod.id }, { scripted: true });
+          if (id) emit('blockPlaced', { x, y, z, id, by: mod.id }, { scripted: true });
+        }
+        return true;
+      },
+      /**
+       * Break a block like the player would: particles, sound and (optionally) its drops. 1.4:
+       * { tool: 'held' } drops only what the held tool harvests and wears it as the player's breaking
+       * does; { events: true } sends blockBroken (with `by`) as setBlock does.
+       */
+      breakBlock(x, y, z, opts = {}) {
+        const drops = opts?.drops === undefined ? true : opts.drops;
+        // tool and events are 1.4: a mod written before it gets 2.5.0's breakBlock, which ignored them.
+        const tool = pre14 ? undefined : opts?.tool, events = !pre14 && !!opts?.events;
+        if (tool !== undefined && tool !== 'held') fail('world.breakBlock', "tool must be 'held'");
         const g = need();
         x = fl(x); y = fl(y); z = fl(z);
         const id = g.world.getBlock(x, y, z);
         if (!id || BLOCKS[id].hardness < 0 || !g.world.setBlock(x, y, z, B.AIR)) return false;
+        const def = BLOCKS[id];
+        if (events) emit('blockBroken', { x, y, z, id, by: mod.id }, { scripted: true });
         g.entities.spawnParticles(id, x, y, z, 8);
-        g.sound('break', { mat: BLOCKS[id].sound, pos: [x + 0.5, y + 0.5, z + 0.5] });
-        if (drops) for (const [did, n] of blockDrops(id)) g.entities.spawnItem(did, n, x + 0.5, y + 0.3, z + 0.5);
+        g.sound('break', { mat: def.sound, pos: [x + 0.5, y + 0.5, z + 0.5] });
+        const harvests = tool !== 'held' || canHarvest(def, g.heldTool());
+        if (drops && harvests) for (const [did, n] of blockDrops(id)) g.entities.spawnItem(did, n, x + 0.5, y + 0.3, z + 0.5);
+        if (tool === 'held' && g.player.survival && def.hardness > 0) g.wearTool(1);
         return true;
+      },
+      /**
+       * Place an item's block in cell x, y, z as the player would (1.4): the form it takes (slab half,
+       * stairs and front facing, pillar axis), and the same refusals (a cell that is not free, a plant
+       * off its ground, a crop off farmland, a block in the player's or a mob's way). `face` is the
+       * side of the cell it rests against: 'down' (default: on the block below), 'up', 'north',
+       * 'south', 'east' or 'west'. `facing` is the way a player placing it would look: 'n', 'e',
+       * 's' or 'w' (default 'n'). Takes nothing from the inventory. Sends blockPlaced (with `by`).
+       */
+      placeBlock(x, y, z, ref, { face = 'down', facing = 'n' } = {}) {
+        const f = FACE_VECS[face];
+        if (!f) fail('world.placeBlock', 'face must be down, up, north, south, east or west');
+        const look = LOOK_VECS[facing];
+        if (!look) fail('world.placeBlock', 'facing must be n, e, s or w');
+        return need().placeAs(mod.id, resolve(ref), fl(x), fl(y), fl(z), f, look) === true;
+      },
+      /**
+       * The items in a chest, furnace or mod storage or furnace block (1.4), or null for any other
+       * block or an unloaded chunk: { slots(), add(ref, n, slot), take(ref, n, slot) }. slots() gives
+       * copies ({ id, count, durability } or null): a chest's 27, a furnace's input, fuel and output.
+       * add returns how many did not fit, take how many it took. On a furnace `slot` is 'input',
+       * 'fuel' or 'output' (add fills the input and take empties the output unless told); a chest
+       * takes no slot.
+       */
+      container(x, y, z) {
+        x = fl(x); y = fl(y); z = fl(z);
+        const g = need(), d = g.world.dataAt(x, y, z);
+        if (!d || d.type === 'memory') return null;
+        const furnace = d.type === 'furnace';
+        const slotOf = (where, slot, dflt) => {
+          if (!furnace) { if (slot !== undefined) fail(where, 'a chest has no named slots'); return null; }
+          const s = slot ?? dflt;
+          if (!FURNACE_SLOTS.includes(s)) fail(where, "slot must be 'input', 'fuel' or 'output'");
+          return s;
+        };
+        const changed = () => g.containerChanged?.(x, y, z);
+        // Still the block's own contents? Once it is broken or replaced, nothing goes in or out.
+        const live = () => g.world.dataAt(x, y, z) === d;
+        const view = (s) => (s ? { id: s.id, count: s.count, durability: s.dur ?? null } : null);
+        return {
+          slots: () => (!live() ? [] : furnace ? FURNACE_SLOTS.map((s) => view(d[s])) : d.slots.map(view)),
+          add(ref, n = 1, slot) {
+            const s = slotOf('world.container.add', slot, 'input');
+            const id = resolve(ref), max = stackLimit(id);
+            if (!isKnownItem(id)) fail('world.container.add', 'not an item');
+            let left = Math.max(0, n | 0);
+            if (!live()) return left;
+            const dur = maxDur(id); // a tool or armor piece starts unworn, as from a crafting table
+            const put = (get, set) => {
+              const cur = get();
+              if (left <= 0 || (cur && (cur.id !== id || cur.dur !== undefined))) return;
+              const room = max - (cur ? cur.count : 0), k = Math.min(room, left);
+              if (k <= 0) return;
+              set(cur ? { ...cur, count: cur.count + k } : { id, count: k, ...(dur !== undefined ? { dur } : {}) });
+              left -= k;
+            };
+            if (furnace) put(() => d[s], (v) => { d[s] = v; });
+            else {
+              for (let i = 0; i < d.slots.length; i++) if (d.slots[i]) put(() => d.slots[i], (v) => { d.slots[i] = v; });
+              for (let i = 0; i < d.slots.length; i++) if (!d.slots[i]) put(() => d.slots[i], (v) => { d.slots[i] = v; });
+            }
+            changed();
+            return left;
+          },
+          take(ref, n = 1, slot) {
+            const s = slotOf('world.container.take', slot, 'output');
+            const id = resolve(ref);
+            let want = Math.max(0, n | 0), got = 0;
+            if (!live()) return 0;
+            const from = (get, set) => {
+              const cur = get();
+              if (want <= 0 || !cur || cur.id !== id) return;
+              const k = Math.min(cur.count, want);
+              set(cur.count - k > 0 ? { ...cur, count: cur.count - k } : null);
+              want -= k; got += k;
+            };
+            if (furnace) from(() => d[s], (v) => { d[s] = v; });
+            else for (let i = d.slots.length - 1; i >= 0; i--) from(() => d.slots[i], (v) => { d.slots[i] = v; });
+            changed();
+            return got;
+          },
+        };
       },
       /** Drop an item stack into the world. */
       dropItem: (x, y, z, ref, count = 1) => need().entities.spawnItem(resolve(ref), count | 0, x, y, z),
@@ -682,7 +919,16 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       },
       heal(n) { const p = need().player; p.health = Math.min(20, p.health + Math.max(0, n)); },
       feed(food, saturation = food * 0.6) { need().player.eat(Math.max(0, food), Math.max(0, saturation)); },
-      damage(n) { need().player.damage(Math.max(0, n)); },
+      /**
+       * Hurt the player. 1.4: { cause } one of 'mob', 'fall', 'lava', 'cactus' lets worn armor reduce
+       * the hit and wear, as for the game's own hits of that kind; without it armor plays no part.
+       */
+      damage(n, opts) {
+        const cause = !pre14 && opts && typeof opts === 'object' ? opts.cause : undefined;
+        if (cause === undefined) { need().player.damage(Math.max(0, n)); return; }
+        if (!REDUCED.has(cause)) fail('player.damage', 'cause must be mob, fall, lava or cactus');
+        need().player.damage(Math.max(0, n), null, cause);
+      },
       /** The selected hotbar stack: { id, count, slot } or null. */
       heldItem() {
         const g = need(), s = g.inv.slots[g.selected()];
@@ -705,6 +951,11 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         g.inv.remove(id, n); g.refresh();
         return true;
       },
+      /**
+       * The worn armor (1.4): { helmet, chestplate, leggings, boots }, each { id, count, durability }
+       * or null; durability is what is left, or null for a piece that does not wear.
+       */
+      armor: () => armorOf(need().inv.armor),
       /** Wear down the held tool by n uses. */
       wearTool: (n = 1) => need().wearTool(n),
     },
@@ -747,6 +998,28 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       };
     })(),
 
+    /**
+     * Keys (1.4). register(name, defaultKey, fn), while the mod loads: a key listed in Settings >
+     * Controls under Mods as `name` (1-40 characters), which the player can rebind. defaultKey is a
+     * KeyboardEvent.code ('KeyM') or '' for none; a default the game or an earlier mod already uses
+     * starts not bound. fn() is called on each press while playing (not in a screen or the menu).
+     */
+    keys: {
+      register(name, defaultKey, fn) {
+        alive('keys', true);
+        if (typeof name !== 'string' || !name.trim() || name.length > 40) fail('keys.register', 'name must be 1 to 40 characters');
+        if (typeof defaultKey !== 'string' || defaultKey.length > 32) fail('keys.register', "defaultKey must be a key code like 'KeyM', or ''");
+        if (typeof fn !== 'function') fail('keys.register', 'fn must be a function');
+        const id = `${mod.id}:${name.trim()}`;
+        const mine = MOD_KEYS.filter((k) => k.modId === mod.id);
+        if (mine.some((k) => k.id === id)) fail('keys.register', `"${name.trim()}" is already registered`);
+        if (mine.length >= KEYS_PER_MOD) fail('keys.register', `a mod has at most ${KEYS_PER_MOD} keys`);
+        const entry = { id, label: name.trim(), defaultKey, fn, modId: mod.id };
+        MOD_KEYS.push(entry);
+        onRollback(() => { const i = MOD_KEYS.indexOf(entry); if (i >= 0) MOD_KEYS.splice(i, 1); });
+      },
+    },
+
     /** The biomes (1.3): surface keys as api.world.biome() gives them, and the underground ones. */
     biomes: {
       keys: BIOME_LIST,
@@ -758,6 +1031,21 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       /** Show a short message above the hotbar. */
       toast: (text) => need().toast(String(text)),
       sound(name, pos) { if (UI_SOUNDS.includes(name)) need().sound(name, pos ? { pos } : undefined); },
+      /**
+       * A panel on the HUD (1.4), one per mod: { corner: 'top-left' | 'top-right' | 'bottom-left' |
+       * 'bottom-right', width, height (16-256) }. Returns { canvas, text(str), show(on) }: draw on the
+       * canvas; text sets a line under it. The game places it in that corner's stack and shows it only
+       * while playing, hidden with the HUD (F1). Call it from 'ready' or later.
+       */
+      panel(opts) {
+        const o = opts && typeof opts === 'object' ? opts : {};
+        if (!PANEL_CORNERS.includes(o.corner)) fail('ui.panel', `corner must be ${PANEL_CORNERS.slice(0, -1).join(', ')} or ${PANEL_CORNERS.at(-1)}`);
+        const width = intAt('ui.panel.width', o.width, 16, 256), height = intAt('ui.panel.height', o.height, 16, 256);
+        const g = need();
+        if (panelMods.has(mod.id)) fail('ui.panel', 'a mod has one panel');
+        panelMods.add(mod.id);
+        return Object.freeze(g.panel(mod.id, o.corner, width, height));
+      },
     },
 
     /** Small JSON storage for this mod, kept per world. */
@@ -777,11 +1065,15 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
        * reached the cursor or the inventory, and 'bucketFilled'
        * ({ x, y, z, id, item }: a bucket scooped the source at x, y, z; id is the fluid's block, item
        * the filled bucket). Scooping never sends blockBroken. All are sent in any game mode.
+       * 1.4: blockBroken and blockPlaced carry `by` (null for the player, else the id of the mod whose
+       * script placed or broke it with events: those reach only mods written for 1.4 or later);
+       * useItem has `defaultPrevented`; and 'armorChanged' ({ helmet, chestplate, leggings, boots },
+       * as api.player.armor()) is sent when the pieces worn change.
        */
       on(event, fn) {
         alive('events', false);
         if (!listeners.has(event)) listeners.set(event, []);
-        listeners.get(event).push({ modId: mod.id, fn });
+        listeners.get(event).push({ modId: mod.id, fn, pre14 });
       },
     },
   };
@@ -803,6 +1095,42 @@ function resolve(ref) {
   if (up in I) return I[up];
   throw new Error(`Unknown block/item "${ref}"`);
 }
+
+// ---------- crop facts (1.4) ----------
+// The first stage of each crop, by crop key ('WHEAT', 'mod:berry'), found once from BLOCKS.
+let firstStages = null;
+function firstStage(key) {
+  if (!firstStages || !firstStages.has(key)) {
+    firstStages = new Map();
+    for (let id = 0; id < BLOCKS.length; id++) { const c = BLOCKS[id]?.crop; if (c && c.stage === 0) firstStages.set(c.key, id); }
+  }
+  return firstStages.get(key);
+}
+// The game's wild plants by block id (the Pumpkin, the pumpkin's wild form, is a block of its own).
+const GAME_WILD = new Map(CROPS.filter((c) => c.wild && c.wild !== 'PUMPKIN').map((c) => [B[c.wild], c.key]));
+/** { key, stage, stages, next, first, seed, ripe } for a crop stage, { key, wild, first, seed } for a wild plant, else null. */
+function cropInfo(id) {
+  const b = BLOCKS[id];
+  const wildKey = b.wildOf ?? GAME_WILD.get(id);
+  if (wildKey !== undefined) {
+    const first = firstStage(wildKey) ?? null;
+    return { key: wildKey, wild: true, first, seed: first === null ? null : BLOCKS[first].item ?? null };
+  }
+  const c = b.crop;
+  if (!c) return null;
+  const first = firstStage(c.key) ?? id;
+  let stages = 0;
+  for (let s = first; s !== null && s !== undefined && BLOCKS[s].crop?.key === c.key; s = BLOCKS[s].crop.next) stages++;
+  return { key: c.key, stage: c.stage, stages, next: c.next, first, seed: BLOCKS[first].item ?? null, ripe: c.next === null };
+}
+/** The four worn stacks as mods see them (api.player.armor and the armorChanged event). */
+function armorOf(stacks) {
+  return Object.fromEntries(ARMOR_SLOTS.map((n, i) => {
+    const s = stacks[i];
+    return [n, s ? { id: s.id, count: s.count, durability: s.dur ?? null } : null];
+  }));
+}
+export { armorOf };
 
 const biomeKey = (b) => BIOME_KEYS[b] || 'plains';
 const BIOME_LIST = Object.freeze([...BIOME_KEYS]);
@@ -848,11 +1176,14 @@ function rollback(modId) {
   removeModAchievements(modId);
 }
 
-// Called by the game. A failing listener is reported once and then disabled.
-export function emit(event, payload) {
+// Called by the game. A failing listener is reported once and then disabled. `scripted` (1.4):
+// the event comes from a mod's script (a block it placed or broke), and mods written before 1.4,
+// which never heard those, do not hear it.
+export function emit(event, payload, { scripted = false } = {}) {
   const list = listeners.get(event);
   if (!list) return;
   for (let i = list.length - 1; i >= 0; i--) {
+    if (scripted && list[i].pre14) continue;
     try { list[i].fn(payload); } catch (e) {
       console.error(`[${list[i].modId}] "${event}" handler failed and was disabled:`, e);
       list.splice(i, 1);
@@ -863,6 +1194,15 @@ export function emit(event, payload) {
 // Sent by emitSoon, in order, once the click or step that queued them has finished.
 const soon = [];
 function flushSoon() { for (const [event, payload] of soon.splice(0)) emit(event, payload); }
+/** A mod key was pressed while playing (main.js): its fn runs; one that throws is reported and disabled. */
+export function pressModKey(entry) {
+  if (entry.dead) return;
+  try { entry.fn(); } catch (e) {
+    entry.dead = true;
+    console.error(`[${entry.modId}] key "${entry.label}" failed and was disabled:`, e);
+  }
+}
+
 /**
  * Send an event once the current click or step has finished (a microtask later), each queued
  * event once and in order. The game sends `craft` and `smelt` this way: a take is reported after

@@ -21,8 +21,8 @@ import { Weather, precipitationMesh } from './weather.js';
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { FACES } from './mesher.js';
-import { emit as emitModEvent, emitSoon as emitModEventSoon, loadedMods, connectGame } from './modding.js';
-import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS } from './settings.js';
+import { emit as emitModEvent, emitSoon as emitModEventSoon, loadedMods, connectGame, armorOf, MOD_KEYS, pressModKey } from './modding.js';
+import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS, assignModKeys } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 import * as worlds from './worlds.js';
 import { normalizeGen, genLabel } from './gensettings.js';
@@ -53,6 +53,11 @@ renderer.setAtlas(atlas);
 // See settings.js for the list; applySetting (below) puts each one into effect.
 const settings = loadSettings();
 const saveSettings = () => storeSettings(settings);
+// Mods' keys (mod API 1.4): a key seen for the first time gets its default unless that is taken.
+if (MOD_KEYS.length) {
+  settings.modKeys = assignModKeys(settings.modKeys, MOD_KEYS, settings.keys);
+  saveSettings();
+}
 
 // ---------- Saved worlds ----------
 // See worlds.js. The page plays one world; switching worlds reloads it with another.
@@ -216,7 +221,7 @@ const meshDefs = blockDefsForMesher();
 // Generation and meshing run on background threads (see workers.js).
 const pool = new WorkerPool({
   init: {
-    seed, extraOres: EXTRA_ORES.map(({ block, count, minY, maxY, size }) => ({ block, count, minY, maxY, size })), defs: meshDefs, settings: world.settings,
+    seed, extraOres: EXTRA_ORES.map(({ block, count, minY, maxY, size, deep }) => ({ block, count, minY, maxY, size, deep })), defs: meshDefs, settings: world.settings,
   },
 });
 world.attachPool(pool);
@@ -409,6 +414,16 @@ function saveSoon() {
   queueMicrotask(() => { saveQueued = false; writeSave(); });
 }
 const trackArmor = () => track('armor', inv.armor.map((s) => (s ? s.id : null)));
+// Mods hear armorChanged (mod API 1.4, any game mode) when the pieces worn change: put on, taken off,
+// broken, lost on death. Checked every frame once the world is ready; wear alone is not a change.
+let wornKey = null;
+function noteArmor() {
+  const key = inv.armor.map((s) => (s ? s.id : '')).join();
+  if (wornKey === null) { wornKey = key; return; }
+  if (key === wornKey) return;
+  wornKey = key;
+  emitModEvent('armorChanged', armorOf(inv.armor));
+}
 // The crop key a broken block was harvested as: a field crop's last stage (one with a ripe drop).
 const RIPE_CROPS = new Set(CROPS.filter((c) => c.ripe).map((c) => c.key));
 const harvestKey = (def) => (def.crop && def.crop.next === null && RIPE_CROPS.has(def.crop.key) ? def.crop.key : null);
@@ -624,6 +639,7 @@ const settingsScreen = buildSettingsScreen($('settings-screen'), {
   settings,
   live: liveSettings,
   renderCustom: (key, el) => { if (key === 'world') renderWorldSettings(el); },
+  modKeys: () => MOD_KEYS,
   onChange: (key) => { applySetting(key); saveSettings(); },
 });
 onFullscreenChange(() => { if (!$('settings-panel').hidden) settingsScreen.refresh(); });
@@ -739,6 +755,8 @@ window.addEventListener('keydown', (e) => {
   if (bound(e.code, 'fly') && !e.repeat && player.mode === 'creative') player.fly = !player.fly;
   if (bound(e.code, 'debug')) { showDebug = !showDebug; $('debug').hidden = !showDebug; }
   if (bound(e.code, 'hideHud') && !e.repeat) document.body.classList.toggle('hud-hidden');
+  // Mods' keys (mod API 1.4), once per press.
+  if (!e.repeat) for (const k of MOD_KEYS) if (settings.modKeys[k.id] && sameKey(e.code, settings.modKeys[k.id])) { e.preventDefault(); pressModKey(k); }
   if (e.code.startsWith('Digit')) {
     const n = Number(e.code.slice(5));
     if (n >= 1 && n <= 9) selectSlot(n - 1);
@@ -895,7 +913,7 @@ function breakBlock(hit) {
   const [x, y, z] = hit.hit;
   const def = BLOCKS[hit.id];
   if (!world.setBlock(x, y, z, B.AIR)) return;
-  emitModEvent('blockBroken', { x, y, z, id: hit.id });
+  emitModEvent('blockBroken', { x, y, z, id: hit.id, by: null });
   track('break', { id: hit.id });
   const crop = harvestKey(def);
   if (crop) track('harvest', crop);
@@ -943,6 +961,8 @@ function fireUseItem() {
     item: s ? s.id : null, count: s ? s.count : 0,
     hit: b ? { x: b.hit[0], y: b.hit[1], z: b.hit[2], id: b.id, normal: [...b.normal] } : null,
     preventDefault: () => { prevented = true; },
+    // 1.4: has a mod that heard this click before already prevented the game's action?
+    get defaultPrevented() { return prevented; },
   });
   return prevented;
 }
@@ -1011,7 +1031,7 @@ function useBucket(b = raycast(world, player.eye(), player.look(), REACH)) {
     if (!p) return false;
     // Mods hear of the poured source as of any placed block (water from the palette sends the same).
     // Scooping sends bucketFilled instead of blockBroken: no fluid is ever broken as a block.
-    emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: it.pours });
+    emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: it.pours, by: null });
     track('place', { id: it.pours, y: p[1], top: WH - 1 });
     const pos = [p[0] + 0.5, p[1] + 0.5, p[2] + 0.5];
     if (it.pours === B.LAVA) audio.play('place', { mat: 'stone', pos });
@@ -1062,14 +1082,16 @@ function updateUse(dt, hit) {
 // slab makes the full block; stairs face away from the player, and blocks with a front (furnace,
 // chest) towards them; doors, trapdoors and ladders as doors.js says (doorPlacement,
 // trapdoorPlacement, ladderPlacement).
-function placement(b, id) {
+// `look` is the way the placer looks (the player's own unless a mod places: api.world.placeBlock);
+// `exact` (a mod placing) puts it in the cell beside b.hit even where the block hit is replaceable.
+function placement(b, id, look = player.look(), exact = false) {
   let def = BLOCKS[id];
   if (def.door) {
-    const d = doorPlacement(world, b, id, player.look());
+    const d = doorPlacement(world, b, id, look);
     return d && { p: d.lower.p, id: d.lower.id, def: BLOCKS[d.lower.id], also: d.upper };
   }
   if (def.shape === 'trapdoor') {
-    const d = trapdoorPlacement(world, b, id, player.look());
+    const d = trapdoorPlacement(world, b, id, look);
     return d && { p: d.p, id: d.id, def: BLOCKS[d.id] };
   }
   if (def.shape === 'ladder') {
@@ -1078,12 +1100,13 @@ function placement(b, id) {
   }
   // A slab onto the inner face of the same kind of slab (the same halves, def.slabs) fills that
   // block, if it has one (def.base): a mod slab whose full block is Stone does not join Stone Slab.
+  // A mod placing exactly (api.world.placeBlock) only ever fills its own cell.
   const hitDef = BLOCKS[b.id];
-  if (def.shape === 'slab' && def.base !== undefined && hitDef.slabs === def.slabs && b.normal[1] === (hitDef.half === 'bottom' ? 1 : -1)) {
+  if (!exact && def.shape === 'slab' && def.base !== undefined && hitDef.slabs === def.slabs && b.normal[1] === (hitDef.half === 'bottom' ? 1 : -1)) {
     return { p: b.hit, id: def.base, def: BLOCKS[def.base], merge: true };
   }
   let p = b.hit.map((v, i) => v + b.normal[i]);
-  if (REPLACEABLE[b.id] && !isFluid(b.id)) p = b.hit;
+  if (REPLACEABLE[b.id] && !isFluid(b.id) && !exact) p = b.hit;
   const cur = world.getBlock(...p);
   let placeId = id;
   if (def.shape === 'slab') {
@@ -1096,12 +1119,16 @@ function placement(b, id) {
     }
     def = BLOCKS[placeId];
   } else if (def.shape === 'stairs') {
-    const [lx, , lz] = player.look();
+    const [lx, , lz] = look;
     placeId = def.stairs[facingFromLook(lx, lz)];
+    def = BLOCKS[placeId];
+  } else if (def.pillars) {
+    // A mod pillar (1.4) lies along the axis of the face clicked.
+    placeId = def.pillars[b.normal[0] ? 'x' : b.normal[2] ? 'z' : 'y'];
     def = BLOCKS[placeId];
   } else if (def.facings) {
     // A furnace or chest: its front towards the player (the opposite way to stairs).
-    const [lx, , lz] = player.look();
+    const [lx, , lz] = look;
     placeId = def.facings[facingFromLook(-lx, -lz)];
     def = BLOCKS[placeId];
   }
@@ -1115,9 +1142,12 @@ function placement(b, id) {
   return { p, id: placeId, def };
 }
 
-/** Places block `id` against the block hit (a raycast result); returns whether it did. */
-function placeBlock(b, id) {
-  const pl = placement(b, id);
+/**
+ * Places block `id` against the block hit (a raycast result); returns whether it did. `by` is the
+ * mod placing it (api.world.placeBlock, with its `look` and an exact cell), null for the player.
+ */
+function placeBlock(b, id, look = player.look(), by = null) {
+  const pl = placement(b, id, look, by !== null);
   if (!pl) return false;
   const { p, def } = pl;
   // Every block it places (both halves of a door) must be clear of the player and the mobs.
@@ -1138,10 +1168,24 @@ function placeBlock(b, id) {
   const before = world.getBlock(...p);
   if (!world.setBlock(...p, pl.id)) return false;
   if (pl.also && !world.setBlock(...pl.also.p, pl.also.id)) { world.setBlock(...p, before); return false; }
-  emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id });
-  track('place', { id: pl.id, y: p[1], top: WH - 1 });
+  if (by !== null) emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id, by }, { scripted: true });
+  else {
+    emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id, by: null });
+    track('place', { id: pl.id, y: p[1], top: WH - 1 });
+  }
   audio.play('place', { mat: def.sound, pos: p });
   return true;
+}
+
+// api.world.placeBlock (mod API 1.4): what the item places goes into cell x, y, z as the player would
+// place it against the side `face` of that cell ([dx, dy, dz] towards the block it rests on),
+// looking along `look`. Nothing is taken from the inventory.
+function placeAs(by, item, x, y, z, face, look) {
+  const id = placeableId({ id: item });
+  if (id === null || id === undefined) return false;
+  const hit = [x + face[0], y + face[1], z + face[2]];
+  const b = { hit, normal: [-face[0], -face[1], -face[2]], id: world.getBlock(...hit) };
+  return placeBlock(b, id, look, by);
 }
 
 function pickBlock() {
@@ -1263,6 +1307,29 @@ function trackPlace() {
   if (island && py >= island.base) track('island');
 }
 
+// Mods' HUD panels show only while playing (not behind a screen, the menu or the death screen); F1
+// hides them with the HUD (style.css). The top-left stack sits below the info box or debug screen.
+function updateModPanels(info) {
+  const panels = $('mod-panels');
+  panels.hidden = !(state === 'playing' && !player.dead);
+  if (panels.hidden) return;
+  // The bottom stacks never reach the hotbar and bars: each is clipped to the room beside them,
+  // and hidden when there is none.
+  const hud = $('hud').getBoundingClientRect();
+  const ui = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui')) || 1;
+  for (const [corner, room] of [['bottom-left', hud.left - 18], ['bottom-right', innerWidth - hud.right - 18]]) {
+    const el = panels.querySelector(`[data-corner="${corner}"]`);
+    if (!el.childElementCount) continue;
+    const w = Math.floor(room / ui);
+    el.style.maxWidth = `${Math.max(0, w)}px`;
+    el.style.visibility = w < 24 ? 'hidden' : '';
+  }
+  const tl = panels.firstElementChild;
+  if (!tl.childElementCount) return;
+  const over = showDebug ? $('debug') : info.hidden ? null : info;
+  tl.style.top = over ? `${Math.ceil(over.getBoundingClientRect().bottom) + 6}px` : '';
+}
+
 function frame(now) {
   // Max framerate: skip display frames until enough time has passed.
   if (settings.maxFps > 0 && now - last < 1000 / settings.maxFps - 1.5) { requestAnimationFrame(frame); return; }
@@ -1273,6 +1340,7 @@ function frame(now) {
   if (fpsAcc > 0.5) { fps = Math.round(fpsFrames / fpsAcc); fpsAcc = 0; fpsFrames = 0; }
 
   if (state === 'playing') emitModEvent('tick', { dt });
+  if (ready) noteArmor();
   const allLoaded = updateChunks(state === 'playing' ? 5 : 14);
   if (!ready) {
     const c = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
@@ -1386,6 +1454,7 @@ function frame(now) {
   infoTimer -= dt;
   const info = $('info-box');
   info.hidden = showDebug || !(settings.showFps || settings.showCoords);
+  updateModPanels(info);
   if (!info.hidden && infoTimer <= 0) {
     infoTimer = 0.25;
     const p = player.pos;
@@ -1430,6 +1499,24 @@ connectGame({
     return h ? { x: h.hit[0], y: h.hit[1], z: h.hit[2], id: h.id, normal: [...h.normal] } : null;
   },
   wearTool: (n) => { for (let i = 0; i < n; i++) useTool(); },
+  heldTool: () => heldTool(),
+  placeAs,
+  // A mod's HUD panel (api.ui.panel): a canvas and a text line in a corner stack.
+  panel: (modId, corner, width, height) => {
+    const el = document.createElement('div'), canvas = document.createElement('canvas'), line = document.createElement('div');
+    el.className = 'mod-panel'; el.dataset.mod = modId;
+    // The canvas is shown at the size asked for even if the mod changes its width or height later
+    // (that only changes its resolution), and the text is one line no wider than the canvas.
+    canvas.width = width; canvas.height = height;
+    canvas.style.width = `${width}px`; canvas.style.height = `${height}px`;
+    line.className = 'mod-text'; line.style.maxWidth = `${width}px`;
+    el.style.maxWidth = `${width + 10}px`;
+    el.append(canvas, line);
+    document.querySelector(`#mod-panels [data-corner="${corner}"]`).append(el);
+    return { canvas, text: (s) => { line.textContent = String(s ?? ''); }, show: (on) => { el.hidden = !on; } };
+  },
+  // What a chest or furnace holds was changed by a mod (api.world.container): redraw its screen if open.
+  containerChanged: (x, y, z) => { if (ui.open && ui.open.pos.join() === `${x},${y},${z}`) ui.renderBlockScreen(); },
   // A mod's own achievement (api.achievements): earned only in Survival, as the game's are.
   grantAchievement: (id) => {
     if (player.mode !== 'survival' || !tracker.grant(id)) return false;

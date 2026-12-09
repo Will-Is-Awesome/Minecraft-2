@@ -1,6 +1,6 @@
 // The Settings screen, built from SETTINGS in settings.js: one tab per group, a
 // control per setting, key rebinding, and resetting to defaults.
-import { SETTINGS, TABS, KEY_ACTIONS, DEFAULT_KEYS, defaults, keyLabel, bindable } from './settings.js';
+import { SETTINGS, TABS, KEY_ACTIONS, DEFAULT_KEYS, defaults, keyLabel, bindable, assignModKeys } from './settings.js';
 
 function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
@@ -20,10 +20,12 @@ function h(tag, attrs = {}, ...children) {
  * opts.onChange(key): called after a setting changes (main.js applies and saves it).
  * opts.renderCustom(key, el): fills a 'custom' setting's area.
  * opts.live: { get(key), set(key, value) } for settings that aren't stored (fullscreen).
+ * opts.modKeys(): mods' keys (mod API 1.4), [{ id, label, defaultKey }], listed under Mods.
  * Returns { refresh() } to redraw values changed elsewhere.
  */
 export function buildSettingsScreen(root, opts) {
   const { settings, onChange, renderCustom, live } = opts;
+  const modKeys = opts.modKeys || (() => []);
   let tab = TABS[0];
   let capture = null; // the key action waiting for a key press
   const tabBar = h('div', { class: 'tabs', role: 'tablist' });
@@ -41,6 +43,7 @@ export function buildSettingsScreen(root, opts) {
 
   function resetAll() {
     const d = defaults();
+    d.modKeys = assignModKeys({}, modKeys(), d.keys);
     for (const k of Object.keys(d)) settings[k] = d[k];
     for (const k of Object.keys(d)) onChange(k);
     render();
@@ -77,23 +80,36 @@ export function buildSettingsScreen(root, opts) {
 
   function keysRow(s) {
     const binds = settings[s.key];
+    const mods = modKeys(), modBinds = settings.modKeys || {};
     const used = {};
     for (const [a] of KEY_ACTIONS) if (binds[a]) used[binds[a]] = (used[binds[a]] || 0) + 1;
-    const rows = KEY_ACTIONS.map(([action, label]) => {
-      const waiting = capture === action;
-      const conflict = binds[action] && used[binds[action]] > 1;
+    for (const k of mods) if (modBinds[k.id]) used[modBinds[k.id]] = (used[modBinds[k.id]] || 0) + 1;
+    const row = (target, label, code, emptyHint) => {
+      const waiting = capture === target;
+      const conflict = code && used[code] > 1;
       const button = h('button', {
         type: 'button',
         class: `keybind${waiting ? ' waiting' : ''}${conflict ? ' conflict' : ''}`,
-        title: conflict ? 'Another action uses this key too' : 'Click, then press a key. Backspace clears it.',
-        onclick: () => { capture = waiting ? null : action; render(); },
-      }, waiting ? 'Press a key…' : keyLabel(binds[action]));
+        title: conflict ? 'Another action uses this key too' : !code && emptyHint ? emptyHint : 'Click, then press a key. Backspace clears it.',
+        onclick: () => { capture = waiting ? null : target; render(); },
+      }, waiting ? 'Press a key…' : keyLabel(code));
       return h('div', { class: 'keyrow' }, h('span', {}, label), button);
-    });
+    };
+    const rows = KEY_ACTIONS.map(([action, label]) => row(action, label, binds[action]));
+    // A mod key whose default was taken when it was first seen starts not bound, and says why.
+    const modRows = mods.map((k) => row(`mod:${k.id}`, k.label, modBinds[k.id],
+      k.defaultKey && !modBinds[k.id] ? `Its key (${keyLabel(k.defaultKey)}) was taken. Click, then press a key.` : ''));
+    const reset = () => {
+      settings[s.key] = { ...DEFAULT_KEYS };
+      settings.modKeys = assignModKeys({}, mods, settings[s.key]);
+      capture = null; onChange(s.key); onChange('modKeys'); render();
+    };
     return h('div', { class: 'keys' },
       h('div', { class: 'keys-head' }, h('span', {}, s.label),
-        h('button', { class: 'link', type: 'button', onclick: () => { settings[s.key] = { ...DEFAULT_KEYS }; capture = null; onChange(s.key); render(); } }, 'Reset keys')),
+        h('button', { class: 'link', type: 'button', onclick: reset }, 'Reset keys')),
       rows,
+      modRows.length ? h('div', { class: 'keys-head mod-keys-head' }, h('span', {}, 'Mods')) : null,
+      modRows,
       h('p', { class: 'hint' }, 'Number keys 1–9 and the mouse wheel pick hotbar slots. Esc opens the menu.'));
   }
 
@@ -104,9 +120,16 @@ export function buildSettingsScreen(root, opts) {
     e.stopImmediatePropagation();
     if (e.code === 'Escape') { capture = null; render(); return; }
     if (!bindable(e.code)) return;
-    settings.keys = { ...settings.keys, [capture]: e.code === 'Backspace' ? '' : e.code };
-    capture = null;
-    onChange('keys');
+    const code = e.code === 'Backspace' ? '' : e.code;
+    if (capture.startsWith('mod:')) {
+      settings.modKeys = { ...settings.modKeys, [capture.slice(4)]: code };
+      capture = null;
+      onChange('modKeys');
+    } else {
+      settings.keys = { ...settings.keys, [capture]: code };
+      capture = null;
+      onChange('keys');
+    }
     render();
   }, true);
 
@@ -122,6 +145,7 @@ export function buildSettingsScreen(root, opts) {
       else if (s.type === 'toggle') row = toggleRow(s);
       else if (s.type === 'select') row = selectRow(s);
       else if (s.type === 'keys') row = keysRow(s);
+      else if (s.type === 'modKeys') continue; // shown in the key bindings' row
       else { row = h('div', { class: 'custom' }); renderCustom(s.key, row); }
       rows.push(row);
       if (s.hint) rows.push(h('p', { class: 'hint' }, s.hint));

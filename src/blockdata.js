@@ -7,7 +7,9 @@ import { stackLimit, loadStack } from './items.js';
 import { SMELTS, smeltResult, fuelTime, fuelReturn, SMELT_SECONDS } from './recipes.js';
 
 export const CHEST_SLOTS = 27;
-const TYPES = new Set(['furnace', 'chest']);
+// 'memory' (mod API 1.4): a mod block that holds only what its mod keeps for it (`mem`). A furnace
+// or chest entry may carry `mem` too.
+const TYPES = new Set(['furnace', 'chest', 'memory']);
 
 /** The most game time one stepFurnace call works through (longer steps are cut to this). */
 export const MAX_FURNACE_STEP = 600;
@@ -101,7 +103,7 @@ export function stepFurnace(f, dt) {
 
 const newData = (type) => (type === 'furnace'
   ? { type, input: null, fuel: null, output: null, burn: 0, burnMax: 0, cook: 0 }
-  : { type, slots: new Array(CHEST_SLOTS).fill(null) });
+  : type === 'memory' ? { type } : { type, slots: new Array(CHEST_SLOTS).fill(null) });
 
 const num = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
 
@@ -112,9 +114,11 @@ function loadData(v) {
   if (d.type === 'furnace') {
     d.input = loadStack(v.input); d.fuel = loadStack(v.fuel); d.output = loadStack(v.output);
     d.burn = num(v.burn); d.burnMax = num(v.burnMax); d.cook = num(v.cook);
-  } else if (Array.isArray(v.slots)) {
+  } else if (d.type === 'chest' && Array.isArray(v.slots)) {
     for (let i = 0; i < CHEST_SLOTS && i < v.slots.length; i++) d.slots[i] = loadStack(v.slots[i]);
   }
+  if (v.mem !== undefined && v.mem !== null) d.mem = v.mem;
+  else if (d.type === 'memory') return null;
   return d;
 }
 
@@ -123,22 +127,32 @@ const copy = (s) => (s ? { ...s } : null);
 export class BlockData {
   /**
    * saved: what serialize() returned, or nothing. keep(x, y, z, type), if given, says whether the
-   * block at that position (as saved) holds that type of data; entries it rejects are dropped.
+   * block at that position (as saved) holds that type of data; entries it rejects are dropped. It
+   * may answer 'raw' (a block of a mod not loaded this session): the entry is kept as saved, untouched,
+   * and saved again, so it is back when the mod is (mod API 1.4).
    */
   constructor(saved, keep) {
     this.map = new Map();  // "x,y,z" -> data
     this.furnaces = [];    // { key, x, y, z, ck, d }: the furnaces, for ticking without a scan
+    this.kept = new Map(); // "x,y,z" -> a saved entry kept as it was (see keep)
     if (!saved || typeof saved !== 'object') return;
     for (const k of Object.keys(saved)) {
       const p = k.split(',');
       if (p.length !== 3) continue;
       const [x, y, z] = p.map(Number);
       if (![x, y, z].every(Number.isInteger) || `${x},${y},${z}` !== k) continue;
-      const d = loadData(saved[k]);
-      if (!d || (keep && !keep(x, y, z, d.type))) continue;
+      const v = saved[k];
+      if (!v || typeof v !== 'object') continue;
+      const verdict = keep ? keep(x, y, z, v.type) : true;
+      if (verdict === 'raw') { this.kept.set(k, v); continue; }
+      const d = loadData(v);
+      if (!d || !verdict) continue;
       this.put(x, y, z, d);
     }
   }
+
+  /** Forgets a kept entry (its position was edited). */
+  forgetKept(x, y, z) { if (this.kept.size) this.kept.delete(`${x},${y},${z}`); }
 
   put(x, y, z, d) {
     const key = `${x},${y},${z}`;
@@ -170,17 +184,24 @@ export class BlockData {
       if (i >= 0 && i < this.furnaces.length) this.furnaces[i] = last;
       return [d.input, d.fuel, d.output].filter(Boolean);
     }
-    return d.slots.filter(Boolean);
+    return d.type === 'chest' ? d.slots.filter(Boolean) : [];
   }
 
-  /** A plain object for the save: { "x,y,z": data }. Empty chests and idle, empty furnaces are left out. */
+  /**
+   * A plain object for the save: { "x,y,z": data }. Empty chests and idle, empty furnaces are left
+   * out unless they hold a mod's memory; kept entries are written back as they were.
+   */
   serialize() {
     const o = {};
+    for (const [k, v] of this.kept) o[k] = v;
     for (const [k, d] of this.map) {
-      if (d.type === 'furnace' ? !d.input && !d.fuel && !d.output && !(d.burn > 0) && !(d.cook > 0) : d.slots.every((s) => !s)) continue;
+      const hasMem = d.mem !== undefined;
+      if (d.type === 'memory') { if (hasMem) o[k] = { type: d.type, mem: d.mem }; continue; }
+      if (!hasMem && (d.type === 'furnace' ? !d.input && !d.fuel && !d.output && !(d.burn > 0) && !(d.cook > 0) : d.slots.every((s) => !s))) continue;
       o[k] = d.type === 'furnace'
         ? { type: d.type, input: copy(d.input), fuel: copy(d.fuel), output: copy(d.output), burn: d.burn, burnMax: d.burnMax, cook: d.cook }
         : { type: d.type, slots: d.slots.map(copy) };
+      if (hasMem) o[k].mem = d.mem;
     }
     return o;
   }

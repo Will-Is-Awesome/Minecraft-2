@@ -54,7 +54,19 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-f
 
 #debug, #info-box { transform: scale(var(--ui)); transform-origin: top left; }
 #info-box { position: fixed; left: 10px; top: 10px; margin: 0; padding: 6px 9px; background: rgba(14, 15, 17, .5); font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; color: var(--ink); border-radius: 7px; pointer-events: none; }
-body.hud-hidden #hud, body.hud-hidden #crosshair, body.hud-hidden #block-name, body.hud-hidden #info-box, body.hud-hidden #eat-bar { display: none !important; }
+body.hud-hidden #hud, body.hud-hidden #crosshair, body.hud-hidden #block-name, body.hud-hidden #info-box, body.hud-hidden #eat-bar, body.hud-hidden #mod-panels { display: none !important; }
+/* Mods' HUD panels (mod API 1.4): a stack in each corner, scaled with the interface. */
+#mod-panels[hidden] { display: none; }
+.mod-corner { position: fixed; display: flex; flex-direction: column; gap: 6px; pointer-events: none; transform: scale(var(--ui)); overflow: hidden; max-height: calc(45vh / var(--ui)); }
+.mod-corner[data-corner="top-left"] { top: 10px; left: 10px; transform-origin: top left; align-items: flex-start; }
+.mod-corner[data-corner="top-right"] { top: 10px; right: 10px; transform-origin: top right; align-items: flex-end; }
+.mod-corner[data-corner="bottom-left"] { bottom: 14px; left: 10px; transform-origin: bottom left; align-items: flex-start; flex-direction: column-reverse; }
+.mod-corner[data-corner="bottom-right"] { bottom: 14px; right: 10px; transform-origin: bottom right; align-items: flex-end; flex-direction: column-reverse; }
+.mod-panel { flex: none; overflow: hidden; display: flex; flex-direction: column; gap: 3px; padding: 4px; background: rgba(14, 15, 17, .5); border: 1px solid var(--line); border-radius: 8px; }
+.mod-panel[hidden] { display: none; }
+.mod-panel canvas { display: block; image-rendering: pixelated; }
+.mod-text { font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mod-text:empty { display: none; }
 #debug { position: fixed; left: 10px; top: 10px; margin: 0; padding: 8px 10px; background: rgba(14, 15, 17, .6); font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; color: var(--muted); border-radius: 8px; pointer-events: none; }
 
 /* ---------- Menus ---------- */

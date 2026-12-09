@@ -1,0 +1,22 @@
+{
+  "blocks": {
+    "test_ore": { "name": "Test Ore", "texture": "#7a8a7a", "hardness": 3, "tool": "pickaxe", "tier": 3 },
+    "test_ore_deep": { "name": "Deep Test Ore", "texture": "#4a5a4a", "hardness": 4, "tool": "pickaxe", "tier": 3 },
+    "column": { "name": "Test Column", "shape": "pillar", "textures": { "top": "#d8d0c0", "side": "#b8b0a0" }, "hardness": 2 },
+    "oven": { "name": "Test Oven", "furnace": true, "textures": { "all": "#6a5a50", "front": "#3a3030", "frontLit": "#ff9a40" }, "hardness": 2, "tool": "pickaxe", "tier": 1 },
+    "crate": { "name": "Test Crate", "storage": true, "texture": "#9a7a50", "hardness": 1, "tool": "axe" },
+    "altar": { "name": "Test Altar", "interactive": true, "texture": "#7a50a0", "hardness": 2 }
+  },
+  "items": {
+    "stew": { "name": "Test Stew", "texture": "#a07040", "food": 6, "stack": 16, "returns": "BOWL" },
+    "bush_seed": { "name": "Test Bush Seed", "texture": "#3a6a30" },
+    "berry": { "name": "Test Berry", "texture": "#c03050", "food": 2 }
+  },
+  "ores": [
+    { "block": "api14:test_ore", "deep": "api14:test_ore_deep", "minY": 1, "maxY": 300, "veinsPerChunk": 24, "size": 8 }
+  ],
+  "crops": {
+    "bush": { "name": "Test Bush", "stages": ["#2a4a2a", "#3a5a3a", "#4a7a4a"], "seed": "api14:bush_seed",
+      "drops": [["api14:berry", 2, 3]], "wild": "#5a8a5a", "wildDrops": [["api14:berry", 1, 1]] }
+  }
+}

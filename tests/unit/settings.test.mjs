@@ -36,3 +36,18 @@ test('clean keys: a missing action gets its default unless a stored action has t
 test('an empty binding reads Not bound', () => {
   assert.equal(keyLabel(''), 'Not bound');
 });
+
+test('mod keys (mod API 1.4): stored bindings cleaned, defaults given unless taken', async () => {
+  const { clean, assignModKeys, SETTINGS, DEFAULT_KEYS } = await import('../../src/settings.js');
+  const s = SETTINGS.find((x) => x.key === 'modKeys');
+  assert.deepEqual(clean(s, { 'm:a': 'KeyM', 'm:b': 5, 'm:c': 'x'.repeat(40) }), { 'm:a': 'KeyM', 'm:c': 'x'.repeat(32) });
+  assert.deepEqual(clean(s, 'nope'), {});
+  const list = [{ id: 'a:map', defaultKey: 'KeyM' }, { id: 'b:map', defaultKey: 'KeyM' }, { id: 'c:bag', defaultKey: 'KeyE' }, { id: 'd:none', defaultKey: '' }];
+  assert.deepEqual(assignModKeys({}, list, DEFAULT_KEYS), { 'a:map': 'KeyM', 'b:map': '', 'c:bag': '', 'd:none': '' });
+  // What the player chose stays, and its key counts as taken.
+  assert.deepEqual(assignModKeys({ 'b:map': 'KeyM', 'old:gone': 'KeyK' }, list, DEFAULT_KEYS), { 'b:map': 'KeyM', 'a:map': '', 'c:bag': '', 'd:none': '', 'old:gone': 'KeyK' });
+  // Keys the player can't bind (hotbar digits, Escape, F11), R (sprint) and the right-hand twin of a
+  // bound modifier are never a mod's default.
+  const odd = [{ id: 'e:7', defaultKey: 'Digit7' }, { id: 'e:esc', defaultKey: 'Escape' }, { id: 'e:r', defaultKey: 'KeyR' }, { id: 'e:shift', defaultKey: 'ShiftRight' }, { id: 'e:0', defaultKey: 'Digit0' }];
+  assert.deepEqual(assignModKeys({}, odd, DEFAULT_KEYS), { 'e:7': '', 'e:esc': '', 'e:r': '', 'e:shift': '', 'e:0': 'Digit0' });
+});

@@ -46,6 +46,8 @@ export const SETTINGS = [
   { tab: 'Controls', key: 'sneakMode', label: 'Sneak', type: 'select', default: 'hold', options: [['hold', 'Hold'], ['toggle', 'Toggle']] },
   { tab: 'Controls', key: 'sprintMode', label: 'Sprint', type: 'select', default: 'hold', options: [['hold', 'Hold'], ['toggle', 'Toggle']] },
   { tab: 'Controls', key: 'keys', label: 'Key bindings', type: 'keys', default: DEFAULT_KEYS },
+  // Mods' keys (mod API 1.4), by "<mod id>:<name>": shown with the key bindings, under Mods.
+  { tab: 'Controls', key: 'modKeys', type: 'modKeys', default: {} },
 
   // ---------- Audio ----------
   { tab: 'Audio', key: 'vol', label: 'Master volume', type: 'range', min: 0, max: 100, default: 80, fmt: pct },
@@ -93,8 +95,37 @@ export function clean(s, value) {
       for (const [a, k] of Object.entries(DEFAULT_KEYS)) if (!(a in out)) out[a] = taken.has(k) ? '' : k;
       return Object.fromEntries(Object.keys(DEFAULT_KEYS).map((a) => [a, out[a]]));
     }
+    case 'modKeys': {
+      const out = {};
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        for (const [id, code] of Object.entries(value)) if (typeof code === 'string' && id.length <= 120) out[id] = code.slice(0, 32);
+      }
+      return out;
+    }
     default: return value;
   }
+}
+
+/**
+ * The bindings of mods' keys (mod API 1.4): what `stored` has for each, else its default unless a
+ * game action or an earlier mod key already has that key (then it starts not bound: ''). `list` is
+ * [{ id, defaultKey }] in load order.
+ */
+export function assignModKeys(stored, list, gameKeys) {
+  const out = {};
+  // Right-hand modifiers count as the left ones, as the game reads them (Shift is Shift).
+  const norm = (code) => (/^(Shift|Control|Alt|Meta)Right$/.test(code) ? code.replace(/Right$/, 'Left') : code);
+  const taken = new Set(Object.values(gameKeys).filter(Boolean).map(norm));
+  // R also sprints while no game action has it, so it is never a mod's default either.
+  taken.add('KeyR');
+  const free = (code) => code && bindable(code) && !taken.has(norm(code));
+  for (const k of list) if (typeof stored[k.id] === 'string') { out[k.id] = stored[k.id]; if (stored[k.id]) taken.add(norm(stored[k.id])); }
+  for (const k of list) {
+    if (k.id in out) continue;
+    out[k.id] = free(k.defaultKey) ? k.defaultKey : '';
+    if (out[k.id]) taken.add(norm(out[k.id]));
+  }
+  return { ...stored, ...out };
 }
 
 export function loadSettings() {

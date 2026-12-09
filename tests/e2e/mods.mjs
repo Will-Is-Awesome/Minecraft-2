@@ -322,7 +322,7 @@ try {
     new Set(kitchen.ids).size === 4 && kitchen.ids.every((i) => typeof i === 'number') && kitchen.names.every(Boolean), JSON.stringify(kitchen));
 
   // ---------- Achievements with every mod loaded (section 6) ----------
-  check('window.blockhaven.modApi is 1.3.0', await g.page.evaluate(() => window.blockhaven.modApi) === '1.3.0');
+  check('window.blockhaven.modApi is 1.4.0', await g.page.evaluate(() => window.blockhaven.modApi) === '1.4.0');
   // A vanilla hoe tills through the first cross-shaped mod plant set on grass.
   const s6 = await g.page.evaluate(async () => {
     const { B, BLOCKS } = await import('/src/blocks.js');

@@ -95,7 +95,7 @@ try {
   check('Ash smelts into nothing', load.ash === null, JSON.stringify(load.ash));
   check(`#mods-info reads "${FAILED_LINE}"`, load.info === FAILED_LINE, load.info);
   check('#mods-info\'s title has each mod and the broken one\'s message', load.infoTitle.includes(`${man.api13.name} 1.0.0`) && load.infoTitle.includes(BROKEN_ERROR), load.infoTitle);
-  check('window.blockhaven.modApi is 1.3.0', load.modApi === '1.3.0', load.modApi);
+  check('window.blockhaven.modApi is 1.4.0', load.modApi === '1.4.0', load.modApi);
 
   // ---------- meanings ----------
   const ids = await page.evaluate(async () => {

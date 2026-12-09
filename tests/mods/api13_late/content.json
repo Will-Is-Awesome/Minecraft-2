@@ -1,0 +1,12 @@
+{
+  "blocks": {
+    "late_oven": { "name": "Late Oven", "furnace": true, "storage": true, "interactive": true, "textures": { "all": "#504040", "front": "#302020" } },
+    "late_rock": { "name": "Late Rock", "texture": "#606070" }
+  },
+  "items": {
+    "late_seed": { "name": "Late Seed", "texture": "#305020" },
+    "late_soup": { "name": "Late Soup", "texture": "#a06030", "food": 5, "returns": "BOWL" }
+  },
+  "ores": [{ "block": "api13_late:late_rock", "deep": "STONE", "minY": 150, "maxY": 160, "veinsPerChunk": 1 }],
+  "crops": { "late_crop": { "stages": ["#203020", "#304030"], "seed": "api13_late:late_seed", "drops": [["api13_late:late_seed", 1]], "wild": "#405040" } }
+}

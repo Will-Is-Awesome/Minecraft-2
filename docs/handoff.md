@@ -41,11 +41,12 @@ How they connect:
   use in the mods.
 - The mods are tested from the game repository (`tests/e2e/mods.mjs`, `mods2.mjs`).
 
-## Where things stand (2026-12-08)
+## Where things stand (2026-12-09)
 
 | Thing | Version | Notes |
 | --- | --- | --- |
 | Game, latest release | 2.5.0 | Mod API 1.3. All seven sections of the 2.5 design. Same game files as 2.5.0-snapshot.7. |
+| Game, next | 2.5.1 (not released) | Mod API 1.4 only, no new content. Built on branches `claude/project-thread-iui6ml` in the game and modding support; design `docs/superpowers/specs/2026-12-09-mod-api-1.4-design.md`, plan beside the 2.5 plans. Ships when the owner asks for the release. |
 | Game, previous release | 2.4.0 | Mod API 1.2. Its worlds do not open in 2.5 and stay playable in 2.4. |
 | Launcher | 0.7.0 | Released. Matches mod versions to the game version. |
 | Mods | 1.0.0 (game 2.4.0) and 2.0.0 (game `>=2.5.0-snapshot.7`, API `^1.3.0`) | Both published |
@@ -69,11 +70,9 @@ launcher 0.7.0 on real hardware. Expect fixes from play: a game fix is 2.5.1, a 
 
 - **Blockhaven-Multiplayer-Server.** The repository exists and is empty. What to build there has
   not been discussed; start with a design conversation.
-- **Mod API 1.4.** `docs/api-gaps.md` in Blockhaven-Mods lists 13 things the 2.0.0 mods wanted and
-  could not do (no way to see worn armor, no HUD drawing or key input, no wild crops, no mod
-  furnace, script block changes send no events, and more), each with its workaround. It is the
-  natural input for the next API version. The owner has said this and the mod fixes come next, after
-  2.5.0.
+- **Mods using mod API 1.4.** After 2.5.1 ships, the mods are updated to replace each workaround
+  in `docs/api-gaps.md` (Blockhaven-Mods) with its 1.4 feature. That is new mod versions (2.1.0 or
+  2.0.x, needing game 2.5.1) and a new pack version.
 
 ## Decisions already made
 
@@ -85,6 +84,10 @@ These were settled; don't reopen them without a reason.
   they keep or add only what the game lacks.
 - The launcher must know which mod versions fit which game versions and use the right ones.
 - Old mod and pack versions stay published so older game versions keep working.
+- Mod API 1.4 ships as game 2.5.1: API only, no new content (2026-12-09). It adds block memory and
+  mod storage blocks on top of the 13 gaps.
+- While a mod is missing, what its storage blocks hold and their memory are kept in the save and
+  come back with the mod (2026-12-09).
 
 **Rulings made during the work, reported to the owner, not objected to**
 
@@ -103,6 +106,13 @@ Mods 2.0.0:
   waystones, campfires, altars or machines. Lifts stay copyable.
 - Tree felling stops at 256 logs and 1024 leaves. Vein mining respects tool tier.
 - Cartographer HUD draws through the page's `document`, the one place a mod steps outside the API.
+
+Mod API 1.4 (2026-12-09):
+- A mod whose `modApi` is below 1.4 gets exactly what 2.5.0 gave it: 1.4 fields ignored, `pillar`
+  refused, and blocks a script places or breaks with events never reach it.
+- Block memory holds up to 4096 characters of JSON and is lost when the block becomes any other
+  block, even another of the same mod. One HUD panel per mod, 16-256 pixels a side; 16 keys per mod;
+  a mod key whose default the game or an earlier mod uses starts unbound.
 
 Launcher 0.7.0:
 - Mods installed from a file are never touched. A pack version that would overwrite one is skipped
@@ -123,6 +133,10 @@ Small things found in review and deliberately not fixed. Fix them if they come u
   at launch; a disk-write failure midway through applying a plan is not rolled back; a recorded
   "catalog" origin is trusted without re-checking the file; one failing catalog source makes the
   whole plan offline.
+- Mod API 1.4: "Reset keys" in Controls also forgets the key choices of mods not loaded at the
+  time.
+- `edges.mjs`: the two "rebuilds no other section" checks fail now and then on the owner's Windows
+  machine, on 2.5.0 too (background meshing still running); they pass in the cloud.
 - One e2e check (eating food in `mods2.mjs`) failed once and never again after its wait was changed
   from wall-clock to game time.
 

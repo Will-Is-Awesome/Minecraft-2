@@ -752,3 +752,17 @@ test('weather agrees with the ground: snow falls where the generator put snow, r
   assert.ok(snowAgree / snowy >= 0.97, `snow falls on ${snowAgree} of ${snowy} snowy columns`);
   assert.ok(rainAgree / green >= 0.9, `rain falls on ${rainAgree} of ${green} green mountain columns`);
 });
+
+test('a mod ore with a deep form (1.4) takes it where it replaces Deepstone', () => {
+  const row = { block: B.GLASS, count: 64, minY: 1, maxY: 300, size: 12 };
+  let deepSeen = 0, plainSeen = 0;
+  for (const [cx, cz] of [[AX, AZ], [AX + 3, AZ + 1]]) {
+    const none = gen(cx, cz).cells, plain = gen(cx, cz, STD, [row]).cells, deep = gen(cx, cz, STD, [{ ...row, deep: B.LAMP }]).cells;
+    for (let i = 0; i < none.length; i++) {
+      if (plain[i] === none[i]) { assert.equal(deep[i], none[i], `cell ${i}: no vein, no change`); continue; }
+      assert.equal(plain[i], B.GLASS);
+      if (none[i] === B.DEEPSTONE) { assert.equal(deep[i], B.LAMP, `cell ${i}`); deepSeen++; } else { assert.equal(deep[i], B.GLASS, `cell ${i}`); plainSeen++; }
+    }
+  }
+  assert.ok(deepSeen > 0 && plainSeen > 0, `${deepSeen} deep, ${plainSeen} plain`);
+});

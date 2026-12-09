@@ -130,10 +130,10 @@ test('a mod that fails leaves nothing', async () => {
   leftNothing('boom_late');
 });
 
-test('the api says 1.3.0', async () => {
+test('the api says 1.4.0', async () => {
   const r = await loadMod('says', withApi('says'));
   assert.equal(r.ok, true, r.error);
-  assert.equal(globalThis.__api.says.apiVersion, '1.3.0');
+  assert.equal(globalThis.__api.says.apiVersion, '1.4.0');
 });
 
 test('world facts', async () => {

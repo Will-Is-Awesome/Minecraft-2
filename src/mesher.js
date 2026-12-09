@@ -131,6 +131,8 @@ export function blockDefsForMesher() {
     shapeSet: new Uint16Array(n), shapes: [], cover: new Uint8Array(n), hides: new Uint8Array(n),
     // Cubes with a front (furnace, chest): its tile, drawn on face frontFace[id] - 1 (0: none).
     front: new Uint16Array(n), frontFace: new Uint8Array(n),
+    // Pillars lying down (mod API 1.4): 1 along x, 2 along z (0: upright, or not a pillar).
+    axis: new Uint8Array(n),
   };
   const sets = new Map();
   for (let id = 0; id < n; id++) {
@@ -139,6 +141,7 @@ export function blockDefsForMesher() {
     d.top[id] = b.top || 0;
     d.side[id] = b.side || 0;
     d.bottom[id] = b.bottom || 0;
+    d.axis[id] = b.axis === 'x' ? 1 : b.axis === 'z' ? 2 : 0;
     if (b.front !== undefined && FRONT_FACE[b.facing] !== undefined) { d.front[id] = b.front; d.frontFace[id] = FRONT_FACE[b.facing] + 1; }
     d.opaque[id] = OPAQUE[id];
     d.occludes[id] = OCCLUDES[id];
@@ -234,6 +237,7 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
   const EMT = defs.emit || ZERO_EMIT;
   const LAV = defs.lava || ZERO_EMIT;
   const FF = defs.frontFace || ZERO_EMIT, FRN = defs.front || ZERO_SET;
+  const AXS = defs.axis || ZERO_EMIT;
   const SET = defs.shapeSet || ZERO_SET, SHAPES = defs.shapes || [], COV = defs.cover || ZERO_EMIT, HID = defs.hides || ZERO_EMIT;
   // The light a slab or stair cell's faces get: the brightest of its neighbours in the padded grid.
   const partLight = (q) => {
@@ -381,7 +385,15 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
       const nb = P[p + f.nd];
       if (OPQ[nb] || (nb === id && !cutout) || (HID[nb] && (COV[nb] >> OPPOSITE[fi]) & 1)) continue;
       if (fi === 2 && LAV[nb] && OPQ[id]) continue; // under lava, which hides it completely
-      const tile = fi === FF[id] - 1 ? FRN[id] : fi === 2 ? defs.top[id] : fi === 3 ? defs.bottom[id] : defs.side[id];
+      // A pillar lying along x or z has its ends (top, bottom textures) on the faces across that
+      // axis; on its four other faces the side texture is turned so its grain (v) runs along it.
+      const ax = AXS[id];
+      let tile, turn = false;
+      if (ax) {
+        const end = ax === 1 ? fi < 2 : fi > 3;
+        tile = end ? (fi === 0 || fi === 4 ? defs.top[id] : defs.bottom[id]) : defs.side[id];
+        turn = !end && f.va !== (ax === 1 ? 0 : 2);
+      } else tile = fi === FF[id] - 1 ? FRN[id] : fi === 2 ? defs.top[id] : fi === 3 ? defs.bottom[id] : defs.side[id];
       const pn = p + f.nd;
       const tinted = TA && (tk === 2 || fi === 2); // grass: the top face only
       for (let k = 0; k < 4; k++) {
@@ -409,8 +421,9 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
       for (let q = 0; q < 6; q++) {
         const k = order[q];
         const c = f.c[k];
+        const cu = turn ? c[4] : c[3], cv = turn ? c[3] : c[4];
         vert(solid, wx + c[0], wy + c[1], wz + c[2],
-          uvx(tile, c[3] ? 16 - EPS : EPS), uvy(tile, c[4] ? 16 - EPS : EPS), shade[k], sky[k], blk[k], anim, tr[k], tg[k], tb[k]);
+          uvx(tile, cu ? 16 - EPS : EPS), uvy(tile, cv ? 16 - EPS : EPS), shade[k], sky[k], blk[k], anim, tr[k], tg[k], tb[k]);
       }
     }
   }

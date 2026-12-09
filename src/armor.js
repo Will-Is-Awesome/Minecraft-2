@@ -2,7 +2,7 @@
 import { ITEMS, maxDur } from './items.js';
 import { isBlockId } from './blocks.js';
 
-/** Damage causes armor reduces. The void, drowning, starving and damage from mods go straight through. */
+/** Damage causes armor reduces. The void, drowning and starving go straight through, and so does damage from mods unless they name one of these (mod API 1.4). */
 export const REDUCED = new Set(['mob', 'fall', 'lava', 'cactus']);
 
 const pointsOf = (s) => (s && !isBlockId(s.id) ? ITEMS[s.id]?.armor?.points || 0 : 0);
