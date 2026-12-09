@@ -135,6 +135,8 @@ Small things found in review and deliberately not fixed. Fix them if they come u
   whole plan offline.
 - Mod API 1.4: "Reset keys" in Controls also forgets the key choices of mods not loaded at the
   time.
+- `edges.mjs`: the two "rebuilds no other section" checks fail now and then on the owner's Windows
+  machine, on 2.5.0 too (background meshing still running); they pass in the cloud.
 - One e2e check (eating food in `mods2.mjs`) failed once and never again after its wait was changed
   from wall-clock to game time.
 
