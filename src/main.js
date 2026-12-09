@@ -1298,6 +1298,18 @@ function trackPlace() {
   if (island && py >= island.base) track('island');
 }
 
+// Mods' HUD panels show only while playing (not behind a screen, the menu or the death screen); F1
+// hides them with the HUD (style.css). The top-left stack sits below the info box or debug screen.
+function updateModPanels(info) {
+  const panels = $('mod-panels');
+  panels.hidden = !(state === 'playing' && !player.dead);
+  if (panels.hidden) return;
+  const tl = panels.firstElementChild;
+  if (!tl.childElementCount) return;
+  const over = showDebug ? $('debug') : info.hidden ? null : info;
+  tl.style.top = over ? `${Math.ceil(over.getBoundingClientRect().bottom) + 6}px` : '';
+}
+
 function frame(now) {
   // Max framerate: skip display frames until enough time has passed.
   if (settings.maxFps > 0 && now - last < 1000 / settings.maxFps - 1.5) { requestAnimationFrame(frame); return; }
@@ -1422,6 +1434,7 @@ function frame(now) {
   infoTimer -= dt;
   const info = $('info-box');
   info.hidden = showDebug || !(settings.showFps || settings.showCoords);
+  updateModPanels(info);
   if (!info.hidden && infoTimer <= 0) {
     infoTimer = 0.25;
     const p = player.pos;
@@ -1468,6 +1481,16 @@ connectGame({
   wearTool: (n) => { for (let i = 0; i < n; i++) useTool(); },
   heldTool: () => heldTool(),
   placeAs,
+  // A mod's HUD panel (api.ui.panel): a canvas and a text line in a corner stack.
+  panel: (modId, corner, width, height) => {
+    const el = document.createElement('div'), canvas = document.createElement('canvas'), line = document.createElement('div');
+    el.className = 'mod-panel'; el.dataset.mod = modId;
+    canvas.width = width; canvas.height = height;
+    line.className = 'mod-text'; line.style.maxWidth = `${width}px`;
+    el.append(canvas, line);
+    document.querySelector(`#mod-panels [data-corner="${corner}"]`).append(el);
+    return { canvas, text: (s) => { line.textContent = String(s ?? ''); }, show: (on) => { el.hidden = !on; } };
+  },
   // What a chest or furnace holds was changed by a mod (api.world.container): redraw its screen if open.
   containerChanged: (x, y, z) => { if (ui.open && ui.open.pos.join() === `${x},${y},${z}`) ui.renderBlockScreen(); },
   // A mod's own achievement (api.achievements): earned only in Survival, as the game's are.

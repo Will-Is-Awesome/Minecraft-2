@@ -45,6 +45,8 @@ const FORMS = {
 };
 const ARMOR_SLOTS = ['helmet', 'chestplate', 'leggings', 'boots'];
 const FURNACE_SLOTS = ['input', 'fuel', 'output']; // api.world.container (1.4)
+const PANEL_CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-right']; // api.ui.panel (1.4)
+const panelMods = new Set(); // mods that have their HUD panel
 const MEMORY_MAX = 4096; // characters of JSON a block's memory may hold (1.4)
 // A block with a front (1.4: a storage block with a front texture): north first, as stairs.
 const FACING_FORMS = FACINGS.map((f, i) => [i ? `~${f}` : '', { facing: f }]);
@@ -994,6 +996,21 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       /** Show a short message above the hotbar. */
       toast: (text) => need().toast(String(text)),
       sound(name, pos) { if (UI_SOUNDS.includes(name)) need().sound(name, pos ? { pos } : undefined); },
+      /**
+       * A panel on the HUD (1.4), one per mod: { corner: 'top-left' | 'top-right' | 'bottom-left' |
+       * 'bottom-right', width, height (16-256) }. Returns { canvas, text(str), show(on) }: draw on the
+       * canvas; text sets a line under it. The game places it in that corner's stack and shows it only
+       * while playing, hidden with the HUD (F1). Call it from 'ready' or later.
+       */
+      panel(opts) {
+        const o = opts && typeof opts === 'object' ? opts : {};
+        if (!PANEL_CORNERS.includes(o.corner)) fail('ui.panel', `corner must be ${PANEL_CORNERS.slice(0, -1).join(', ')} or ${PANEL_CORNERS.at(-1)}`);
+        const width = intAt('ui.panel.width', o.width, 16, 256), height = intAt('ui.panel.height', o.height, 16, 256);
+        const g = need();
+        if (panelMods.has(mod.id)) fail('ui.panel', 'a mod has one panel');
+        panelMods.add(mod.id);
+        return Object.freeze(g.panel(mod.id, o.corner, width, height));
+      },
     },
 
     /** Small JSON storage for this mod, kept per world. */

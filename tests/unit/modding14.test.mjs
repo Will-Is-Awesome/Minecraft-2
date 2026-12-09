@@ -401,3 +401,16 @@ test('a mod\'s storage survives a session without the mod (1.4)', async () => {
   assert.deepEqual(w3.data.get(6, FY, 6).slots[0], { id: I.COAL, count: 9 });
   assert.deepEqual(w3.data.get(6, FY, 6).mem, { n: 1 });
 });
+
+test('a HUD panel (1.4): checked, one per mod', async () => {
+  const r = await loadMod('pan14', withApi('pan14'), NEW);
+  assert.equal(r.ok, true, r.error);
+  const api = globalThis.__api.pan14, made = [];
+  fakeGame({ panel: (...a) => { made.push(a); return { canvas: {}, text() {}, show() {} }; } });
+  assert.throws(() => api.ui.panel({ corner: 'middle', width: 64, height: 64 }), /pan14: ui\.panel: corner must be top-left, top-right, bottom-left or bottom-right/);
+  assert.throws(() => api.ui.panel({ corner: 'top-right', width: 300, height: 64 }), /pan14: ui\.panel\.width: must be a whole number from 16 to 256/);
+  const p = api.ui.panel({ corner: 'top-right', width: 128, height: 96 });
+  assert.deepEqual(made, [['pan14', 'top-right', 128, 96]]);
+  assert.equal(typeof p.text, 'function');
+  assert.throws(() => api.ui.panel({ corner: 'top-left', width: 64, height: 64 }), /pan14: ui\.panel: a mod has one panel/);
+});
