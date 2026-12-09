@@ -45,12 +45,13 @@ How they connect:
 
 | Thing | Version | Notes |
 | --- | --- | --- |
-| Game, latest release | 2.5.1 | Mod API 1.4 only, no new content. Design `docs/superpowers/specs/2026-12-09-mod-api-1.4-design.md`, plan beside the 2.5 plans. |
-| Game, before that | 2.5.0 | Mod API 1.3. All seven sections of the 2.5 design. Same game files as 2.5.0-snapshot.7. |
+| Game, latest release | 2.5.2 | Fixes only: closed doors and trapdoors block light; items on slabs and closed trapdoors drawn lit. |
+| Game, before that | 2.5.1 | Mod API 1.4 only, no new content. Design `docs/superpowers/specs/2026-12-09-mod-api-1.4-design.md`, plan beside the 2.5 plans. |
+| Game, earlier | 2.5.0 | Mod API 1.3. All seven sections of the 2.5 design. Same game files as 2.5.0-snapshot.7. |
 | Game, previous release | 2.4.0 | Mod API 1.2. Its worlds do not open in 2.5 and stay playable in 2.4. |
 | Launcher | 0.7.0 | Released. Matches mod versions to the game version. |
-| Mods | 1.0.0 (game 2.4.0), 2.0.0 (game `>=2.5.0-snapshot.7`, API `^1.3.0`), 2.1.0 (game `>=2.5.1`, API `^1.4.0`) | All published. 2.1.0 is 12 mods; the other 4 stay 2.0.0 |
-| Haven Unbound pack | 1.0.0, 2.0.0 and 2.1.0 | All published. 2.1.0 serves game 2.5.1 and newer |
+| Mods | 1.0.0 (game 2.4.0), 2.0.0 (game `>=2.5.0-snapshot.7`, API `^1.3.0`), 2.1.x (game `>=2.5.1`, API `^1.4.0`) | All published. 2.1.x is 12 mods (four at 2.1.1); the other 4 stay 2.0.0 |
+| Haven Unbound pack | 1.0.0, 2.0.0, 2.1.0 and 2.1.1 | All published. 2.1.x serves game 2.5.1 and newer |
 
 Game 2.5 was designed in one document (`docs/superpowers/specs/2026-12-05-blockhaven-2.5-design.md`)
 and built in seven sections, one snapshot each: engine, world generation, blocks/items/ores,
@@ -62,10 +63,9 @@ The mods 2.0 and launcher 0.7 design is in Blockhaven-Mods:
 inventory of every mod against game 2.5 beside it. Plans are in each repository's
 `docs/superpowers/plans/`.
 
-Game 2.5.2 (fixes only, no new content; the owner wants small 2.5.x fix updates and new content
-in 2.6) is built on a branch and not released: closed doors and trapdoors block light, and items on
-slabs and closed trapdoors are drawn lit. Mods 2.1.1 (deepvein_ores, brassworks, runic_arcana,
-hearthside_kitchen) and pack 2.1.1 fix four mod quirks; built and tested, not yet in `repository/`.
+Game 2.5.2 is a fix update (the owner wants small 2.5.x fix updates and new content in 2.6). Mods
+2.1.1 (deepvein_ores, brassworks, runic_arcana, hearthside_kitchen) and pack 2.1.1 went out with it
+and fix four mod quirks.
 
 2.5.0 was released on the owner's word before anyone had played snapshot 7, the 2.0.0 mods or
 launcher 0.7.0 on real hardware. Expect fixes from play: a game fix is 2.5.2, a mod fix is 2.1.1
