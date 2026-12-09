@@ -41,15 +41,22 @@ in vec2 vUV; in float vShade; in float vSky; in float vBlk; in float vDist; in v
 uniform sampler2D uTex;
 uniform vec3 uFogColor; uniform vec2 uFog; uniform float uSkyMul; uniform float uAlpha;
 uniform float uBright; // 0 moody .. 0.5 default .. 1 bright
+uniform float uHand;   // light level (0-15) of what the player holds, such as a torch
 out vec4 outColor;
 float curve(float x) { return x / (3.0 - 2.0 * x); }
+// Sky light falls off more gently in half-shade (under overhangs, in dips and pockets), so they
+// are not much darker than open ground; below about level 6 (deep in caves) it is curve() as before.
+float skyCurve(float x) { return mix(curve(x), x / (1.8 - 0.8 * x), smoothstep(0.4, 0.85, x)); }
 void main() {
   vec4 c = texture(uTex, vUV);
   if (uAlpha >= 1.0 && c.a < 0.5) discard;
-  float sl = curve(vSky) * uSkyMul;
+  float sl = skyCurve(vSky) * uSkyMul;
   // Shade and night light lean cool, direct daylight slightly warm.
   vec3 sky = sl * mix(vec3(0.78, 0.85, 1.0), vec3(1.0, 0.98, 0.94), clamp(sl * 1.25, 0.0, 1.0));
-  vec3 light = max(sky, curve(vBlk) * vec3(1.0, 0.82, 0.6));
+  // A held light source lights what is around the player, falling off by one level a block as
+  // placed block light does (measured from the eye, in a straight line).
+  float blk = max(vBlk, max(0.0, uHand - vDist) / 15.0);
+  vec3 light = max(sky, curve(blk) * vec3(1.0, 0.82, 0.6));
   // Brightness: a gamma curve that lifts (or deepens) dark areas, and a raised floor.
   light = pow(max(light, vec3(0.0)), vec3(1.3 - 0.6 * uBright)); // 1.0 at the default
   light = max(light, vec3(0.005 + 0.05 * uBright)); // 0.03 at the default, as before
@@ -429,6 +436,7 @@ export class Renderer {
     gl.uniform1f(W.u.uTime, s.time);
     gl.uniform1f(W.u.uWave, this.waving ? 1 : 0);
     gl.uniform1f(W.u.uBright, this.brightness);
+    gl.uniform1f(W.u.uHand, s.handLight || 0);
     gl.uniform1f(W.u.uAlpha, 1);
     gl.uniform1i(W.u.uTex, 0);
     gl.activeTexture(gl.TEXTURE0);

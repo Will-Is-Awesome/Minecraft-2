@@ -127,14 +127,45 @@ export class Audio {
     // Thunder belongs with the weather; everything else is a sound effect.
     const dest = this.bus(vol, opts.pos, name === 'thunder' ? this.ambientBus : this.sfxBus);
     if (!dest) return;
+    // Block sounds by material. Each has a low body (a thump or knock, under about 400 Hz) and its
+    // own texture on top, so materials sound apart: stone clacks, wood knocks hollow, glass rings,
+    // dirt thuds, grass rustles, sand hisses and snow crunches softly.
     const mat = (m, dur, v) => {
       switch (m) {
-        case 'stone': this.noiseBurst(dest, t, dur, 'bandpass', 2600 * p, 1.2, v * 0.9); this.noiseBurst(dest, t, dur * 0.6, 'highpass', 4000 * p, 1, v * 0.3); break;
-        case 'wood': this.noiseBurst(dest, t, dur, 'bandpass', 900 * p, 3, v * 0.9); this.tone(dest, t, dur * 0.8, 'triangle', 220 * p, 160 * p, v * 0.25); break;
-        case 'glass': this.noiseBurst(dest, t, dur * 1.6, 'highpass', 5000, 2, v * 0.6); this.tone(dest, t, 0.25, 'sine', 2400 * p, 1800 * p, v * 0.12); this.tone(dest, t + 0.03, 0.2, 'sine', 3100 * p, 2600 * p, v * 0.08); break;
-        case 'sand': case 'snow': this.noiseBurst(dest, t, dur, 'lowpass', 1800 * p, 0.7, v * 0.7, 0.01); break;
-        case 'grass': this.noiseBurst(dest, t, dur, 'bandpass', 1500 * p, 0.8, v * 0.8, 0.008); break;
-        default: this.noiseBurst(dest, t, dur, 'lowpass', 700 * p, 1, v, 0.004); break; // dirt
+        case 'stone':
+          this.noiseBurst(dest, t, dur * 0.5, 'bandpass', 1100 * p, 1.4, v * 0.55);
+          this.noiseBurst(dest, t, dur, 'lowpass', 340 * p, 1, v * 0.9);
+          this.tone(dest, t, dur * 0.6, 'sine', 150 * p, 90 * p, v * 0.35, 0.002);
+          break;
+        case 'wood':
+          this.noiseBurst(dest, t, dur * 0.7, 'bandpass', 430 * p, 6, v * 1.1);
+          this.tone(dest, t, dur, 'triangle', 190 * p, 130 * p, v * 0.35, 0.003);
+          this.tone(dest, t, dur * 0.5, 'sine', 360 * p, 330 * p, v * 0.12, 0.002);
+          break;
+        case 'glass':
+          this.noiseBurst(dest, t, dur * 1.2, 'highpass', 2800, 0.7, v * 0.3);
+          for (let i = 0; i < (dur > 0.15 ? 4 : 1); i++) {
+            const f = (1300 + Math.random() * 1100) * p, d = i * 0.035 * Math.random();
+            this.tone(dest, t + d, 0.18, 'sine', f, f * 0.94, v * 0.09);
+          }
+          this.tone(dest, t, dur * 0.5, 'sine', 210 * p, 150 * p, v * 0.15, 0.002);
+          break;
+        case 'sand':
+          this.noiseBurst(dest, t, dur * 1.2, 'lowpass', 1100 * p, 0.7, v * 0.75, 0.02);
+          this.noiseBurst(dest, t + dur * 0.15, dur, 'bandpass', 600 * p, 1, v * 0.45, 0.02);
+          break;
+        case 'snow':
+          this.noiseBurst(dest, t, dur * 1.1, 'lowpass', 480 * p, 0.8, v * 1.0, 0.015);
+          for (let i = 0; i < 3; i++) this.noiseBurst(dest, t + dur * (0.1 + i * 0.25), Math.max(0.02, dur * 0.18), 'bandpass', 1500 * p, 2.5, v * 0.3, 0.004);
+          break;
+        case 'grass':
+          for (let i = 0; i < 3; i++) this.noiseBurst(dest, t + dur * i * 0.22, dur * 0.55, 'bandpass', (700 + i * 120) * p, 1.3, v * 0.7, 0.006);
+          this.noiseBurst(dest, t, dur * 0.6, 'lowpass', 300 * p, 1, v * 0.5);
+          break;
+        default: // dirt
+          this.noiseBurst(dest, t, dur, 'lowpass', 420 * p, 1, v * 0.85, 0.006);
+          this.tone(dest, t, dur * 0.7, 'sine', 95 * p, 60 * p, v * 0.3, 0.004);
+          break;
       }
     };
     switch (name) {
