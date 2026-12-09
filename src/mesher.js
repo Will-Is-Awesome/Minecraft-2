@@ -129,6 +129,8 @@ export function blockDefsForMesher() {
     // cover[id] has bit fi when the block covers its side fi completely; hides[id] when that
     // side hides a neighbour's face (the shape's material is opaque). Thin panels have neither.
     shapeSet: new Uint16Array(n), shapes: [], cover: new Uint8Array(n), hides: new Uint8Array(n),
+    // Thin panels (doors, trapdoors, ladders): 1.
+    thin: new Uint8Array(n),
     // Cubes with a front (furnace, chest): its tile, drawn on face frontFace[id] - 1 (0: none).
     front: new Uint16Array(n), frontFace: new Uint8Array(n),
     // Pillars lying down (mod API 1.4): 1 along x, 2 along z (0: upright, or not a pillar).
@@ -156,7 +158,7 @@ export function blockDefsForMesher() {
     if (boxes) {
       if (!sets.has(boxes)) { d.shapes.push(shapeFaces(boxes)); sets.set(boxes, d.shapes.length); }
       d.shapeSet[id] = sets.get(boxes);
-      if (THIN.has(b.shape)) continue; // cover and hides stay 0
+      if (THIN.has(b.shape)) { d.thin[id] = 1; continue; } // cover and hides stay 0
       d.cover[id] = coverMask(boxes);
       const base = BLOCKS[b.base];
       d.hides[id] = !base || (base.opaque && !base.cutout) ? 1 : 0;
@@ -239,6 +241,7 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
   const FF = defs.frontFace || ZERO_EMIT, FRN = defs.front || ZERO_SET;
   const AXS = defs.axis || ZERO_EMIT;
   const SET = defs.shapeSet || ZERO_SET, SHAPES = defs.shapes || [], COV = defs.cover || ZERO_EMIT, HID = defs.hides || ZERO_EMIT;
+  const THN = defs.thin || ZERO_EMIT;
   // The light a slab or stair cell's faces get: the brightest of its neighbours in the padded grid.
   const partLight = (q) => {
     const qx = q % PW, qz = ((q / PW) | 0) % PW, qy = (q / DY) | 0;
@@ -346,6 +349,8 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
       // Slabs, stairs and thin panels: each face of the shape (shapes.js), lit flat. A face on the block's side
       // is hidden by an opaque cube or a partial block covering it, and takes that neighbour's
       // light; faces inside the cell take the brightest of the six neighbours (the cell itself is dark).
+      // A thin panel's faces inside the cell take the light of the cell they look towards when it
+      // lets light through, so a closed door is lit from its own side, not from the other.
       let bs = 0, bb = 0;
       for (let fi = 0; fi < 6; fi++) { const l = L[p + FACES[fi].nd]; if ((l >> 4) > bs) bs = l >> 4; if ((l & 15) > bb) bb = l & 15; }
       const tk = TNT[id], T = tk === 1 ? G : tk === 2 ? F : null, tv = T ? T[(z + 1) * PW + (x + 1)] : 0xffff;
@@ -359,6 +364,9 @@ export function buildSectionMesh(P, L, ox, oy, oz, defs, G, F) {
           if (OPQ[nb]) continue;
           if (HID[nb] && (((COV[nb] >> OPPOSITE[fi]) & 1) || coveredBy(face, SHAPES[SET[nb] - 1], OPPOSITE[fi]))) continue;
           if (LOP[nb] < 15) { const l = L[pn]; ls = l >> 4; lb = l & 15; }
+        } else if (THN[id]) {
+          const pn = p + f.nd;
+          if (LOP[P[pn]] < 15) { const l = L[pn]; ls = l >> 4; lb = l & 15; }
         }
         const sk = ls / 15, bl = Math.max(lb, glow) / 15;
         const tile = fi === 2 ? defs.top[id] : fi === 3 ? defs.bottom[id] : defs.side[id];

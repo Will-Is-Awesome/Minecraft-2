@@ -607,7 +607,8 @@ export function addDoor(key, name, opts) {
   return addStates(key, DOOR_FIELDS, (st) => {
     const t = st.half === 'upper' ? upper : lower;
     return {
-      ...AIR_DEF, name, top: t, side: t, bottom: t, shape: 'door', opaque: false, solid: true, lightOp: 0,
+      // A closed door blocks light (2.5.2); an open one lets it through.
+      ...AIR_DEF, name, top: t, side: t, bottom: t, shape: 'door', opaque: false, solid: true, lightOp: st.open ? 0 : 15,
       replaceable: false, hardness: 1, tier: 0, ...opts,
       door: true, toggle: true, item: first, icon: upper, drop: st.half === 'upper' ? null : first,
       ...(st.half === 'lower' && st.facing === 'n' && st.hinge === 'l' && !st.open ? {} : { creative: false }),
@@ -636,7 +637,8 @@ export function addTrapdoor(key, name, opts) {
   const t = newTile(key);
   const first = nextHigh;
   return addStates(key, TRAPDOOR_FIELDS, (st) => ({
-    ...AIR_DEF, name, top: t, side: t, bottom: t, shape: 'trapdoor', opaque: false, solid: true, lightOp: 0,
+    // Closed, it blocks light like a door (2.5.2); open, it lets it through.
+    ...AIR_DEF, name, top: t, side: t, bottom: t, shape: 'trapdoor', opaque: false, solid: true, lightOp: st.open ? 0 : 15,
     replaceable: false, hardness: 1, tier: 0, ...opts,
     toggle: true, item: first, drop: first,
     ...(st.half === 'bottom' && st.facing === 'n' && !st.open ? {} : { creative: false }),

@@ -132,7 +132,10 @@ try {
     out.breakTarget = h?.block?.id;
     game.breakBlock(h.block);
     out.broken = world.getBlock(tx, y0 + 1, tz + 1);
-    for (let n = 0; n < 120; n++) await frame();
+    // Wait for the pick-up itself, not a fixed number of frames: on a busy machine 120 frames was
+    // sometimes too short for the dropped slab to reach the player.
+    for (let n = 0; n < 600 && !inv.slots.some((s) => s && s.id === B.STONE_SLAB); n++) await frame();
+    for (let n = 0; n < 30; n++) await frame(); // and a little longer, so a second item would show
     out.slabs = inv.slots.filter((s) => s && s.id === B.STONE_SLAB).reduce((n, s) => n + s.count, 0);
     out.others = inv.slots.filter((s) => s && s.id !== B.STONE_SLAB && s.id !== I.PICK_STONE).map((s) => s.id);
     out.names = { slab: B.STONE_SLAB, top: B.STONE_SLAB_TOP, stone: B.STONE, n: B.STONE_STAIRS_N, e: B.STONE_STAIRS_E, ps: B.PLANKS_STAIRS_S };

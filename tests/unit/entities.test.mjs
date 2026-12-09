@@ -17,7 +17,7 @@ test('items and particles of grass and leaves take the icons\' fixed tints', () 
 });
 
 test('the entity mesh carries the tint: 12 floats a vertex, leaf particles and items tinted', () => {
-  const world = { getLight: () => ({ sky: 15, block: 0 }), getBlock: () => B.AIR };
+  const world = { getLight: () => ({ sky: 15, block: 0 }), shownLight: () => ({ sky: 15, block: 0 }), getBlock: () => B.AIR };
   const em = new EntityManager(world);
   em.spawnParticles(B.LEAVES, 0, 70, 0, 3);
   em.spawnItem(B.LEAVES, 1, 0, 70, 0);
@@ -36,7 +36,7 @@ test('the entity mesh carries the tint: 12 floats a vertex, leaf particles and i
 
 test('a Bramblebuck drops 1 or 2 Hide as well as its meat', async () => {
   const { I } = await import('../../src/items.js');
-  const world = { getLight: () => ({ sky: 15, block: 0 }), getBlock: () => B.AIR };
+  const world = { getLight: () => ({ sky: 15, block: 0 }), shownLight: () => ({ sky: 15, block: 0 }), getBlock: () => B.AIR };
   const em = new EntityManager(world);
   const seen = new Set();
   for (let k = 0; k < 200; k++) {
@@ -55,7 +55,7 @@ test('a Bramblebuck drops 1 or 2 Hide as well as its meat', async () => {
 });
 
 test('onMobKilled: hurtMob that kills reports the type once; killMob alone does not', () => {
-  const world = { getLight: () => ({ sky: 15, block: 0 }), getBlock: () => B.AIR };
+  const world = { getLight: () => ({ sky: 15, block: 0 }), shownLight: () => ({ sky: 15, block: 0 }), getBlock: () => B.AIR };
   const em = new EntityManager(world, null, { play() {} });
   const got = [];
   em.onMobKilled = (type) => got.push(type);

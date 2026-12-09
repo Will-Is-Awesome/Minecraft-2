@@ -49,8 +49,8 @@ How they connect:
 | Game, before that | 2.5.0 | Mod API 1.3. All seven sections of the 2.5 design. Same game files as 2.5.0-snapshot.7. |
 | Game, previous release | 2.4.0 | Mod API 1.2. Its worlds do not open in 2.5 and stay playable in 2.4. |
 | Launcher | 0.7.0 | Released. Matches mod versions to the game version. |
-| Mods | 1.0.0 (game 2.4.0), 2.0.0 (game `>=2.5.0-snapshot.7`, API `^1.3.0`), 2.1.0 (game `>=2.5.1`, API `^1.4.0`) | 1.0.0 and 2.0.0 published. 2.1.0 (12 mods; the other 4 stay 2.0.0) is built and tested; it reaches players when the owner merges its `repository/` change |
-| Haven Unbound pack | 1.0.0, 2.0.0 and 2.1.0 | 2.1.0 (game 2.5.1) goes out with the 2.1.0 mods |
+| Mods | 1.0.0 (game 2.4.0), 2.0.0 (game `>=2.5.0-snapshot.7`, API `^1.3.0`), 2.1.0 (game `>=2.5.1`, API `^1.4.0`) | All published. 2.1.0 is 12 mods; the other 4 stay 2.0.0 |
+| Haven Unbound pack | 1.0.0, 2.0.0 and 2.1.0 | All published. 2.1.0 serves game 2.5.1 and newer |
 
 Game 2.5 was designed in one document (`docs/superpowers/specs/2026-12-05-blockhaven-2.5-design.md`)
 and built in seven sections, one snapshot each: engine, world generation, blocks/items/ores,
@@ -61,6 +61,11 @@ The mods 2.0 and launcher 0.7 design is in Blockhaven-Mods:
 `docs/superpowers/specs/2026-12-08-mods-2.0-and-launcher-version-matching-design.md`, with an
 inventory of every mod against game 2.5 beside it. Plans are in each repository's
 `docs/superpowers/plans/`.
+
+Game 2.5.2 (fixes only, no new content; the owner wants small 2.5.x fix updates and new content
+in 2.6) is built on a branch and not released: closed doors and trapdoors block light, and items on
+slabs and closed trapdoors are drawn lit. Mods 2.1.1 (deepvein_ores, brassworks, runic_arcana,
+hearthside_kitchen) and pack 2.1.1 fix four mod quirks; built and tested, not yet in `repository/`.
 
 2.5.0 was released on the owner's word before anyone had played snapshot 7, the 2.0.0 mods or
 launcher 0.7.0 on real hardware. Expect fixes from play: a game fix is 2.5.2, a mod fix is 2.1.1
@@ -86,6 +91,7 @@ These were settled; don't reopen them without a reason.
   they keep or add only what the game lacks.
 - The launcher must know which mod versions fit which game versions and use the right ones.
 - Old mod and pack versions stay published so older game versions keep working.
+- Fixes and small changes go out in 2.5.x updates (2.5.2 next); new content waits for 2.6 (2026-12-09).
 - Mod API 1.4 ships as game 2.5.1: API only, no new content (2026-12-09). It adds block memory and
   mod storage blocks on top of the 13 gaps.
 - While a mod is missing, what its storage blocks hold and their memory are kept in the save and
@@ -142,17 +148,23 @@ Launcher 0.7.0:
 
 Small things found in review and deliberately not fixed. Fix them if they come up in play.
 
-- Mods: Brass Tacks is also earned by uncrafting a brass block; wild bushes pop when a neighbouring
-  block changes; the harvester skips pumpkins; the growth wand makes no flowers without Verdant
-  Wilds; a tree's last log is free when the axe breaks.
+- Mods: fixed in 2.1.1 (Brass Tacks from uncrafting, old wild bushes popping, the harvester
+  skipping pumpkins, no wand flowers without Verdant Wilds). "A tree's last log is free when the axe
+  breaks" was a 2.0.0 quirk: from 2.1.0 the game wears the axe, and the hit that breaks it still fells
+  that log, as when the player breaks a block. Brass Tacks is not earned by a craft of exactly 36
+  brass ingots (could be four blocks taken apart); the next alloying earns it.
+- Game: coloured glass is not see-through (needs a translucent pass; 2.6 material); from inside a
+  cave longer than 128 blocks its far end is not drawn (a speed trade-off). Ladders let light through.
 - Launcher: newer pack zips are downloaded while planning; the catalog can be up to 10 minutes old
   at launch; a disk-write failure midway through applying a plan is not rolled back; a recorded
   "catalog" origin is trusted without re-checking the file; one failing catalog source makes the
   whole plan offline.
 - Mod API 1.4: "Reset keys" in Controls also forgets the key choices of mods not loaded at the
   time.
-- `edges.mjs`: the two "rebuilds no other section" checks fail now and then on the owner's Windows
-  machine, on 2.5.0 too (background meshing still running); they pass in the cloud.
+- `edges.mjs`: the two "rebuilds no other section" checks failed now and then on the owner's Windows
+  machine. From 2.5.2 they count only rebuilds near the corner; not yet re-run on Windows.
+- `shapes.mjs` and other e2e checks with wall-clock waits flake now and then in the cloud too (seen:
+  "walking forward up five stairs rises by 5"); a re-run passes.
 - One e2e check (eating food in `mods2.mjs`) failed once and never again after its wait was changed
   from wall-clock to game time.
 

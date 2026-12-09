@@ -641,3 +641,19 @@ test('a pillar lying along x (mod API 1.4): its ends on the x faces, the side gr
     for (const a of face.vs) for (const b of face.vs) if (a[0] === b[0]) assert.ok(Math.abs(a[4] - b[4]) < 1e-9, `axis ${face.axis}: v differs at one x`);
   }
 });
+
+test('a closed door is lit from each of its own sides, not from the other (2.5.2)', () => {
+  // A closed door on the north side of its cell (z 7 .. 7 3/16): daylight to the north, a dark room
+  // to the south. The cell itself is dark, as the light engine leaves a block that stops light.
+  const { P, L } = box();
+  const id = B.OAK_DOOR_LNLC;
+  assert.equal(BLOCKS[id].state.open, false);
+  P[pi(7, 7, 7)] = id;
+  L[pi(7, 7, 7)] = 0;
+  L[pi(7, 7, 8)] = 0x02; // the room: no sky, a little block light
+  const faces = facesOf(buildSectionMesh(P, L, 0, 0, 0, defs).solid).filter((f) => f.axis === 2);
+  const outer = faces.find((f) => Math.abs(f.plane - 7) < 1e-6), inner = faces.find((f) => Math.abs(f.plane - (7 + 3 / 16)) < 1e-6);
+  assert.ok(outer && inner, 'both broad faces drawn');
+  for (const v of outer.vs) assert.equal(v[6], 1, `outer sky ${v[6]}`);
+  for (const v of inner.vs) { assert.equal(v[6], 0, `inner sky ${v[6]}`); assert.ok(Math.abs(v[7] - 2 / 15) < 1e-6, `inner block ${v[7]}`); }
+});

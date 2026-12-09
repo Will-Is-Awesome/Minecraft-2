@@ -335,7 +335,7 @@ export class EntityManager {
     const v = (x, y, z, u, vv, s, sk, bl, an, t = WHITE) => out.push(x, y, z, u, vv, s, sk, bl, an, t[0], t[1], t[2]);
     const tu = tileU, tv = tileV;
     const lightAt = (x, y, z) => {
-      const l = this.world.getLight(Math.floor(x), Math.floor(y), Math.floor(z));
+      const l = this.world.shownLight(Math.floor(x), Math.floor(y), Math.floor(z));
       return [l.sky / 15, l.block / 15];
     };
 

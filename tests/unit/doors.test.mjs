@@ -396,3 +396,51 @@ test('trapdoor placement: the top half from an underside or a side\'s upper half
   assert.equal(pl(onGround(w, X + 2, Z)), null);
   assert.equal(trapdoorPlacement(w, onGround(w, X + 6, Z), B.STONE, SOUTH), null);
 });
+
+// ---------- light (2.5.2) ----------
+
+test('closed doors and trapdoors block light; open ones, and ladders, let it through', async () => {
+  const { LIGHT_OP } = await import('../../src/blocks.js');
+  for (const key of ['OAK_DOOR', 'IRON_DOOR', 'OAK_TRAPDOOR']) {
+    for (const id of BLOCKS[B[key]].variants.ids) assert.equal(LIGHT_OP[id], BLOCKS[id].state.open ? 0 : 15, `${key} ${JSON.stringify(BLOCKS[id].state)}`);
+  }
+  assert.equal(LIGHT_OP[B.LADDER_N], 0);
+});
+
+test('a stone hut with a closed door is dark inside; opening the door lets light in', () => {
+  const w = flatWorld();
+  // A hut: walls and roof of stone around a 3 x 3 x 2 room (x 7..9, y Y..Y+1, z 7..9), the door in
+  // the north wall at (8, Y, 6), a hatch in the roof at (8, Y+2, 8).
+  for (let x = 6; x <= 10; x++) for (let z = 6; z <= 10; z++) for (let y = Y; y <= Y + 2; y++) {
+    const inside = x >= 7 && x <= 9 && z >= 7 && z <= 9 && y <= Y + 1;
+    if (!inside) w.setBlock(x, y, z, B.STONE);
+  }
+  w.setBlock(8, Y, 6, B.AIR); w.setBlock(8, Y + 1, 6, B.AIR); w.setBlock(8, Y + 2, 8, B.AIR);
+  const pl = doorPlacement(w, onGround(w, 8, 6, 0.5, 0.5, G), B.OAK_DOOR, SOUTH);
+  put(w, pl);
+  const tp = trapdoorPlacement(w, { hit: [8, Y + 3, 8], normal: [0, -1, 0], id: B.AIR, point: [8.5, Y + 3, 8.5] }, B.OAK_TRAPDOOR, SOUTH)
+    || { p: [8, Y + 2, 8], id: B.OAK_TRAPDOOR_TNC };
+  w.setBlock(...tp.p, tp.id);
+  assert.equal(BLOCKS[w.getBlock(8, Y, 6)].state.open, false);
+  assert.equal(BLOCKS[w.getBlock(...tp.p)].state.open, false);
+  const inside = () => { let sky = 0; for (let x = 7; x <= 9; x++) for (let z = 7; z <= 9; z++) for (let y = Y; y <= Y + 1; y++) sky = Math.max(sky, w.getLight(x, y, z).sky); return sky; };
+  assert.equal(inside(), 0, 'closed: no light inside');
+  toggleAt(w, 8, Y, 6, () => false);
+  assert.ok(inside() >= 12, `door open: sky ${inside()}`);
+  toggleAt(w, 8, Y, 6, () => false);
+  assert.equal(inside(), 0, 'closed again: dark again');
+  toggleAt(w, ...tp.p, () => false);
+  assert.equal(inside(), 15, 'hatch open: sunlight falls straight in');
+});
+
+test('something lying in a slab or closed-trapdoor cell is drawn with the light around it, not black', () => {
+  const w = flatWorld();
+  w.setBlock(X, Y, Z, B.STONE_SLAB);
+  w.setBlock(X + 2, Y, Z, B.OAK_TRAPDOOR);
+  for (const x of [X, X + 2]) {
+    assert.equal(w.getLight(x, Y, Z).sky, 0, 'the cell itself is dark');
+    assert.equal(w.shownLight(x, Y, Z).sky, 15, 'drawn with the daylight above it');
+  }
+  assert.deepEqual(w.shownLight(X + 4, Y, Z), w.getLight(X + 4, Y, Z), 'an open cell keeps its own light');
+  assert.deepEqual(w.shownLight(X, G, Z), w.getLight(X, G, Z), 'a full block keeps its own');
+});
