@@ -905,7 +905,7 @@ function breakBlock(hit) {
   const [x, y, z] = hit.hit;
   const def = BLOCKS[hit.id];
   if (!world.setBlock(x, y, z, B.AIR)) return;
-  emitModEvent('blockBroken', { x, y, z, id: hit.id });
+  emitModEvent('blockBroken', { x, y, z, id: hit.id, by: null });
   track('break', { id: hit.id });
   const crop = harvestKey(def);
   if (crop) track('harvest', crop);
@@ -953,6 +953,8 @@ function fireUseItem() {
     item: s ? s.id : null, count: s ? s.count : 0,
     hit: b ? { x: b.hit[0], y: b.hit[1], z: b.hit[2], id: b.id, normal: [...b.normal] } : null,
     preventDefault: () => { prevented = true; },
+    // 1.4: has a mod that heard this click before already prevented the game's action?
+    get defaultPrevented() { return prevented; },
   });
   return prevented;
 }
@@ -1021,7 +1023,7 @@ function useBucket(b = raycast(world, player.eye(), player.look(), REACH)) {
     if (!p) return false;
     // Mods hear of the poured source as of any placed block (water from the palette sends the same).
     // Scooping sends bucketFilled instead of blockBroken: no fluid is ever broken as a block.
-    emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: it.pours });
+    emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: it.pours, by: null });
     track('place', { id: it.pours, y: p[1], top: WH - 1 });
     const pos = [p[0] + 0.5, p[1] + 0.5, p[2] + 0.5];
     if (it.pours === B.LAVA) audio.play('place', { mat: 'stone', pos });
@@ -1072,14 +1074,16 @@ function updateUse(dt, hit) {
 // slab makes the full block; stairs face away from the player, and blocks with a front (furnace,
 // chest) towards them; doors, trapdoors and ladders as doors.js says (doorPlacement,
 // trapdoorPlacement, ladderPlacement).
-function placement(b, id) {
+// `look` is the way the placer looks (the player's own unless a mod places: api.world.placeBlock);
+// `exact` (a mod placing) puts it in the cell beside b.hit even where the block hit is replaceable.
+function placement(b, id, look = player.look(), exact = false) {
   let def = BLOCKS[id];
   if (def.door) {
-    const d = doorPlacement(world, b, id, player.look());
+    const d = doorPlacement(world, b, id, look);
     return d && { p: d.lower.p, id: d.lower.id, def: BLOCKS[d.lower.id], also: d.upper };
   }
   if (def.shape === 'trapdoor') {
-    const d = trapdoorPlacement(world, b, id, player.look());
+    const d = trapdoorPlacement(world, b, id, look);
     return d && { p: d.p, id: d.id, def: BLOCKS[d.id] };
   }
   if (def.shape === 'ladder') {
@@ -1093,7 +1097,7 @@ function placement(b, id) {
     return { p: b.hit, id: def.base, def: BLOCKS[def.base], merge: true };
   }
   let p = b.hit.map((v, i) => v + b.normal[i]);
-  if (REPLACEABLE[b.id] && !isFluid(b.id)) p = b.hit;
+  if (REPLACEABLE[b.id] && !isFluid(b.id) && !exact) p = b.hit;
   const cur = world.getBlock(...p);
   let placeId = id;
   if (def.shape === 'slab') {
@@ -1106,7 +1110,7 @@ function placement(b, id) {
     }
     def = BLOCKS[placeId];
   } else if (def.shape === 'stairs') {
-    const [lx, , lz] = player.look();
+    const [lx, , lz] = look;
     placeId = def.stairs[facingFromLook(lx, lz)];
     def = BLOCKS[placeId];
   } else if (def.pillars) {
@@ -1115,7 +1119,7 @@ function placement(b, id) {
     def = BLOCKS[placeId];
   } else if (def.facings) {
     // A furnace or chest: its front towards the player (the opposite way to stairs).
-    const [lx, , lz] = player.look();
+    const [lx, , lz] = look;
     placeId = def.facings[facingFromLook(-lx, -lz)];
     def = BLOCKS[placeId];
   }
@@ -1129,9 +1133,12 @@ function placement(b, id) {
   return { p, id: placeId, def };
 }
 
-/** Places block `id` against the block hit (a raycast result); returns whether it did. */
-function placeBlock(b, id) {
-  const pl = placement(b, id);
+/**
+ * Places block `id` against the block hit (a raycast result); returns whether it did. `by` is the
+ * mod placing it (api.world.placeBlock, with its `look` and an exact cell), null for the player.
+ */
+function placeBlock(b, id, look = player.look(), by = null) {
+  const pl = placement(b, id, look, by !== null);
   if (!pl) return false;
   const { p, def } = pl;
   // Every block it places (both halves of a door) must be clear of the player and the mobs.
@@ -1152,10 +1159,24 @@ function placeBlock(b, id) {
   const before = world.getBlock(...p);
   if (!world.setBlock(...p, pl.id)) return false;
   if (pl.also && !world.setBlock(...pl.also.p, pl.also.id)) { world.setBlock(...p, before); return false; }
-  emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id });
-  track('place', { id: pl.id, y: p[1], top: WH - 1 });
+  if (by !== null) emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id, by }, { scripted: true });
+  else {
+    emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id, by: null });
+    track('place', { id: pl.id, y: p[1], top: WH - 1 });
+  }
   audio.play('place', { mat: def.sound, pos: p });
   return true;
+}
+
+// api.world.placeBlock (mod API 1.4): what the item places goes into cell x, y, z as the player would
+// place it against the side `face` of that cell ([dx, dy, dz] towards the block it rests on),
+// looking along `look`. Nothing is taken from the inventory.
+function placeAs(by, item, x, y, z, face, look) {
+  const id = placeableId({ id: item });
+  if (id === null || id === undefined) return false;
+  const hit = [x + face[0], y + face[1], z + face[2]];
+  const b = { hit, normal: [-face[0], -face[1], -face[2]], id: world.getBlock(...hit) };
+  return placeBlock(b, id, look, by);
 }
 
 function pickBlock() {
@@ -1445,6 +1466,8 @@ connectGame({
     return h ? { x: h.hit[0], y: h.hit[1], z: h.hit[2], id: h.id, normal: [...h.normal] } : null;
   },
   wearTool: (n) => { for (let i = 0; i < n; i++) useTool(); },
+  heldTool: () => heldTool(),
+  placeAs,
   // A mod's own achievement (api.achievements): earned only in Survival, as the game's are.
   grantAchievement: (id) => {
     if (player.mode !== 'survival' || !tracker.grant(id)) return false;

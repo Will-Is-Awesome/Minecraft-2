@@ -175,3 +175,69 @@ test('damage with a cause armor reduces (1.4)', async () => {
   assert.deepEqual(calls, [[4, null, 'mob'], [3], [0, null, 'fall']]);
   assert.throws(() => api.player.damage(4, { cause: 'magic' }), /^Error: dmg14: player\.damage: cause must be mob, fall, lava or cactus$/);
 });
+
+// A stand-in world for the write tests: one cell map, a held tool, a log of drops and wear.
+function writeGame(held = null) {
+  const cells = new Map(), log = { drops: [], wear: 0, placed: [] };
+  const k = (x, y, z) => `${x},${y},${z}`;
+  return {
+    log, cells,
+    game: fakeGame({
+      player: { mode: 'survival', survival: true },
+      world: { sea: 192, seed: 1, getBlock: (x, y, z) => cells.get(k(x, y, z)) ?? 0, setBlock: (x, y, z, id) => { if ((cells.get(k(x, y, z)) ?? 0) === id) return false; cells.set(k(x, y, z), id); return true; } },
+      entities: { spawnParticles() {}, spawnItem: (id, n) => log.drops.push([id, n]) },
+      sound() {},
+      heldTool: () => held,
+      wearTool: (n) => { log.wear += n; },
+      placeAs: (...a) => { log.placed.push(a); return true; },
+    }),
+  };
+}
+
+test('breaking with the held tool (1.4)', async () => {
+  const r = await loadMod('brk14', withApi('brk14', `api.blocks.register('hard', { texture: '#123456', tool: 'pickaxe', tier: 3, drops: 'brk14:hard' });`), NEW);
+  assert.equal(r.ok, true, r.error);
+  const api = globalThis.__api.brk14, hard = api.id('brk14:hard');
+  let w = writeGame({ type: 'pickaxe', tier: 1 });
+  w.cells.set('0,5,0', hard);
+  assert.equal(api.world.breakBlock(0, 5, 0, { tool: 'held' }), true);
+  assert.deepEqual(w.log.drops, []);
+  assert.equal(w.log.wear, 1);
+  w = writeGame({ type: 'pickaxe', tier: 3 });
+  w.cells.set('0,5,0', hard);
+  api.world.breakBlock(0, 5, 0, { tool: 'held' });
+  assert.deepEqual(w.log.drops, [[hard, 1]]);
+  w = writeGame(null);
+  w.cells.set('0,5,0', hard);
+  api.world.breakBlock(0, 5, 0);
+  assert.deepEqual(w.log.drops, [[hard, 1]], 'without tool: held the drops are as before');
+  assert.equal(w.log.wear, 0);
+  assert.throws(() => api.world.breakBlock(0, 5, 0, { tool: 'any' }), /brk14: world\.breakBlock: tool must be 'held'/);
+});
+
+test('script changes send events with by, to 1.4 mods only (1.4)', async () => {
+  globalThis.__ev = [];
+  const listen = (id) => withApi(id, `for (const e of ['blockBroken', 'blockPlaced']) api.events.on(e, (p) => globalThis.__ev.push(['${id}', e, p.id, p.by]));`);
+  assert.equal((await loadMod('sc_old', listen('sc_old'), OLD)).ok, true);
+  assert.equal((await loadMod('sc_new', listen('sc_new'), NEW)).ok, true);
+  const w = writeGame();
+  const api = globalThis.__api.sc_new;
+  w.cells.set('1,1,1', B.DIRT);
+  api.world.setBlock(1, 1, 1, 'STONE', { events: true });
+  api.world.setBlock(1, 1, 1, 'GLASS');
+  api.world.breakBlock(1, 1, 1, { events: true, drops: false });
+  assert.deepEqual(globalThis.__ev, [
+    ['sc_new', 'blockBroken', B.DIRT, 'sc_new'], ['sc_new', 'blockPlaced', B.STONE, 'sc_new'], ['sc_new', 'blockBroken', B.GLASS, 'sc_new'],
+  ]);
+});
+
+test('placeBlock hands the face and look to the game (1.4)', async () => {
+  const r = await loadMod('plc14', withApi('plc14'), NEW);
+  assert.equal(r.ok, true, r.error);
+  const api = globalThis.__api.plc14, w = writeGame();
+  assert.equal(api.world.placeBlock(3, 4, 5, 'STONE'), true);
+  assert.equal(api.world.placeBlock(3.7, 4, 5, 'STONE', { face: 'east', facing: 'w' }), true);
+  assert.deepEqual(w.log.placed, [['plc14', B.STONE, 3, 4, 5, [0, -1, 0], [0, 0, -1]], ['plc14', B.STONE, 3, 4, 5, [1, 0, 0], [-1, 0, 0]]]);
+  assert.throws(() => api.world.placeBlock(0, 0, 0, 'STONE', { face: 'side' }), /face must be down, up, north, south, east or west/);
+  assert.throws(() => api.world.placeBlock(0, 0, 0, 'STONE', { facing: 'x' }), /facing must be n, e, s or w/);
+});

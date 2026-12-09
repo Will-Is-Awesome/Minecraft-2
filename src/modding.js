@@ -6,7 +6,7 @@
 //   - entrypoints.main:    an ES module exporting `default` or `init`, called with the API
 // Full documentation: the Minecraft-2-Modding-Support repository (docs/api.md).
 import { B, BLOCKS, FLOW_BASE, defineBlock, refreshBlockTables, isBlockId, MOD_HIGH_BLOCK_IDS, VANILLA_TILES } from './blocks.js';
-import { I, ITEMS, CREATIVE_ITEMS, isKnownItem, itemDef, stackLimit, pickItem } from './items.js';
+import { I, ITEMS, CREATIVE_ITEMS, isKnownItem, itemDef, stackLimit, pickItem, canHarvest } from './items.js';
 import { RECIPES, SMELTS, FUELS, shaped, smeltResult, fuelTime } from './recipes.js';
 import { EXTRA_ORES, GEN_HOOKS } from './world.js';
 import { BIOME_KEYS, BIOME_NAMES, BIOMES, UNDER_NAMES } from './biomes.js';
@@ -44,6 +44,10 @@ const FORMS = {
   pillar: [['', { axis: 'y' }], ['~x', { axis: 'x' }], ['~z', { axis: 'z' }]],
 };
 const ARMOR_SLOTS = ['helmet', 'chestplate', 'leggings', 'boots'];
+// api.world.placeBlock (1.4): the side of the cell a block rests against, towards that block; and
+// the way the placer looks for each facing (n is -z, as shapes.js facingFromLook reads it).
+const FACE_VECS = { down: [0, -1, 0], up: [0, 1, 0], north: [0, 0, -1], south: [0, 0, 1], east: [1, 0, 0], west: [-1, 0, 0] };
+const LOOK_VECS = { n: [0, 0, -1], s: [0, 0, 1], e: [1, 0, 0], w: [-1, 0, 0] };
 // A mod crop's stages grow as the game's crops do (farming.js).
 const growCrop = (world, x, y, z, rnd) => tickCrop(world, x, y, z, rnd);
 const SOUNDS = ['stone', 'dirt', 'grass', 'sand', 'wood', 'glass', 'snow'];
@@ -690,18 +694,56 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       getBlock: (x, y, z) => need().world.getBlock(fl(x), fl(y), fl(z)),
       /** Whether the chunk holding x, z is loaded (getBlock returns air for unloaded chunks). */
       isLoaded(x, z) { const c = need().world.getChunk(fl(x) >> 4, fl(z) >> 4); return !!c && c.state >= 2; },
-      /** Set a block (saved with the world). Returns true if it changed. */
-      setBlock: (x, y, z, ref) => need().world.setBlock(fl(x), fl(y), fl(z), resolve(ref)),
-      /** Break a block like the player would: particles, sound and (optionally) its drops. */
-      breakBlock(x, y, z, { drops = true } = {}) {
+      /**
+       * Set a block (saved with the world). Returns true if it changed. 1.4: { events: true } sends
+       * blockBroken for the block it replaces and blockPlaced for the new one, with `by` this mod's id,
+       * to mods written for 1.4 or later.
+       */
+      setBlock(x, y, z, ref, { events = false } = {}) {
+        const g = need(), id = resolve(ref);
+        x = fl(x); y = fl(y); z = fl(z);
+        const old = events ? g.world.getBlock(x, y, z) : 0;
+        if (!g.world.setBlock(x, y, z, id)) return false;
+        if (events) {
+          if (old) emit('blockBroken', { x, y, z, id: old, by: mod.id }, { scripted: true });
+          if (id) emit('blockPlaced', { x, y, z, id, by: mod.id }, { scripted: true });
+        }
+        return true;
+      },
+      /**
+       * Break a block like the player would: particles, sound and (optionally) its drops. 1.4:
+       * { tool: 'held' } drops only what the held tool harvests and wears it as the player's breaking
+       * does; { events: true } sends blockBroken (with `by`) as setBlock does.
+       */
+      breakBlock(x, y, z, { drops = true, tool, events = false } = {}) {
+        if (tool !== undefined && tool !== 'held') fail('world.breakBlock', "tool must be 'held'");
         const g = need();
         x = fl(x); y = fl(y); z = fl(z);
         const id = g.world.getBlock(x, y, z);
         if (!id || BLOCKS[id].hardness < 0 || !g.world.setBlock(x, y, z, B.AIR)) return false;
+        const def = BLOCKS[id];
+        if (events) emit('blockBroken', { x, y, z, id, by: mod.id }, { scripted: true });
         g.entities.spawnParticles(id, x, y, z, 8);
-        g.sound('break', { mat: BLOCKS[id].sound, pos: [x + 0.5, y + 0.5, z + 0.5] });
-        if (drops) for (const [did, n] of blockDrops(id)) g.entities.spawnItem(did, n, x + 0.5, y + 0.3, z + 0.5);
+        g.sound('break', { mat: def.sound, pos: [x + 0.5, y + 0.5, z + 0.5] });
+        const harvests = tool !== 'held' || canHarvest(def, g.heldTool());
+        if (drops && harvests) for (const [did, n] of blockDrops(id)) g.entities.spawnItem(did, n, x + 0.5, y + 0.3, z + 0.5);
+        if (tool === 'held' && g.player.survival && def.hardness > 0) g.wearTool(1);
         return true;
+      },
+      /**
+       * Place an item's block in cell x, y, z as the player would (1.4): the form it takes (slab half,
+       * stairs and front facing, pillar axis), and the same refusals (a cell that is not free, a plant
+       * off its ground, a crop off farmland, a block in the player's or a mob's way). `face` is the
+       * side of the cell it rests against: 'down' (default: on the block below), 'up', 'north',
+       * 'south', 'east' or 'west'. `facing` is the way a player placing it would look: 'n', 'e',
+       * 's' or 'w' (default 'n'). Takes nothing from the inventory. Sends blockPlaced (with `by`).
+       */
+      placeBlock(x, y, z, ref, { face = 'down', facing = 'n' } = {}) {
+        const f = FACE_VECS[face];
+        if (!f) fail('world.placeBlock', 'face must be down, up, north, south, east or west');
+        const look = LOOK_VECS[facing];
+        if (!look) fail('world.placeBlock', 'facing must be n, e, s or w');
+        return need().placeAs(mod.id, resolve(ref), fl(x), fl(y), fl(z), f, look) === true;
       },
       /** Drop an item stack into the world. */
       dropItem: (x, y, z, ref, count = 1) => need().entities.spawnItem(resolve(ref), count | 0, x, y, z),
@@ -851,6 +893,10 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
        * reached the cursor or the inventory, and 'bucketFilled'
        * ({ x, y, z, id, item }: a bucket scooped the source at x, y, z; id is the fluid's block, item
        * the filled bucket). Scooping never sends blockBroken. All are sent in any game mode.
+       * 1.4: blockBroken and blockPlaced carry `by` (null for the player, else the id of the mod whose
+       * script placed or broke it with events: those reach only mods written for 1.4 or later);
+       * useItem has `defaultPrevented`; and 'armorChanged' ({ helmet, chestplate, leggings, boots },
+       * as api.player.armor()) is sent when the pieces worn change.
        */
       on(event, fn) {
         alive('events', false);
