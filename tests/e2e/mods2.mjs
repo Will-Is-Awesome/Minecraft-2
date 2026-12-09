@@ -1571,7 +1571,7 @@ if (want('runic_arcana')) {
     check('runic_arcana: no problems after the section', noProblems(g), problems(g).join('; '));
   });
 
-  // With Verdant Wilds the wand plants its flowers on grass, spending a shard for each try that did.
+  // With Verdant Wilds the wand plants its flowers too on grass, spending a shard for each try that did.
   if (want('verdant_wilds')) {
     await withMods(['runic_arcana', 'verdant_wilds'], async (g, ids) => {
       const page = g.page;
@@ -1591,8 +1591,10 @@ if (want('runic_arcana')) {
       }
       const all = r[r.length - 1].above;
       const spentRight = r.every((t, i) => t.shards === (t.above.length > (i ? r[i - 1].above.length : 0) ? 2 : 3));
-      check('runic_arcana: with Verdant Wilds the growth wand plants only Verdant flowers on grass, one shard for each try that planted',
-        all.length > 0 && all.every((b) => flowers.includes(b)) && spentRight, J(r));
+      // 2.1.1: the game's own flowers as well.
+      const gameFlowers = ['FLOWER_RED', 'FLOWER_YELLOW', 'FLOWER_BLUE', 'FLOWER_WHITE', 'FLOWER_VIOLET', 'FLOWER_ORANGE', 'FLOWER_PINK', 'FLOWER_CYAN'].map((k) => ids[k]);
+      check('runic_arcana: with Verdant Wilds the growth wand plants Verdant\'s and the game\'s flowers on grass (nothing else, some Verdant), one shard for each try that planted',
+        all.length > 0 && all.every((b) => flowers.includes(b) || gameFlowers.includes(b)) && all.some((b) => flowers.includes(b)) && spentRight, J(r));
       check('runic_arcana: no problems with Verdant Wilds', noProblems(g), problems(g).join('; '));
     });
   }
