@@ -21,7 +21,7 @@ import { Weather, precipitationMesh } from './weather.js';
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { FACES } from './mesher.js';
-import { emit as emitModEvent, emitSoon as emitModEventSoon, loadedMods, connectGame } from './modding.js';
+import { emit as emitModEvent, emitSoon as emitModEventSoon, loadedMods, connectGame, armorOf } from './modding.js';
 import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 import * as worlds from './worlds.js';
@@ -409,6 +409,16 @@ function saveSoon() {
   queueMicrotask(() => { saveQueued = false; writeSave(); });
 }
 const trackArmor = () => track('armor', inv.armor.map((s) => (s ? s.id : null)));
+// Mods hear armorChanged (mod API 1.4, any game mode) when the pieces worn change: put on, taken off,
+// broken, lost on death. Checked every frame once the world is ready; wear alone is not a change.
+let wornKey = null;
+function noteArmor() {
+  const key = inv.armor.map((s) => (s ? s.id : '')).join();
+  if (wornKey === null) { wornKey = key; return; }
+  if (key === wornKey) return;
+  wornKey = key;
+  emitModEvent('armorChanged', armorOf(inv.armor));
+}
 // The crop key a broken block was harvested as: a field crop's last stage (one with a ripe drop).
 const RIPE_CROPS = new Set(CROPS.filter((c) => c.ripe).map((c) => c.key));
 const harvestKey = (def) => (def.crop && def.crop.next === null && RIPE_CROPS.has(def.crop.key) ? def.crop.key : null);
@@ -1277,6 +1287,7 @@ function frame(now) {
   if (fpsAcc > 0.5) { fps = Math.round(fpsFrames / fpsAcc); fpsAcc = 0; fpsFrames = 0; }
 
   if (state === 'playing') emitModEvent('tick', { dt });
+  if (ready) noteArmor();
   const allLoaded = updateChunks(state === 'playing' ? 5 : 14);
   if (!ready) {
     const c = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);

@@ -162,3 +162,16 @@ test('worn armor (1.4)', async () => {
     helmet: null, chestplate: { id: 70000, count: 1, durability: 50 }, leggings: null, boots: { id: 70001, count: 1, durability: null },
   });
 });
+
+test('damage with a cause armor reduces (1.4)', async () => {
+  const r = await loadMod('dmg14', withApi('dmg14'), NEW);
+  assert.equal(r.ok, true, r.error);
+  const calls = [];
+  fakeGame({ player: { mode: 'survival', damage: (...a) => calls.push(a) } });
+  const api = globalThis.__api.dmg14;
+  api.player.damage(4, { cause: 'mob' });
+  api.player.damage(3);
+  api.player.damage(-2, { cause: 'fall' });
+  assert.deepEqual(calls, [[4, null, 'mob'], [3], [0, null, 'fall']]);
+  assert.throws(() => api.player.damage(4, { cause: 'magic' }), /^Error: dmg14: player\.damage: cause must be mob, fall, lava or cactus$/);
+});

@@ -15,6 +15,7 @@ import { blockDrops } from './blocks.js';
 import { EXTRA_TILES, TILE, MAX_TILE } from './textures.js';
 import { modTier, CROPS } from './content.js';
 import { FACINGS } from './shapes.js';
+import { REDUCED } from './armor.js';
 import { tickCrop } from './farming.js';
 import { modStoreKey } from './worlds.js';
 import { removeModAchievements, registerAchievement, achievementById, UNDER_KEYS } from './achievements.js';
@@ -741,7 +742,16 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       },
       heal(n) { const p = need().player; p.health = Math.min(20, p.health + Math.max(0, n)); },
       feed(food, saturation = food * 0.6) { need().player.eat(Math.max(0, food), Math.max(0, saturation)); },
-      damage(n) { need().player.damage(Math.max(0, n)); },
+      /**
+       * Hurt the player. 1.4: { cause } one of 'mob', 'fall', 'lava', 'cactus' lets worn armor reduce
+       * the hit and wear, as for the game's own hits of that kind; without it armor plays no part.
+       */
+      damage(n, opts) {
+        const cause = opts && typeof opts === 'object' ? opts.cause : undefined;
+        if (cause === undefined) { need().player.damage(Math.max(0, n)); return; }
+        if (!REDUCED.has(cause)) fail('player.damage', 'cause must be mob, fall, lava or cactus');
+        need().player.damage(Math.max(0, n), null, cause);
+      },
       /** The selected hotbar stack: { id, count, slot } or null. */
       heldItem() {
         const g = need(), s = g.inv.slots[g.selected()];
