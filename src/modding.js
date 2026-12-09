@@ -6,7 +6,7 @@
 //   - entrypoints.main:    an ES module exporting `default` or `init`, called with the API
 // Full documentation: the Minecraft-2-Modding-Support repository (docs/api.md).
 import { B, BLOCKS, FLOW_BASE, defineBlock, refreshBlockTables, isBlockId, MOD_HIGH_BLOCK_IDS, VANILLA_TILES } from './blocks.js';
-import { I, ITEMS, CREATIVE_ITEMS, isKnownItem, itemDef, stackLimit, pickItem, canHarvest } from './items.js';
+import { I, ITEMS, CREATIVE_ITEMS, isKnownItem, itemDef, stackLimit, pickItem, canHarvest, maxDur } from './items.js';
 import { RECIPES, SMELTS, FUELS, shaped, smeltResult, fuelTime } from './recipes.js';
 import { EXTRA_ORES, GEN_HOOKS } from './world.js';
 import { BIOME_KEYS, BIOME_NAMES, BIOMES, UNDER_NAMES } from './biomes.js';
@@ -763,7 +763,8 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
        * blockBroken for the block it replaces and blockPlaced for the new one, with `by` this mod's id,
        * to mods written for 1.4 or later.
        */
-      setBlock(x, y, z, ref, { events = false } = {}) {
+      setBlock(x, y, z, ref, opts = {}) {
+        const events = !pre14 && !!opts?.events; // 2.5.0 had no options here
         const g = need(), id = resolve(ref);
         x = fl(x); y = fl(y); z = fl(z);
         const old = events ? g.world.getBlock(x, y, z) : 0;
@@ -779,7 +780,10 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
        * { tool: 'held' } drops only what the held tool harvests and wears it as the player's breaking
        * does; { events: true } sends blockBroken (with `by`) as setBlock does.
        */
-      breakBlock(x, y, z, { drops = true, tool, events = false } = {}) {
+      breakBlock(x, y, z, opts = {}) {
+        const drops = opts?.drops === undefined ? true : opts.drops;
+        // tool and events are 1.4: a mod written before it gets 2.5.0's breakBlock, which ignored them.
+        const tool = pre14 ? undefined : opts?.tool, events = !pre14 && !!opts?.events;
         if (tool !== undefined && tool !== 'held') fail('world.breakBlock', "tool must be 'held'");
         const g = need();
         x = fl(x); y = fl(y); z = fl(z);
@@ -829,19 +833,24 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
           return s;
         };
         const changed = () => g.containerChanged?.(x, y, z);
+        // Still the block's own contents? Once it is broken or replaced, nothing goes in or out.
+        const live = () => g.world.dataAt(x, y, z) === d;
         const view = (s) => (s ? { id: s.id, count: s.count, durability: s.dur ?? null } : null);
         return {
-          slots: () => (furnace ? FURNACE_SLOTS.map((s) => view(d[s])) : d.slots.map(view)),
+          slots: () => (!live() ? [] : furnace ? FURNACE_SLOTS.map((s) => view(d[s])) : d.slots.map(view)),
           add(ref, n = 1, slot) {
             const s = slotOf('world.container.add', slot, 'input');
             const id = resolve(ref), max = stackLimit(id);
+            if (!isKnownItem(id)) fail('world.container.add', 'not an item');
             let left = Math.max(0, n | 0);
+            if (!live()) return left;
+            const dur = maxDur(id); // a tool or armor piece starts unworn, as from a crafting table
             const put = (get, set) => {
               const cur = get();
               if (left <= 0 || (cur && (cur.id !== id || cur.dur !== undefined))) return;
               const room = max - (cur ? cur.count : 0), k = Math.min(room, left);
               if (k <= 0) return;
-              set(cur ? { ...cur, count: cur.count + k } : { id, count: k });
+              set(cur ? { ...cur, count: cur.count + k } : { id, count: k, ...(dur !== undefined ? { dur } : {}) });
               left -= k;
             };
             if (furnace) put(() => d[s], (v) => { d[s] = v; });
@@ -856,6 +865,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
             const s = slotOf('world.container.take', slot, 'output');
             const id = resolve(ref);
             let want = Math.max(0, n | 0), got = 0;
+            if (!live()) return 0;
             const from = (get, set) => {
               const cur = get();
               if (want <= 0 || !cur || cur.id !== id) return;
@@ -914,7 +924,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
        * the hit and wear, as for the game's own hits of that kind; without it armor plays no part.
        */
       damage(n, opts) {
-        const cause = opts && typeof opts === 'object' ? opts.cause : undefined;
+        const cause = !pre14 && opts && typeof opts === 'object' ? opts.cause : undefined;
         if (cause === undefined) { need().player.damage(Math.max(0, n)); return; }
         if (!REDUCED.has(cause)) fail('player.damage', 'cause must be mob, fall, lava or cactus');
         need().player.damage(Math.max(0, n), null, cause);

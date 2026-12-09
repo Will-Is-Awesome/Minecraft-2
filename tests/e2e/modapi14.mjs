@@ -147,18 +147,26 @@ try {
   await play();
 
   // ---------- a food that returns its bowl ----------
+  // As mods2.mjs eats: looking at the sky, right button held, waiting in game time (eating takes
+  // 1.4 s of it), not wall-clock time.
   await page.evaluate((ids) => {
     const { inv, player } = window.game;
-    player.hunger = 10;
-    inv.slots[0] = { id: ids.stew, count: 1 };
+    player.hunger = 10; player.saturation = 0; player.pitch = 1.4;
+    inv.slots.fill(null);
+    inv.slots[window.game.ui.game.getSelected()] = { id: ids.stew, count: 1 };
   }, ids);
-  await page.evaluate(() => window.game.inv && (window.game.selectSlot ? window.game.selectSlot(0) : null));
-  await page.keyboard.press('Digit1');
-  await page.mouse.move(480, 300);
-  await page.mouse.down({ button: 'right' });
-  await page.waitForFunction((bowl) => window.game.inv.slots[0]?.id === bowl, ids.BOWL, { timeout: 5000 }).catch(() => {});
-  await page.mouse.up({ button: 'right' });
-  const ate = await page.evaluate(() => ({ slot: window.game.inv.slots[0], hunger: window.game.player.hunger }));
+  await page.dispatchEvent('#game', 'mousedown', { button: 2 });
+  await page.evaluate(`new Promise((done) => {
+    let acc = 0, last = performance.now();
+    const f = (now) => {
+      acc += Math.min(0.05, (now - last) / 1000); last = now;
+      if (window.game.inv.countOf(${ids.stew}) === 0 || acc >= 4) done(); else requestAnimationFrame(f);
+    };
+    requestAnimationFrame(f);
+  })`);
+  await page.evaluate(() => window.dispatchEvent(new MouseEvent('mouseup', { button: 2 })));
+  const ate = await page.evaluate(() => ({ slot: window.game.inv.slots[window.game.ui.game.getSelected()], hunger: window.game.player.hunger }));
+  await page.evaluate(() => { window.game.player.pitch = 0; });
   check('eating Test Stew leaves a Bowl in its slot', ate.slot?.id === ids.BOWL && ate.slot.count === 1 && ate.hunger > 10, JSON.stringify(ate));
 
   // ---------- pillars, placed as the player and by placeBlock ----------
@@ -329,6 +337,17 @@ try {
   });
   check('it sits in the top-right corner', corner.right < 40 && corner.top < 40, JSON.stringify(corner));
   await shot(page, 'modapi14-panel');
+  // A mod that resizes its canvas or writes many lines afterwards still gets the size it asked for.
+  const grown = await page.evaluate(async () => {
+    const p = window.__api14.panel, el = document.querySelector('#mod-panels .mod-panel[data-mod="api14"]');
+    const before = el.getBoundingClientRect();
+    p.canvas.width = 2000; p.canvas.height = 2000; p.text('line\n'.repeat(40) + 'x'.repeat(400));
+    await new Promise((r) => requestAnimationFrame(r));
+    const after = el.getBoundingClientRect();
+    p.canvas.width = 96; p.canvas.height = 64; p.text('API 1.4 <b>panel</b>');
+    return { w0: Math.round(before.width), h0: Math.round(before.height), w: Math.round(after.width), h: Math.round(after.height) };
+  });
+  check('a canvas resized later, or a long text, does not grow the panel', grown.w <= grown.w0 + 1 && grown.h <= grown.h0 + 20, JSON.stringify(grown));
   await page.keyboard.press('F1');
   check('F1 hides it with the HUD', !(await panelShown()));
   await page.keyboard.press('F1');
@@ -394,7 +413,8 @@ try {
 
   // ---------- reopen without api14, then with it: the crate's items and memory come back ----------
   const quit = async () => {
-    await page.evaluate(async () => { await new Promise((r) => setTimeout(r, 0)); document.getElementById('save-quit').click(); });
+    // The click starts a reload, so it is scheduled, not awaited inside the page.
+    await page.evaluate(() => { setTimeout(() => document.getElementById('save-quit').click(), 0); });
     await page.waitForSelector('#t-single:not([disabled])', { timeout: 60000 });
   };
   await quit();

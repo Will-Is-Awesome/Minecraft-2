@@ -46,4 +46,8 @@ test('mod keys (mod API 1.4): stored bindings cleaned, defaults given unless tak
   assert.deepEqual(assignModKeys({}, list, DEFAULT_KEYS), { 'a:map': 'KeyM', 'b:map': '', 'c:bag': '', 'd:none': '' });
   // What the player chose stays, and its key counts as taken.
   assert.deepEqual(assignModKeys({ 'b:map': 'KeyM', 'old:gone': 'KeyK' }, list, DEFAULT_KEYS), { 'b:map': 'KeyM', 'a:map': '', 'c:bag': '', 'd:none': '', 'old:gone': 'KeyK' });
+  // Keys the player can't bind (hotbar digits, Escape, F11), R (sprint) and the right-hand twin of a
+  // bound modifier are never a mod's default.
+  const odd = [{ id: 'e:7', defaultKey: 'Digit7' }, { id: 'e:esc', defaultKey: 'Escape' }, { id: 'e:r', defaultKey: 'KeyR' }, { id: 'e:shift', defaultKey: 'ShiftRight' }, { id: 'e:0', defaultKey: 'Digit0' }];
+  assert.deepEqual(assignModKeys({}, odd, DEFAULT_KEYS), { 'e:7': '', 'e:esc': '', 'e:r': '', 'e:shift': '', 'e:0': 'Digit0' });
 });

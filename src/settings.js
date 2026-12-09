@@ -113,12 +113,17 @@ export function clean(s, value) {
  */
 export function assignModKeys(stored, list, gameKeys) {
   const out = {};
-  const taken = new Set(Object.values(gameKeys).filter(Boolean));
-  for (const k of list) if (typeof stored[k.id] === 'string') { out[k.id] = stored[k.id]; if (stored[k.id]) taken.add(stored[k.id]); }
+  // Right-hand modifiers count as the left ones, as the game reads them (Shift is Shift).
+  const norm = (code) => (/^(Shift|Control|Alt|Meta)Right$/.test(code) ? code.replace(/Right$/, 'Left') : code);
+  const taken = new Set(Object.values(gameKeys).filter(Boolean).map(norm));
+  // R also sprints while no game action has it, so it is never a mod's default either.
+  taken.add('KeyR');
+  const free = (code) => code && bindable(code) && !taken.has(norm(code));
+  for (const k of list) if (typeof stored[k.id] === 'string') { out[k.id] = stored[k.id]; if (stored[k.id]) taken.add(norm(stored[k.id])); }
   for (const k of list) {
     if (k.id in out) continue;
-    out[k.id] = k.defaultKey && !taken.has(k.defaultKey) ? k.defaultKey : '';
-    if (out[k.id]) taken.add(out[k.id]);
+    out[k.id] = free(k.defaultKey) ? k.defaultKey : '';
+    if (out[k.id]) taken.add(norm(out[k.id]));
   }
   return { ...stored, ...out };
 }

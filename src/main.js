@@ -1100,8 +1100,9 @@ function placement(b, id, look = player.look(), exact = false) {
   }
   // A slab onto the inner face of the same kind of slab (the same halves, def.slabs) fills that
   // block, if it has one (def.base): a mod slab whose full block is Stone does not join Stone Slab.
+  // A mod placing exactly (api.world.placeBlock) only ever fills its own cell.
   const hitDef = BLOCKS[b.id];
-  if (def.shape === 'slab' && def.base !== undefined && hitDef.slabs === def.slabs && b.normal[1] === (hitDef.half === 'bottom' ? 1 : -1)) {
+  if (!exact && def.shape === 'slab' && def.base !== undefined && hitDef.slabs === def.slabs && b.normal[1] === (hitDef.half === 'bottom' ? 1 : -1)) {
     return { p: b.hit, id: def.base, def: BLOCKS[def.base], merge: true };
   }
   let p = b.hit.map((v, i) => v + b.normal[i]);
@@ -1312,6 +1313,17 @@ function updateModPanels(info) {
   const panels = $('mod-panels');
   panels.hidden = !(state === 'playing' && !player.dead);
   if (panels.hidden) return;
+  // The bottom stacks never reach the hotbar and bars: each is clipped to the room beside them,
+  // and hidden when there is none.
+  const hud = $('hud').getBoundingClientRect();
+  const ui = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui')) || 1;
+  for (const [corner, room] of [['bottom-left', hud.left - 18], ['bottom-right', innerWidth - hud.right - 18]]) {
+    const el = panels.querySelector(`[data-corner="${corner}"]`);
+    if (!el.childElementCount) continue;
+    const w = Math.floor(room / ui);
+    el.style.maxWidth = `${Math.max(0, w)}px`;
+    el.style.visibility = w < 24 ? 'hidden' : '';
+  }
   const tl = panels.firstElementChild;
   if (!tl.childElementCount) return;
   const over = showDebug ? $('debug') : info.hidden ? null : info;
@@ -1493,8 +1505,12 @@ connectGame({
   panel: (modId, corner, width, height) => {
     const el = document.createElement('div'), canvas = document.createElement('canvas'), line = document.createElement('div');
     el.className = 'mod-panel'; el.dataset.mod = modId;
+    // The canvas is shown at the size asked for even if the mod changes its width or height later
+    // (that only changes its resolution), and the text is one line no wider than the canvas.
     canvas.width = width; canvas.height = height;
+    canvas.style.width = `${width}px`; canvas.style.height = `${height}px`;
     line.className = 'mod-text'; line.style.maxWidth = `${width}px`;
+    el.style.maxWidth = `${width + 10}px`;
     el.append(canvas, line);
     document.querySelector(`#mod-panels [data-corner="${corner}"]`).append(el);
     return { canvas, text: (s) => { line.textContent = String(s ?? ''); }, show: (on) => { el.hidden = !on; } };

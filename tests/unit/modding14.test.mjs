@@ -215,6 +215,20 @@ test('breaking with the held tool (1.4)', async () => {
   assert.throws(() => api.world.breakBlock(0, 5, 0, { tool: 'any' }), /brk14: world\.breakBlock: tool must be 'held'/);
 });
 
+test('a mod written for 1.3 gets 2.5.0\'s setBlock, breakBlock and damage: 1.4 options ignored', async () => {
+  globalThis.__ev13 = [];
+  const r = await loadMod('opt13', withApi('opt13', `api.blocks.register('hard', { texture: '#123456', tool: 'pickaxe', tier: 3 }); for (const e of ['blockBroken', 'blockPlaced']) api.events.on(e, (p) => globalThis.__ev13.push(e));`), OLD);
+  assert.equal(r.ok, true, r.error);
+  const api = globalThis.__api.opt13, hard = api.id('opt13:hard');
+  const w = writeGame({ type: 'pickaxe', tier: 1 });
+  w.cells.set('0,5,0', hard);
+  assert.equal(api.world.breakBlock(0, 5, 0, { tool: 'nonsense', events: true }), true, 'no error for an option 2.5.0 did not have');
+  assert.deepEqual(w.log.drops, [[hard, 1]], 'drops as in 2.5.0');
+  assert.equal(w.log.wear, 0);
+  api.world.setBlock(0, 5, 0, 'STONE', { events: true });
+  assert.deepEqual(globalThis.__ev13, []);
+});
+
 test('script changes send events with by, to 1.4 mods only (1.4)', async () => {
   globalThis.__ev = [];
   const listen = (id) => withApi(id, `for (const e of ['blockBroken', 'blockPlaced']) api.events.on(e, (p) => globalThis.__ev.push(['${id}', e, p.id, p.by]));`);
@@ -374,6 +388,26 @@ test('containers (1.4): a chest and a furnace filled and emptied by a mod', asyn
   assert.equal(f.take('MEAT_COOKED', 5), 2);
   assert.throws(() => f.add('COAL', 1, 'top'), /slot must be 'input', 'fuel' or 'output'/);
   assert.ok(changed.length >= 5);
+});
+
+test('containers (1.4): tools go in unworn, air is refused, a broken block takes nothing', async () => {
+  const r = await loadMod('con14b', withApi('con14b'), NEW);
+  assert.equal(r.ok, true, r.error);
+  const api = globalThis.__api.con14b, w = flat();
+  fakeGame({ world: w });
+  w.setBlock(1, FY, 1, B.CHEST);
+  const chest = api.world.container(1, FY, 1);
+  assert.equal(chest.add('PICK_WOOD', 2), 0);
+  const picks = chest.slots().filter(Boolean);
+  assert.equal(picks.length, 2, 'a tool does not stack');
+  assert.ok(picks.every((s) => s.id === I.PICK_WOOD && s.count === 1 && s.durability > 0), JSON.stringify(picks));
+  assert.throws(() => chest.add('AIR', 1), /con14b: world\.container\.add: not an item/);
+  w.setBlock(1, FY, 1, B.STONE);
+  assert.equal(chest.add('COAL', 5), 5, 'nothing fits once the chest is gone');
+  assert.equal(chest.take('PICK_WOOD', 1), 0);
+  assert.deepEqual(chest.slots(), []);
+  w.setBlock(1, FY, 1, B.CHEST);
+  assert.equal(chest.add('COAL', 5), 5, 'nor in a new chest in its place');
 });
 
 test('a mod\'s storage survives a session without the mod (1.4)', async () => {
