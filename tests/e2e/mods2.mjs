@@ -285,6 +285,17 @@ if (want('deepvein_ores')) {
     await page.evaluate((p) => { document.getElementById('menu').hidden = true; window.game.openBlock(...p); }, T);
     await page.waitForFunction(() => window.game.ui.screen === 'table', null, { timeout: 10000 });
     const before = await page.evaluate(() => window.game.achievements.tracker.has('deepvein_ores:brass_tacks'));
+    // 2.1.1: taking a brass block apart into nine ingots does not earn it.
+    await page.evaluate((ids) => {
+      const { ui } = window.game;
+      ui.tableGrid.cells.fill(null);
+      ui.tableGrid.cells[4] = { id: ids['deepvein_ores:brass_block'], count: 1 };
+      ui.afterChange();
+    }, ids);
+    await page.click('#bs-out .slot', { modifiers: ['Shift'] });
+    await page.waitForTimeout(500);
+    const fromBlock = await page.evaluate(({ id }) => [window.game.inv.countOf(id), window.game.achievements.tracker.has('deepvein_ores:brass_tacks')], { id: D('brass_ingot') });
+    check('deepvein_ores 2.1.1: taking a brass block apart gives 9 ingots and does not earn Brass Tacks', JSON.stringify(fromBlock) === '[9,false]', JSON.stringify(fromBlock));
     await page.evaluate((ids) => {
       const { ui } = window.game;
       [ids.COPPER_INGOT, ids['deepvein_ores:zinc_ingot'], null, ids.COPPER_INGOT, ids['deepvein_ores:zinc_ingot']]
@@ -294,7 +305,7 @@ if (want('deepvein_ores')) {
     await page.click('#bs-out .slot', { modifiers: ['Shift'] });
     const earned = await page.waitForFunction(() => window.game.achievements.tracker.has('deepvein_ores:brass_tacks'), null, { timeout: 10000 }).then(() => true, () => false);
     const got = await page.evaluate((id) => window.game.inv.countOf(id), D('brass_ingot'));
-    check('deepvein_ores: crafting the first brass ingot earns Brass Tacks', !before && earned && got === 4, JSON.stringify({ before, earned, got }));
+    check('deepvein_ores: alloying the first brass ingots earns Brass Tacks', !before && earned && got === 9 + 4, JSON.stringify({ before, earned, got }));
     await page.keyboard.press('KeyE');
     check('deepvein_ores: no problems after the section', noProblems(g), problems(g).join('; '));
   });
@@ -945,6 +956,29 @@ if (want('hearthside_kitchen')) {
     check('hearthside_kitchen: a wild bush stays when a block next to it changes, and breaking it drops a ripe bush\'s berries',
       wild.stays && wild.gone && wildBerries >= rmin && wildBerries <= rmax && wild.drops.every(([i]) => i === H('berries')), J({ wild, rmin, rmax }));
 
+    // 2.1.1: an old wild bush from a 2.0.0 world (the ripe stage on grass) near the player becomes
+    // the wild form within a 2-second step, and then stays when a block next to it changes; a ripe
+    // bush planted on farmland stays a crop.
+    const old = await page.evaluate(async ({ ids, ripeId, wildId }) => {
+      const { emit } = await import('/src/modding.js');
+      const { world, player } = window.game;
+      const p0 = player.pos.map(Math.floor);
+      const q = [p0[0] + 4, p0[1] + 3, p0[2] + 4], f = [q[0] + 3, q[1], q[2]];
+      for (let dx = -1; dx <= 4; dx++) for (let dz = -1; dz <= 1; dz++) { world.setBlock(q[0] + dx, q[1] - 1, q[2] + dz, ids.GRASS); world.setBlock(q[0] + dx, q[1], q[2] + dz, 0); }
+      world.setBlock(f[0], f[1] - 1, f[2], ids.FARMLAND);
+      world.setBlock(...f, ripeId);
+      world.setBlock(...q, ripeId);
+      const placed = world.getBlock(...q) === ripeId;
+      emit('tick', { dt: 2.5 });
+      const turned = world.getBlock(...q);
+      world.setBlock(q[0] - 1, q[1], q[2], ids.STONE); // a neighbour changes
+      world.setBlock(q[0] - 1, q[1], q[2], 0);
+      await new Promise((r) => { let k = 0; const fr = () => (++k >= 10 ? r() : requestAnimationFrame(fr)); requestAnimationFrame(fr); });
+      return { placed, turned: turned === wildId, stays: world.getBlock(...q) === wildId, farm: world.getBlock(...f) === ripeId };
+    }, { ids, ripeId: H(ripeKey), wildId: H('berry_bush~wild') });
+    check('hearthside_kitchen 2.1.1: an old wild bush (ripe stage on grass) near the player becomes the wild form and then stays; a planted ripe bush stays a crop',
+      old.placed && old.turned && old.stays && old.farm, J(old));
+
     // Grids: flour from the game's wheat, each dish from its recipe, the game's bread untouched.
     const name = (r) => ids[r];
     const grids = await page.evaluate(async ({ ids, recipes }) => {
@@ -1506,17 +1540,21 @@ if (want('runic_arcana')) {
     const earned = await page.waitForFunction(() => window.game.achievements.tracker.has('runic_arcana:green_thumb'), null, { timeout: 5000 }).then(() => true, () => false);
     check('runic_arcana: growing a crop with the wand in Survival earns Green Thumb', earnedBefore === false && earned, J({ earnedBefore, earned }));
 
-    // Without Verdant Wilds the wand on grass does nothing: no block changes, no shard, no error.
+    // 2.1.1: without Verdant Wilds the wand on grass plants the game's own flowers, and only those,
+    // taking a shard for a use that planted something (a use can, rarely, plant nothing).
     const p = await page.evaluate(`(${padSrc})(${J(ids)}, ${ids.GRASS}, -6)`);
     const snap = `(p) => { const out = []; const { world } = window.game;
-      for (let i = -3; i <= 3; i++) for (let k = -3; k <= 3; k++) for (let j = -2; j <= 5; j++) out.push(world.getBlock(p[0] + i, p[1] + j, p[2] + k)); return out.join(','); }`;
+      for (let i = -3; i <= 3; i++) for (let k = -3; k <= 3; k++) for (let j = -2; j <= 5; j++) out.push(world.getBlock(p[0] + i, p[1] + j, p[2] + k)); return out; }`;
     const before = await page.evaluate(`(${snap})(${J(p)})`);
     const errorsBefore = g.errors.length;
     const tries = [];
-    for (let i = 0; i < 8; i++) tries.push((await page.evaluate(`(${wandSrc})(${J(p)}, ${R('wand_growth')}, ${L}, 3)`)).shards);
+    for (let i = 0; i < 4; i++) tries.push((await page.evaluate(`(${wandSrc})(${J(p)}, ${R('wand_growth')}, ${L}, 3)`)).shards);
     const afterGrass = await page.evaluate(`(${snap})(${J(p)})`);
-    check('runic_arcana: without Verdant Wilds the growth wand on grass (8 tries) changes no block, takes no shard and throws nothing',
-      before === afterGrass && tries.every((n) => n === 3) && g.errors.length === errorsBefore, J({ tries, errors: g.errors.slice(errorsBefore), same: before === afterGrass }));
+    const gameFlowers = ['FLOWER_RED', 'FLOWER_YELLOW', 'FLOWER_BLUE', 'FLOWER_WHITE', 'FLOWER_VIOLET', 'FLOWER_ORANGE', 'FLOWER_PINK', 'FLOWER_CYAN'].map((k) => ids[k]);
+    const changes = before.map((b, i) => [b, afterGrass[i]]).filter(([b, a]) => b !== a);
+    check('runic_arcana 2.1.1: without Verdant Wilds the growth wand on grass plants the game\'s flowers (only into air, only those), a shard a use, no errors',
+      changes.length > 0 && changes.every(([b, a]) => b === 0 && gameFlowers.includes(a)) && tries.every((n) => n === 2 || n === 3) && tries.some((n) => n === 2) && g.errors.length === errorsBefore,
+      J({ tries, errors: g.errors.slice(errorsBefore), changes: changes.slice(0, 8) }));
 
     // The altar turns Gloom Essence into four shards and earns Gloom to Glow.
     const ap = await page.evaluate(`(${padSrc})(${J(ids)}, ${ids.STONE}, 14)`);
@@ -1617,7 +1655,8 @@ if (want('brassworks')) {
     check('brassworks: gear, generator, drill rig (from the game\'s Bronze Ingot) and harvester craft', wrong.length === 0, wrong.join('; '));
 
     // The harvester, placed through the game's placing code on a stone pad, with ripe Wheat, unripe
-    // Carrot and a ripe berry bush on farmland 2 blocks from it. It works in Survival.
+    // Carrot, a ripe berry bush and a grown Pumpkin on farmland 2 blocks from it, and a Pumpkin
+    // standing on the stone pad (placed by a player, not grown). It works in Survival.
     const p = await page.evaluate(`(${padSrc})(${J(ids)}, ${ids.STONE}, 6)`);
     const H = [p[0], p[1] + 1, p[2]];
     const set = await page.evaluate(({ p, ids }) => {
@@ -1625,7 +1664,8 @@ if (want('brassworks')) {
       player.mode = 'creative';
       const [x, y, z] = p;
       const put = (dx, dz, crop) => { world.setBlock(x + dx, y, z + dz, ids.FARMLAND); world.setBlock(x + dx, y + 1, z + dz, ids[crop]); };
-      put(2, 0, 'WHEAT_CROP_3'); put(-2, 0, 'CARROT_CROP_1'); put(0, 2, 'hearthside_kitchen:berry_bush~3');
+      put(2, 0, 'WHEAT_CROP_3'); put(-2, 0, 'CARROT_CROP_1'); put(0, 2, 'hearthside_kitchen:berry_bush~3'); put(0, -2, 'PUMPKIN');
+      world.setBlock(x + 2, y + 1, z + 2, ids.PUMPKIN);
       player.pos = [x + 0.5, y + 1, z - 1.5];
       const id = ids['brassworks:crop_harvester'];
       const placed = id !== undefined && game.placeBlock({ hit: [x, y, z], normal: [0, 1, 0], id: ids.STONE, point: [x + 0.5, y + 1, z + 0.5] }, id);
@@ -1636,14 +1676,17 @@ if (want('brassworks')) {
     await ticks(2, 2.5); // one harvester step (every 4 s)
     const field = await page.evaluate(({ p }) => {
       const { world } = window.game, [x, y, z] = p;
-      return { wheat: world.getBlock(x + 2, y + 1, z), carrot: world.getBlock(x - 2, y + 1, z), bush: world.getBlock(x, y + 1, z + 2) };
+      return { wheat: world.getBlock(x + 2, y + 1, z), carrot: world.getBlock(x - 2, y + 1, z), bush: world.getBlock(x, y + 1, z + 2),
+        pumpkin: world.getBlock(x, y + 1, z - 2), padPumpkin: world.getBlock(x + 2, y + 1, z + 2) };
     }, { p });
     check('brassworks: the harvester replants ripe game Wheat at its first stage and leaves the unripe Carrot alone',
       set.placed && field.wheat === ids.WHEAT_CROP_0 && field.carrot === ids.CARROT_CROP_1, J({ set, field, want: [ids.WHEAT_CROP_0, ids.CARROT_CROP_1] }));
     check('brassworks: the harvester harvests a ripe Hearthside berry bush and replants it', field.bush === ids['hearthside_kitchen:berry_bush'], J(field));
+    check('brassworks 2.1.1: the harvester picks a Pumpkin grown on farmland and replants the vine; a Pumpkin on stone stays',
+      field.pumpkin === ids.PUMPKIN_VINE_0 && field.padPumpkin === ids.PUMPKIN, J({ field, vine: ids.PUMPKIN_VINE_0, pumpkin: ids.PUMPKIN }));
     const held = await box(H);
-    check('brassworks: what the harvester picks goes into its own slots: wheat and berries, no carrot',
-      !!held && held[ids.WHEAT] >= 1 && !held[ids.CARROT] && held[ids['hearthside_kitchen:berries']] >= 1, J(held));
+    check('brassworks: what the harvester picks goes into its own slots: wheat, berries and the pumpkin, no carrot',
+      !!held && held[ids.WHEAT] >= 1 && !held[ids.CARROT] && held[ids['hearthside_kitchen:berries']] >= 1 && held[ids.PUMPKIN] === 1, J(held));
     const earned = await page.evaluate(() => window.game.achievements.tracker.has('brassworks:clockwork_harvest'));
     check('brassworks: a harvester picking a crop in Survival earns Clockwork Harvest', earnedBefore === false && earned, J({ earnedBefore, earned }));
     // Right-click opens its slots in the game's chest screen; sneak + right-click shows its status instead.
