@@ -78,3 +78,20 @@ test('a mod written for 1.3 gets what 2.5.0 gave it: deep, returns and interacti
   assert.equal(ITEMS[api.id('old14:stew')].returns, undefined);
   assert.equal(EXTRA_ORES.find((o) => o.mod === 'old14').deep, 0);
 });
+
+test('a mod pillar (1.4)', async () => {
+  const r = await loadMod('pil14', withApi('pil14', `api.blocks.register('col', { textures: { top: '#999999', side: '#777777' }, shape: 'pillar' });`), NEW);
+  assert.equal(r.ok, true, r.error);
+  const api = globalThis.__api.pil14, y = api.id('pil14:col'), x = api.id('pil14:col~x'), z = api.id('pil14:col~z');
+  assert.deepEqual([BLOCKS[y].axis, BLOCKS[x].axis, BLOCKS[z].axis], ['y', 'x', 'z']);
+  assert.deepEqual(BLOCKS[x].pillars, { y, x, z });
+  for (const id of [y, x, z]) assert.equal(BLOCKS[id].shape, 'cube');
+  assert.equal(BLOCKS[x].item, y);
+  assert.equal(BLOCKS[z].drop, y);
+  assert.equal(BLOCKS[y].opaque, true);
+});
+
+test('a pillar from a mod written for 1.3 is refused, as in 2.5.0', async () => {
+  const r = await loadMod('pil13', withApi('pil13', `api.blocks.register('p', { texture: '#999998', shape: 'pillar' });`), OLD);
+  assert.equal(r.error, 'pil13: blocks.p.shape: must be cube, cross, slab or stairs');
+});

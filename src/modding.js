@@ -33,11 +33,14 @@ const KEY_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const TOOLS = ['pickaxe', 'axe', 'shovel', 'sword'];
 const ITEM_TOOLS = [...TOOLS, 'hoe']; // an item's tool.type (hoe from 1.3); a block's tool is one of TOOLS
 const SHAPES = ['cube', 'cross', 'slab', 'stairs'];
+const SHAPES_14 = [...SHAPES, 'pillar']; // pillar from 1.4
 // The blocks a slab or stairs registers (1.3): [name suffix, fields]. The first is the one
 // returned, in the creative palette and dropped by the others.
 const FORMS = {
   slab: [['', { half: 'bottom' }], ['~top', { half: 'top' }]],
   stairs: FACINGS.map((f, i) => [i ? `~${f}` : '', { facing: f }]),
+  // A pillar (1.4) stands upright, or lies along x or z: the top texture on its two ends.
+  pillar: [['', { axis: 'y' }], ['~x', { axis: 'x' }], ['~z', { axis: 'z' }]],
 };
 const ARMOR_SLOTS = ['helmet', 'chestplate', 'leggings', 'boots'];
 // A mod crop's stages grow as the game's crops do (farming.js).
@@ -344,21 +347,25 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
     blocks: {
       /**
        * Register a block. Returns its numeric id.
-       * def: { name, texture | textures: { all, top, side, bottom }, shape: 'cube'|'cross'|'slab'|'stairs',
+       * def: { name, texture | textures: { all, top, side, bottom }, shape: 'cube'|'cross'|'slab'|'stairs'|'pillar',
        *        hardness, tool, tier, light (0-15), transparent, solid, gravity, sound,
        *        drops: null | ref | [[ref, count], ...], creative (default true), full (slab only) }
        * A slab (1.3) also registers "<key>~top", stairs "<key>~e", "~s" and "~w"; the id returned is
        * the bottom slab's or the north stairs'. `full` names the cube two halves make.
+       * A pillar (1.4, shape 'pillar') also registers "<key>~x" and "<key>~z", lying along x and z;
+       * placing it lies it along the axis of the face clicked. `interactive` (1.4) marks a block with
+       * a use of its own (blocks.info says so).
        */
       register(key, def = {}) {
         alive('blocks', false);
         const full = qualify(key);
         defAt(`blocks.${key}`, def);
         const shape = def.shape || 'cube';
-        if (!SHAPES.includes(shape)) fail(`blocks.${key}.shape`, `must be ${SHAPES.slice(0, -1).join(', ')} or ${SHAPES.at(-1)}`);
+        const shapes = pre14 ? SHAPES : SHAPES_14;
+        if (!shapes.includes(shape)) fail(`blocks.${key}.shape`, `must be ${shapes.slice(0, -1).join(', ')} or ${shapes.at(-1)}`);
         const forms = FORMS[shape] || [['', {}]];
         for (const [sfx] of forms) if (names.has(full + sfx)) throw new Error(`${full + sfx} is already registered`);
-        const part = forms.length > 1;
+        const part = shape === 'slab' || shape === 'stairs';
         if (part && def.transparent) fail(`blocks.${key}.transparent`, 'slabs and stairs cannot be transparent');
         // Before 1.3 neither key meant anything, so an old mod's stray `full` is ignored as it was.
         const fullRef = shape === 'slab' || !old ? def.full : undefined;
@@ -374,7 +381,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         const cross = shape === 'cross';
         const transparent = cross || !!def.transparent;
         const common = {
-          shape,
+          shape: shape === 'pillar' ? 'cube' : shape, // a pillar is drawn, lit and collides as a cube
           opaque: !transparent && !part, // a slab or stairs is drawn as a shape (its faces still hide neighbours)
           cutout: transparent && !cross,
           solid: part || (def.solid ?? !cross),
@@ -401,6 +408,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         const blocks = ids.map((id) => BLOCKS[id]);
         if (shape === 'slab') { const slabs = { bottom: ids[0], top: ids[1] }; for (const b of blocks) b.slabs = slabs; }
         if (shape === 'stairs') { const stairs = Object.fromEntries(FACINGS.map((f, i) => [f, ids[i]])); for (const b of blocks) b.stairs = stairs; }
+        if (shape === 'pillar') { const pillars = { y: ids[0], x: ids[1], z: ids[2] }; for (const b of blocks) b.pillars = pillars; }
         if (def.drops === null) for (const b of blocks) b.drop = null;
         else if (def.drops !== undefined) {
           // Resolved once this mod's init has finished, so drops can name items it registers later.

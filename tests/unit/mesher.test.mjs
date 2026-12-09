@@ -617,3 +617,27 @@ test('a stone cube behind a ladder or under a closed trapdoor keeps its face', a
     assert.ok(Math.abs(area - 2 * (1 + 2 * thick)) < 1e-9, `area ${area}`);
   }
 });
+
+test('a pillar lying along x (mod API 1.4): its ends on the x faces, the side grain along x', () => {
+  // The crafting table has three different tiles; drawn here as if it were a pillar along x.
+  const id = B.CRAFTING_TABLE, d = { ...defs, axis: new Uint8Array(defs.axis) };
+  d.axis[id] = 1;
+  const { P, L } = box();
+  P[pi(7, 7, 7)] = id;
+  const m = buildSectionMesh(P, L, 0, 0, 0, d);
+  const f = facesOf(m.solid);
+  assert.equal(f.length, 6);
+  const tileOf = (face) => {
+    const u = Math.min(...face.vs.map((v) => v[3])), v = Math.min(...face.vs.map((v) => v[4]));
+    return Math.round(u * ATLAS_TILES - 0.4) + Math.round(v * ATLAS_TILES - 0.4) * ATLAS_TILES;
+  };
+  for (const face of f) {
+    if (face.axis === 0) {
+      assert.equal(tileOf(face), face.plane > 7 ? defs.top[id] : defs.bottom[id], `x face at ${face.plane}`);
+      continue;
+    }
+    assert.equal(tileOf(face), defs.side[id], `face across axis ${face.axis}`);
+    // Grain along x: corners at the same x have the same v.
+    for (const a of face.vs) for (const b of face.vs) if (a[0] === b[0]) assert.ok(Math.abs(a[4] - b[4]) < 1e-9, `axis ${face.axis}: v differs at one x`);
+  }
+});

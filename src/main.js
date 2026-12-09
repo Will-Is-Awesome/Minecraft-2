@@ -1099,6 +1099,10 @@ function placement(b, id) {
     const [lx, , lz] = player.look();
     placeId = def.stairs[facingFromLook(lx, lz)];
     def = BLOCKS[placeId];
+  } else if (def.pillars) {
+    // A mod pillar (1.4) lies along the axis of the face clicked.
+    placeId = def.pillars[b.normal[0] ? 'x' : b.normal[2] ? 'z' : 'y'];
+    def = BLOCKS[placeId];
   } else if (def.facings) {
     // A furnace or chest: its front towards the player (the opposite way to stairs).
     const [lx, , lz] = player.look();
