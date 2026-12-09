@@ -19,7 +19,7 @@ export const FACINGS = ['n', 'e', 's', 'w'];
 // ---------- thin panels ----------
 /**
  * Shapes that are thin panels: never opaque, solid (they stop bodies), let light through
- * (lightOp 0), cover no side (COVER 0: nothing attaches to them) and never hide a neighbour's
+ * (lightOp 0) except a closed door or trapdoor (lightOp 15, from 2.5.2), cover no side (COVER 0: nothing attaches to them) and never hide a neighbour's
  * face (the mesher's hides 0). Their boxes are always axis-aligned, so collision, the ray cast,
  * the outline and the mesh agree.
  */

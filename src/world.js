@@ -3,7 +3,7 @@
 import { Noise, hash3 } from './noise.js';
 import {
   B, BLOCKS, SOLID, REPLACEABLE, isWater, waterLevel, flowId, isLava, lavaLevel, lavaFlowId, solidFace, faceOf, isFluid, hangsFrom,
-  SAPLING_BLOCKS,
+  SAPLING_BLOCKS, LIGHT_OP, BOXES,
 } from './blocks.js';
 import { doorStands, otherHalf, isOtherHalf } from './doors.js';
 import { isFarmland } from './farming.js'; // also sets the farmland and crop blocks' onRandomTick
@@ -175,6 +175,24 @@ export class World {
     if (!c) return { sky: 15, block: 0 };
     const l = c.lights.get(idx(x & 15, y, z & 15));
     return { sky: l >> 4, block: l & 15 };
+  }
+
+  /**
+   * The light to draw something in this cell with (dropped items, creatures, particles): its own,
+   * or for a shaped block that blocks light (a slab, stairs, a closed door or trapdoor), whose
+   * cell is dark, the brightest of the six cells beside it, as the mesher lights its faces.
+   */
+  shownLight(x, y, z) {
+    const own = this.getLight(x, y, z);
+    const id = this.getBlock(x, y, z);
+    if (LIGHT_OP[id] < 15 || !BOXES[id]) return own;
+    let sky = 0, block = 0;
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+      const l = this.getLight(x + dx, y + dy, z + dz);
+      if (l.sky > sky) sky = l.sky;
+      if (l.block > block) block = l.block;
+    }
+    return { sky, block };
   }
 
   // A cell changed: rebuild its section, and the sections and chunks whose

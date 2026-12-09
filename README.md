@@ -70,6 +70,8 @@ Older mods load unchanged, with their old meanings. A mod written before 1.3, or
 
 Three fixes from the snapshot 6 review: J opens Achievements from the pause menu's main panel too, an earned date that is out of range is left out instead of showing "Invalid Date", and the installation's record is written after the world has saved, so a world whose save failed never sees its own achievement as "earned elsewhere". One more fix: the recipe book used to put item names into the page as markup, so a mod item named with an image tag and a script could run that script. Mod names (of mods, blocks, items and achievements) are now always shown as text. Worlds from snapshots 1 to 6 open.
 
+Game 2.5.2 is a fix update with nothing new: closed doors and closed trapdoors now block light, so a shut room is dark and a closed roof hatch shades the room below (open ones, and ladders, still let light through), and a dropped item lying on a slab or a closed trapdoor is drawn with the light around it instead of black.
+
 ## Mods
 
 Since 2.2.0 the desktop game loads mods (mod API **1.0**). Mods can add blocks (with PNG or colour textures, light, tools and drops), items (food and tools), crafting recipes and ore veins. They can do this with a JSON file, with JavaScript, or both. Scripted mods also get events (`ready`, `tick`, `blockBroken`, `blockPlaced`). Mod blocks and items keep stable ids per installation, so saves survive mod changes.

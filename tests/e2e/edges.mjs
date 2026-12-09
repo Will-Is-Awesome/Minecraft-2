@@ -48,7 +48,11 @@ try {
     const calls = [];
     const orig = renderer.setSectionMesh.bind(renderer);
     // Only rebuilds count: chunks still loading in the distance build their first meshes meanwhile.
-    renderer.setSectionMesh = (c, sy, mesh) => { if (c.meshed) calls.push(`${c.cx},${c.cz},${sy}`); return orig(c, sy, mesh); };
+    // And only rebuilds near the corner (the four chunks and a ring of one around them, two
+    // sections either side): on a slow machine, a chunk loading further out still rebuilds the
+    // already meshed chunks beside it, which says nothing about this block.
+    const near = (c, sy) => c.cx >= cx - 2 && c.cx <= cx + 1 && c.cz >= cz - 2 && c.cz <= cz + 1 && sy >= k - 3 && sy <= k + 2;
+    renderer.setSectionMesh = (c, sy, mesh) => { if (c.meshed && near(c, sy)) calls.push(`${c.cx},${c.cz},${sy}`); return orig(c, sy, mesh); };
 
     out.placed = world.setBlock(x, y, z, B.STONE);
     out.clean1 = await waitClean(chunks);

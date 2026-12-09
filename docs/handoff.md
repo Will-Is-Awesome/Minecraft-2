@@ -49,8 +49,8 @@ How they connect:
 | Game, before that | 2.5.0 | Mod API 1.3. All seven sections of the 2.5 design. Same game files as 2.5.0-snapshot.7. |
 | Game, previous release | 2.4.0 | Mod API 1.2. Its worlds do not open in 2.5 and stay playable in 2.4. |
 | Launcher | 0.7.0 | Released. Matches mod versions to the game version. |
-| Mods | 1.0.0 (game 2.4.0), 2.0.0 (game `>=2.5.0-snapshot.7`, API `^1.3.0`), 2.1.0 (game `>=2.5.1`, API `^1.4.0`) | 1.0.0 and 2.0.0 published. 2.1.0 (12 mods; the other 4 stay 2.0.0) is built and tested; it reaches players when the owner merges its `repository/` change |
-| Haven Unbound pack | 1.0.0, 2.0.0 and 2.1.0 | 2.1.0 (game 2.5.1) goes out with the 2.1.0 mods |
+| Mods | 1.0.0 (game 2.4.0), 2.0.0 (game `>=2.5.0-snapshot.7`, API `^1.3.0`), 2.1.0 (game `>=2.5.1`, API `^1.4.0`) | All published. 2.1.0 is 12 mods; the other 4 stay 2.0.0 |
+| Haven Unbound pack | 1.0.0, 2.0.0 and 2.1.0 | All published. 2.1.0 serves game 2.5.1 and newer |
 
 Game 2.5 was designed in one document (`docs/superpowers/specs/2026-12-05-blockhaven-2.5-design.md`)
 and built in seven sections, one snapshot each: engine, world generation, blocks/items/ores,
