@@ -414,3 +414,28 @@ test('a HUD panel (1.4): checked, one per mod', async () => {
   assert.equal(typeof p.text, 'function');
   assert.throws(() => api.ui.panel({ corner: 'top-left', width: 64, height: 64 }), /pan14: ui\.panel: a mod has one panel/);
 });
+
+import { MOD_KEYS, pressModKey } from '../../src/modding.js';
+
+test('mod keys (1.4): registered while loading, checked, a failing one disabled', async () => {
+  const r = await loadMod('key14', withApi('key14', `
+    api.keys.register('Toggle map', 'KeyM', () => { globalThis.__pressed = (globalThis.__pressed || 0) + 1; });
+    api.keys.register('Broken', '', () => { throw new Error('boom'); });`), NEW);
+  assert.equal(r.ok, true, r.error);
+  const mine = MOD_KEYS.filter((k) => k.modId === 'key14');
+  assert.deepEqual(mine.map((k) => [k.id, k.label, k.defaultKey]), [['key14:Toggle map', 'Toggle map', 'KeyM'], ['key14:Broken', 'Broken', '']]);
+  pressModKey(mine[0]); pressModKey(mine[0]);
+  assert.equal(globalThis.__pressed, 2);
+  const err = console.error; console.error = () => {};
+  try { pressModKey(mine[1]); pressModKey(mine[1]); } finally { console.error = err; }
+  assert.equal(mine[1].dead, true);
+  const api = globalThis.__api.key14;
+  assert.throws(() => api.keys.register('Late', 'KeyL', () => {}), /key14: keys: register while the mod loads/);
+  for (const [args, msg] of [[['', 'KeyM', () => {}], /name must be 1 to 40 characters/], [['x', 5, () => {}], /defaultKey must be/], [['x', 'KeyX', 1], /fn must be a function/]]) {
+    const bad = await loadMod(`key14_${msg.source.length}`, withApi(`key14_${msg.source.length}`, `api.keys.register(${args.map((a) => (typeof a === 'function' ? '() => {}' : JSON.stringify(a))).join(', ')});`), NEW);
+    assert.match(bad.error, msg);
+  }
+  const fail = await loadMod('key14f', withApi('key14f', `api.keys.register('k', 'KeyK', () => {}); throw new Error('later');`), NEW);
+  assert.equal(fail.ok, false);
+  assert.equal(MOD_KEYS.some((k) => k.modId === 'key14f'), false, 'a mod that fails leaves no key');
+});

@@ -47,6 +47,9 @@ const ARMOR_SLOTS = ['helmet', 'chestplate', 'leggings', 'boots'];
 const FURNACE_SLOTS = ['input', 'fuel', 'output']; // api.world.container (1.4)
 const PANEL_CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-right']; // api.ui.panel (1.4)
 const panelMods = new Set(); // mods that have their HUD panel
+/** Mods' keys (api.keys.register, 1.4), in load order: { id: '<mod>:<name>', label, defaultKey, fn, modId }. */
+export const MOD_KEYS = [];
+const KEYS_PER_MOD = 16;
 const MEMORY_MAX = 4096; // characters of JSON a block's memory may hold (1.4)
 // A block with a front (1.4: a storage block with a front texture): north first, as stairs.
 const FACING_FORMS = FACINGS.map((f, i) => [i ? `~${f}` : '', { facing: f }]);
@@ -985,6 +988,28 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       };
     })(),
 
+    /**
+     * Keys (1.4). register(name, defaultKey, fn), while the mod loads: a key listed in Settings >
+     * Controls under Mods as `name` (1-40 characters), which the player can rebind. defaultKey is a
+     * KeyboardEvent.code ('KeyM') or '' for none; a default the game or an earlier mod already uses
+     * starts not bound. fn() is called on each press while playing (not in a screen or the menu).
+     */
+    keys: {
+      register(name, defaultKey, fn) {
+        alive('keys', true);
+        if (typeof name !== 'string' || !name.trim() || name.length > 40) fail('keys.register', 'name must be 1 to 40 characters');
+        if (typeof defaultKey !== 'string' || defaultKey.length > 32) fail('keys.register', "defaultKey must be a key code like 'KeyM', or ''");
+        if (typeof fn !== 'function') fail('keys.register', 'fn must be a function');
+        const id = `${mod.id}:${name.trim()}`;
+        const mine = MOD_KEYS.filter((k) => k.modId === mod.id);
+        if (mine.some((k) => k.id === id)) fail('keys.register', `"${name.trim()}" is already registered`);
+        if (mine.length >= KEYS_PER_MOD) fail('keys.register', `a mod has at most ${KEYS_PER_MOD} keys`);
+        const entry = { id, label: name.trim(), defaultKey, fn, modId: mod.id };
+        MOD_KEYS.push(entry);
+        onRollback(() => { const i = MOD_KEYS.indexOf(entry); if (i >= 0) MOD_KEYS.splice(i, 1); });
+      },
+    },
+
     /** The biomes (1.3): surface keys as api.world.biome() gives them, and the underground ones. */
     biomes: {
       keys: BIOME_LIST,
@@ -1159,6 +1184,15 @@ export function emit(event, payload, { scripted = false } = {}) {
 // Sent by emitSoon, in order, once the click or step that queued them has finished.
 const soon = [];
 function flushSoon() { for (const [event, payload] of soon.splice(0)) emit(event, payload); }
+/** A mod key was pressed while playing (main.js): its fn runs; one that throws is reported and disabled. */
+export function pressModKey(entry) {
+  if (entry.dead) return;
+  try { entry.fn(); } catch (e) {
+    entry.dead = true;
+    console.error(`[${entry.modId}] key "${entry.label}" failed and was disabled:`, e);
+  }
+}
+
 /**
  * Send an event once the current click or step has finished (a microtask later), each queued
  * event once and in order. The game sends `craft` and `smelt` this way: a take is reported after

@@ -21,8 +21,8 @@ import { Weather, precipitationMesh } from './weather.js';
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { FACES } from './mesher.js';
-import { emit as emitModEvent, emitSoon as emitModEventSoon, loadedMods, connectGame, armorOf } from './modding.js';
-import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS } from './settings.js';
+import { emit as emitModEvent, emitSoon as emitModEventSoon, loadedMods, connectGame, armorOf, MOD_KEYS, pressModKey } from './modding.js';
+import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS, assignModKeys } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 import * as worlds from './worlds.js';
 import { normalizeGen, genLabel } from './gensettings.js';
@@ -53,6 +53,11 @@ renderer.setAtlas(atlas);
 // See settings.js for the list; applySetting (below) puts each one into effect.
 const settings = loadSettings();
 const saveSettings = () => storeSettings(settings);
+// Mods' keys (mod API 1.4): a key seen for the first time gets its default unless that is taken.
+if (MOD_KEYS.length) {
+  settings.modKeys = assignModKeys(settings.modKeys, MOD_KEYS, settings.keys);
+  saveSettings();
+}
 
 // ---------- Saved worlds ----------
 // See worlds.js. The page plays one world; switching worlds reloads it with another.
@@ -634,6 +639,7 @@ const settingsScreen = buildSettingsScreen($('settings-screen'), {
   settings,
   live: liveSettings,
   renderCustom: (key, el) => { if (key === 'world') renderWorldSettings(el); },
+  modKeys: () => MOD_KEYS,
   onChange: (key) => { applySetting(key); saveSettings(); },
 });
 onFullscreenChange(() => { if (!$('settings-panel').hidden) settingsScreen.refresh(); });
@@ -749,6 +755,8 @@ window.addEventListener('keydown', (e) => {
   if (bound(e.code, 'fly') && !e.repeat && player.mode === 'creative') player.fly = !player.fly;
   if (bound(e.code, 'debug')) { showDebug = !showDebug; $('debug').hidden = !showDebug; }
   if (bound(e.code, 'hideHud') && !e.repeat) document.body.classList.toggle('hud-hidden');
+  // Mods' keys (mod API 1.4), once per press.
+  if (!e.repeat) for (const k of MOD_KEYS) if (settings.modKeys[k.id] && sameKey(e.code, settings.modKeys[k.id])) { e.preventDefault(); pressModKey(k); }
   if (e.code.startsWith('Digit')) {
     const n = Number(e.code.slice(5));
     if (n >= 1 && n <= 9) selectSlot(n - 1);
