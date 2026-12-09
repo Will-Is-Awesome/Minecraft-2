@@ -1468,6 +1468,8 @@ connectGame({
   wearTool: (n) => { for (let i = 0; i < n; i++) useTool(); },
   heldTool: () => heldTool(),
   placeAs,
+  // What a chest or furnace holds was changed by a mod (api.world.container): redraw its screen if open.
+  containerChanged: (x, y, z) => { if (ui.open && ui.open.pos.join() === `${x},${y},${z}`) ui.renderBlockScreen(); },
   // A mod's own achievement (api.achievements): earned only in Survival, as the game's are.
   grantAchievement: (id) => {
     if (player.mode !== 'survival' || !tracker.grant(id)) return false;

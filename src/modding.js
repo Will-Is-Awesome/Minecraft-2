@@ -44,6 +44,12 @@ const FORMS = {
   pillar: [['', { axis: 'y' }], ['~x', { axis: 'x' }], ['~z', { axis: 'z' }]],
 };
 const ARMOR_SLOTS = ['helmet', 'chestplate', 'leggings', 'boots'];
+const FURNACE_SLOTS = ['input', 'fuel', 'output']; // api.world.container (1.4)
+const MEMORY_MAX = 4096; // characters of JSON a block's memory may hold (1.4)
+// A block with a front (1.4: a storage block with a front texture): north first, as stairs.
+const FACING_FORMS = FACINGS.map((f, i) => [i ? `~${f}` : '', { facing: f }]);
+// A mod furnace (1.4): the four facings unlit, then lit ("<key>~lit", "~lit_e", ...).
+const FURNACE_FORMS = [...FACING_FORMS, ...FACINGS.map((f, i) => [i ? `~lit_${f}` : '~lit', { facing: f, lit: true }])];
 // api.world.placeBlock (1.4): the side of the cell a block rests against, towards that block; and
 // the way the placer looks for each facing (n is -z, as shapes.js facingFromLook reads it).
 const FACE_VECS = { down: [0, -1, 0], up: [0, 1, 0], north: [0, 0, -1], south: [0, 0, 1], east: [1, 0, 0], west: [-1, 0, 0] };
@@ -368,7 +374,13 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         const shape = def.shape || 'cube';
         const shapes = pre14 ? SHAPES : SHAPES_14;
         if (!shapes.includes(shape)) fail(`blocks.${key}.shape`, `must be ${shapes.slice(0, -1).join(', ')} or ${shapes.at(-1)}`);
-        const forms = FORMS[shape] || [['', {}]];
+        // 1.4: a furnace (four facings, each lit and unlit) or a storage block (the chest's screen;
+        // four facings when it has a front texture). 2.5.0 ignored both keys.
+        const furnace = !pre14 && !!def.furnace, storage = !pre14 && !!def.storage;
+        if (furnace && (storage || shape !== 'cube')) fail(`blocks.${key}.furnace`, 'cannot be combined with storage or a shape other than cube');
+        if (storage && shape !== 'cube') fail(`blocks.${key}.storage`, 'cannot be combined with a shape other than cube');
+        const fronted = furnace || (storage && !!(def.textures && def.textures.front));
+        const forms = furnace ? FURNACE_FORMS : fronted ? FACING_FORMS : FORMS[shape] || [['', {}]];
         for (const [sfx] of forms) if (names.has(full + sfx)) throw new Error(`${full + sfx} is already registered`);
         const part = shape === 'slab' || shape === 'stairs';
         if (part && def.transparent) fail(`blocks.${key}.transparent`, 'slabs and stairs cannot be transparent');
@@ -401,19 +413,38 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
           sound: SOUNDS.includes(def.sound) ? def.sound : cross ? 'grass' : 'stone',
           mod: mod.id,
           ...(!pre14 && def.interactive ? { interactive: true } : {}),
+          ...(furnace ? { use: 'furnace', data: 'furnace', interactive: true } : {}),
+          ...(storage ? { use: 'chest', data: 'chest', interactive: true } : {}),
+          ...(fronted ? { front: texture(tx.front || tx.side || all, full) } : {}),
         };
+        const frontLit = furnace ? texture(tx.frontLit || tx.front || tx.side || all, full) : 0;
         const ids = [];
         for (const [sfx, fields] of forms) {
           const id = allocate('blocks', full + sfx, BLOCK_IDS, blockTaken);
           const later = ids.length ? { drop: ids[0], item: ids[0], creative: false } : {};
-          BLOCKS[id] = defineBlock(String(def.name || key), top, side, bottom, { ...common, ...fields, ...later, key: full + sfx });
+          const lit = fields.lit ? { front: frontLit, emit: Math.max(13, common.emit) } : {};
+          BLOCKS[id] = defineBlock(String(def.name || key), top, side, bottom, { ...common, ...fields, ...later, ...lit, key: full + sfx });
           names.set(full + sfx, id);
           ids.push(id);
         }
         const blocks = ids.map((id) => BLOCKS[id]);
+        for (const b of blocks) b.family = ids[0]; // one block in its forms: a mod's memory for it stays across them (1.4)
         if (shape === 'slab') { const slabs = { bottom: ids[0], top: ids[1] }; for (const b of blocks) b.slabs = slabs; }
         if (shape === 'stairs') { const stairs = Object.fromEntries(FACINGS.map((f, i) => [f, ids[i]])); for (const b of blocks) b.stairs = stairs; }
         if (shape === 'pillar') { const pillars = { y: ids[0], x: ids[1], z: ids[2] }; for (const b of blocks) b.pillars = pillars; }
+        if (fronted) {
+          // Placed with the front towards the player (main.js placement reads `facings`), as the
+          // game's Furnace and Chest; a furnace's lit and unlit forms each know the other (litFurnace).
+          const unlit = Object.fromEntries(FACINGS.map((f, i) => [f, ids[i]]));
+          for (let i = 0; i < 4; i++) Object.assign(blocks[i], { facings: unlit, base: ids[0] });
+          if (furnace) {
+            const litF = Object.fromEntries(FACINGS.map((f, i) => [f, ids[4 + i]]));
+            for (let i = 0; i < 4; i++) {
+              Object.assign(blocks[4 + i], { facings: litF, base: ids[0], litPair: ids[i] });
+              blocks[i].litPair = ids[4 + i];
+            }
+          }
+        }
         if (def.drops === null) for (const b of blocks) b.drop = null;
         else if (def.drops !== undefined) {
           // Resolved once this mod's init has finished, so drops can name items it registers later.
@@ -432,6 +463,34 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         }
         if (def.creative !== false) CREATIVE_ITEMS.push(ids[0]);
         return ids[0];
+      },
+      /**
+       * A mod's memory for one of its blocks (1.4): { get(), set(value) }. The value is anything JSON
+       * can hold, up to 4096 characters as JSON, saved with the world. It stays while the block turns
+       * between its own forms (facings, lit and unlit, pillar axes) and is gone once the block is
+       * broken or replaced. set(null) forgets it. Needs the block there and its chunk loaded.
+       */
+      memory(x, y, z) {
+        const at = [fl(x), fl(y), fl(z)];
+        const check = () => {
+          const w = need().world;
+          if (!(w.getChunk(at[0] >> 4, at[2] >> 4)?.state >= 2)) fail('blocks.memory', 'chunk not loaded');
+          if (BLOCKS[w.getBlock(...at)].mod !== mod.id) fail('blocks.memory', 'not a block of this mod');
+          return w;
+        };
+        check();
+        return {
+          get() { const d = check().memoryAt(...at, false); return d && d.mem !== undefined ? structuredClone(d.mem) : null; },
+          set(value) {
+            const w = check();
+            if (value === null || value === undefined) { const d = w.memoryAt(...at, false); if (d) { delete d.mem; if (d.type === 'memory') w.data.remove(...at); } return; }
+            let json;
+            try { json = JSON.stringify(value); } catch { json = undefined; }
+            if (json === undefined) fail('blocks.memory', 'value must be something JSON can hold');
+            if (json.length > MEMORY_MAX) fail('blocks.memory', `value larger than ${MEMORY_MAX} characters`);
+            w.memoryAt(...at, true).mem = JSON.parse(json);
+          },
+        };
       },
       /** What a block drops when mined (1.1): [[id, count], ...]. Random drops are rolled each call. */
       drops: (ref) => blockDrops(resolve(ref)).map(([id, n]) => [id, n]),
@@ -744,6 +803,67 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         const look = LOOK_VECS[facing];
         if (!look) fail('world.placeBlock', 'facing must be n, e, s or w');
         return need().placeAs(mod.id, resolve(ref), fl(x), fl(y), fl(z), f, look) === true;
+      },
+      /**
+       * The items in a chest, furnace or mod storage or furnace block (1.4), or null for any other
+       * block or an unloaded chunk: { slots(), add(ref, n, slot), take(ref, n, slot) }. slots() gives
+       * copies ({ id, count, durability } or null): a chest's 27, a furnace's input, fuel and output.
+       * add returns how many did not fit, take how many it took. On a furnace `slot` is 'input',
+       * 'fuel' or 'output' (add fills the input and take empties the output unless told); a chest
+       * takes no slot.
+       */
+      container(x, y, z) {
+        x = fl(x); y = fl(y); z = fl(z);
+        const g = need(), d = g.world.dataAt(x, y, z);
+        if (!d || d.type === 'memory') return null;
+        const furnace = d.type === 'furnace';
+        const slotOf = (where, slot, dflt) => {
+          if (!furnace) { if (slot !== undefined) fail(where, 'a chest has no named slots'); return null; }
+          const s = slot ?? dflt;
+          if (!FURNACE_SLOTS.includes(s)) fail(where, "slot must be 'input', 'fuel' or 'output'");
+          return s;
+        };
+        const changed = () => g.containerChanged?.(x, y, z);
+        const view = (s) => (s ? { id: s.id, count: s.count, durability: s.dur ?? null } : null);
+        return {
+          slots: () => (furnace ? FURNACE_SLOTS.map((s) => view(d[s])) : d.slots.map(view)),
+          add(ref, n = 1, slot) {
+            const s = slotOf('world.container.add', slot, 'input');
+            const id = resolve(ref), max = stackLimit(id);
+            let left = Math.max(0, n | 0);
+            const put = (get, set) => {
+              const cur = get();
+              if (left <= 0 || (cur && (cur.id !== id || cur.dur !== undefined))) return;
+              const room = max - (cur ? cur.count : 0), k = Math.min(room, left);
+              if (k <= 0) return;
+              set(cur ? { ...cur, count: cur.count + k } : { id, count: k });
+              left -= k;
+            };
+            if (furnace) put(() => d[s], (v) => { d[s] = v; });
+            else {
+              for (let i = 0; i < d.slots.length; i++) if (d.slots[i]) put(() => d.slots[i], (v) => { d.slots[i] = v; });
+              for (let i = 0; i < d.slots.length; i++) if (!d.slots[i]) put(() => d.slots[i], (v) => { d.slots[i] = v; });
+            }
+            changed();
+            return left;
+          },
+          take(ref, n = 1, slot) {
+            const s = slotOf('world.container.take', slot, 'output');
+            const id = resolve(ref);
+            let want = Math.max(0, n | 0), got = 0;
+            const from = (get, set) => {
+              const cur = get();
+              if (want <= 0 || !cur || cur.id !== id) return;
+              const k = Math.min(cur.count, want);
+              set(cur.count - k > 0 ? { ...cur, count: cur.count - k } : null);
+              want -= k; got += k;
+            };
+            if (furnace) from(() => d[s], (v) => { d[s] = v; });
+            else for (let i = d.slots.length - 1; i >= 0; i--) from(() => d.slots[i], (v) => { d.slots[i] = v; });
+            changed();
+            return got;
+          },
+        };
       },
       /** Drop an item stack into the world. */
       dropItem: (x, y, z, ref, count = 1) => need().entities.spawnItem(resolve(ref), count | 0, x, y, z),

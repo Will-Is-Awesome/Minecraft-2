@@ -102,10 +102,14 @@ export class World {
     for (const k in mods) this.mods.set(k, new Map(mods[k]));
     // Contents of furnaces and chests. A saved entry is kept only where the saved edits put a
     // block with that kind of data (every block holding data is recorded as an edit: see dataAt).
+    // A block of a mod not loaded this session keeps its entry as saved, for when the mod is back
+    // (mod API 1.4); 'memory' is kept for any mod block.
     this.data = new BlockData(tiles, (x, y, z, type) => {
       if (y < 0 || y >= WH) return false;
       const id = this.mods.get((x >> 4) + ',' + (z >> 4))?.get(idx(x & 15, y, z & 15));
-      return BLOCKS[id]?.data === type;
+      if (id === undefined) return false;
+      if (id !== B.AIR && BLOCKS[id] === BLOCKS[B.AIR]) return 'raw';
+      return type === 'memory' ? !!BLOCKS[id]?.mod : BLOCKS[id]?.data === type;
     });
     this.onDataRemoved = null; // (x,y,z,stacks): a furnace or chest went; hand back what it held
     this.light = new LightEngine(this);
@@ -230,6 +234,14 @@ export class World {
       this.markDirty(c, lx, y, lz);
     } finally { this.editing = false; }
     this.scheduleAround(x, y, z);
+    this.data.forgetKept(x, y, z);
+    // A mod's memory for a block (mod API 1.4) stays only while it changes between its own forms
+    // (facings, lit and unlit, pillar axes: one `family`).
+    const held = this.data.get(x, y, z);
+    if (held && held.mem !== undefined && (BLOCKS[old].family ?? old) !== (BLOCKS[id].family ?? id)) {
+      if (held.type === 'memory') this.data.remove(x, y, z);
+      else delete held.mem;
+    }
     // A furnace or chest replaced by anything but its own kind (another facing, lit or unlit)
     // hands back its contents.
     const had = BLOCKS[old].data;
@@ -251,11 +263,33 @@ export class World {
     const id = c.blocks.get(i);
     const type = BLOCKS[id].data;
     if (!type) return undefined;
+    this.recordEdit(c, i, id);
+    return this.data.ensure(x, y, z, type);
+  }
+
+  // The entry that can hold a mod's memory for the block at a position (mod API 1.4): its furnace or
+  // chest data, else a 'memory' entry, made when `create`; undefined for unloaded chunks and for
+  // anything but a mod's block.
+  memoryAt(x, y, z, create) {
+    if (y < 0 || y >= WH) return undefined;
+    const c = this.chunks.get(ckey(x >> 4, z >> 4));
+    if (!c || c.state < LIT) return undefined;
+    const i = idx(x & 15, y, z & 15);
+    const id = c.blocks.get(i);
+    if (!BLOCKS[id].mod) return undefined;
+    if (BLOCKS[id].data) return this.dataAt(x, y, z);
+    const d = this.data.get(x, y, z);
+    if (d || !create) return d;
+    this.recordEdit(c, i, id);
+    return this.data.ensure(x, y, z, 'memory');
+  }
+
+  // A cell holding data is recorded as an edit, so generation never writes over it and the save keeps it.
+  recordEdit(c, i, id) {
     const mk = c.cx + ',' + c.cz;
     let m = this.mods.get(mk);
     if (!m) { m = new Map(); this.mods.set(mk, m); }
     m.set(i, id);
-    return this.data.ensure(x, y, z, type);
   }
 
   // Steps the furnaces in loaded chunks (every frame the game is not paused).

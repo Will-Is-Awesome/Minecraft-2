@@ -447,7 +447,9 @@ export class UI {
     const o = this.open;
     if (!o) return;
     const { kind, data } = o;
-    $('bs-title').textContent = SCREEN_TITLES[kind];
+    // A mod's furnace or storage block (mod API 1.4) shows its own name.
+    const b = o.pos ? BLOCKS[this.game.world.getBlock(...o.pos)] : null;
+    $('bs-title').textContent = b && b.mod && b.use === kind ? b.name : SCREEN_TITLES[kind];
     $('bs-panel').classList.toggle('wide', kind === 'table');
     $('bs-panel').classList.toggle('narrow', kind !== 'table');
     $('bs-table').hidden = kind !== 'table';

@@ -241,3 +241,163 @@ test('placeBlock hands the face and look to the game (1.4)', async () => {
   assert.throws(() => api.world.placeBlock(0, 0, 0, 'STONE', { face: 'side' }), /face must be down, up, north, south, east or west/);
   assert.throws(() => api.world.placeBlock(0, 0, 0, 'STONE', { facing: 'x' }), /facing must be n, e, s or w/);
 });
+
+import { World, LIT } from '../../src/world.js';
+import { litFurnace } from '../../src/blocks.js';
+
+const FY = 193; // flat world: grass at 192
+function flat() {
+  const w = new World(5, {}, { type: 'flat' });
+  w.ensure(0, 0, LIT);
+  w.waterTimer = w.lavaTimer = w.fallTimer = 0;
+  return w;
+}
+
+test('a mod furnace (1.4)', async () => {
+  const r = await loadMod('fur14', withApi('fur14', `api.blocks.register('oven', { textures: { all: '#555555', front: '#777777', frontLit: '#ffaa00' }, furnace: true });`), NEW);
+  assert.equal(r.ok, true, r.error);
+  const api = globalThis.__api.fur14, id = (k) => api.id(`fur14:${k}`);
+  const n = id('oven'), e = id('oven~e'), litN = id('oven~lit'), litE = id('oven~lit_e');
+  for (const k of ['oven~s', 'oven~w', 'oven~lit_s', 'oven~lit_w']) assert.ok(id(k));
+  assert.equal(BLOCKS[n].use, 'furnace');
+  assert.equal(BLOCKS[n].data, 'furnace');
+  assert.deepEqual(BLOCKS[n].facings, { n, e, s: id('oven~s'), w: id('oven~w') });
+  assert.equal(BLOCKS[e].facing, 'e');
+  assert.equal(BLOCKS[litE].drop, n);
+  assert.equal(BLOCKS[litE].item, n);
+  assert.equal(BLOCKS[litE].emit, 13);
+  assert.notEqual(BLOCKS[litE].front, BLOCKS[e].front);
+  assert.equal(litFurnace(n, true), litN);
+  assert.equal(litFurnace(litE, false), e);
+  assert.equal(litFurnace(e, false), e);
+  fakeGame({ tileColor: () => null });
+  assert.equal(api.blocks.info('fur14:oven~lit_e').interactive, true);
+  // It smelts in the world: lit while burning, unlit after, contents kept across the swap.
+  const w = flat();
+  w.setBlock(8, FY, 8, e);
+  const f = w.dataAt(8, FY, 8);
+  assert.equal(f.type, 'furnace');
+  f.input = { id: I.MEAT_RAW, count: 1 };
+  f.fuel = { id: I.COAL, count: 1 };
+  w.tickFurnaces(0.5);
+  assert.equal(w.getBlock(8, FY, 8), litE);
+  for (let i = 0; i < 20; i++) w.tickFurnaces(0.5);
+  assert.deepEqual(f.output, { id: I.MEAT_COOKED, count: 1 });
+  assert.equal(w.data.get(8, FY, 8), f);
+});
+
+test('a mod storage block (1.4)', async () => {
+  const r = await loadMod('sto14', withApi('sto14', `
+    api.blocks.register('crate', { texture: '#886644', storage: true });
+    api.blocks.register('cabinet', { textures: { all: '#886645', front: '#aa8866' }, storage: true });`), NEW);
+  assert.equal(r.ok, true, r.error);
+  const api = globalThis.__api.sto14, crate = api.id('sto14:crate'), cab = api.id('sto14:cabinet');
+  assert.equal(BLOCKS[crate].use, 'chest');
+  assert.equal(BLOCKS[crate].data, 'chest');
+  assert.equal(BLOCKS[crate].facings, undefined);
+  assert.equal(BLOCKS[cab].facings.w, api.id('sto14:cabinet~w'));
+  const w = flat(), dropped = [];
+  w.onDataRemoved = (x, y, z, stacks) => dropped.push(...stacks);
+  w.setBlock(3, FY, 3, crate);
+  w.dataAt(3, FY, 3).slots[5] = { id: I.COAL, count: 7 };
+  w.setBlock(3, FY, 3, B.AIR);
+  assert.deepEqual(dropped, [{ id: I.COAL, count: 7 }]);
+});
+
+test('furnace and storage: refusals, and ignored for a mod written for 1.3', async () => {
+  const both = await loadMod('fs14', withApi('fs14', `api.blocks.register('x', { texture: '#111111', furnace: true, storage: true });`), NEW);
+  assert.equal(both.error, 'fs14: blocks.x.furnace: cannot be combined with storage or a shape other than cube');
+  const slab = await loadMod('fs14b', withApi('fs14b', `api.blocks.register('x', { texture: '#111112', storage: true, shape: 'slab' });`), NEW);
+  assert.equal(slab.error, 'fs14b: blocks.x.storage: cannot be combined with a shape other than cube');
+  const old = await loadMod('fs13', withApi('fs13', `api.blocks.register('oven', { texture: '#111113', furnace: true }); api.blocks.register('crate', { texture: '#111114', storage: true });`), OLD);
+  assert.equal(old.ok, true, old.error);
+  const api = globalThis.__api.fs13;
+  for (const k of ['oven', 'crate']) { const b = BLOCKS[api.id(`fs13:${k}`)]; assert.equal(b.use, undefined); assert.equal(b.data, undefined); }
+  assert.throws(() => api.id('fs13:oven~lit'), /Unknown/);
+});
+
+test('block memory (1.4): kept across its own forms, gone otherwise, saved and loaded', async () => {
+  const r = await loadMod('mem14', withApi('mem14', `
+    api.blocks.register('oven', { textures: { all: '#565656', front: '#787878' }, furnace: true });
+    api.blocks.register('stone', { texture: '#565657' });`), NEW);
+  assert.equal(r.ok, true, r.error);
+  const api = globalThis.__api.mem14, oven = api.id('mem14:oven'), stone = api.id('mem14:stone');
+  const w = flat();
+  fakeGame({ world: w });
+  w.setBlock(2, FY, 2, oven);
+  const m = api.blocks.memory(2, FY, 2);
+  assert.equal(m.get(), null);
+  m.set({ uses: 3, owner: 'me' });
+  assert.deepEqual(m.get(), { uses: 3, owner: 'me' });
+  w.setBlock(2, FY, 2, api.id('mem14:oven~lit_e'));
+  assert.deepEqual(api.blocks.memory(2, FY, 2).get(), { uses: 3, owner: 'me' }, 'kept when the furnace lights and turns');
+  // Saved with the world and loaded back.
+  const saved = JSON.parse(JSON.stringify(w.data.serialize()));
+  assert.deepEqual(saved[`2,${FY},2`].mem, { uses: 3, owner: 'me' });
+  // A plain mod block holds memory in a 'memory' entry.
+  w.setBlock(4, FY, 4, stone);
+  api.blocks.memory(4, FY, 4).set([1, 2, 3]);
+  assert.deepEqual(w.data.serialize()[`4,${FY},4`], { type: 'memory', mem: [1, 2, 3] });
+  w.setBlock(4, FY, 4, oven);
+  assert.equal(api.blocks.memory(4, FY, 4).get(), null, 'gone when it becomes another block of the same mod');
+  w.setBlock(2, FY, 2, B.AIR);
+  w.setBlock(2, FY, 2, oven);
+  assert.equal(api.blocks.memory(2, FY, 2).get(), null, 'gone once broken');
+  assert.throws(() => api.blocks.memory(2, FY, 3), /mem14: blocks\.memory: not a block of this mod/);
+  assert.throws(() => api.blocks.memory(2, FY, 2).set('x'.repeat(5000)), /value larger than 4096 characters/);
+  api.blocks.memory(2, FY, 2).set(7);
+  api.blocks.memory(2, FY, 2).set(null);
+  assert.equal(api.blocks.memory(2, FY, 2).get(), null);
+});
+
+test('containers (1.4): a chest and a furnace filled and emptied by a mod', async () => {
+  const r = await loadMod('con14', withApi('con14'), NEW);
+  assert.equal(r.ok, true, r.error);
+  const api = globalThis.__api.con14, w = flat(), changed = [];
+  fakeGame({ world: w, containerChanged: (...p) => changed.push(p) });
+  w.setBlock(1, FY, 1, B.CHEST);
+  w.setBlock(2, FY, 1, B.FURNACE);
+  assert.equal(api.world.container(3, FY, 1), null);
+  const chest = api.world.container(1, FY, 1);
+  assert.equal(chest.add('COAL', 70), 0);
+  assert.deepEqual(chest.slots().filter(Boolean), [{ id: I.COAL, count: 64, durability: null }, { id: I.COAL, count: 6, durability: null }]);
+  assert.equal(chest.take('COAL', 10), 10);
+  assert.equal(chest.slots().filter(Boolean).reduce((a, s) => a + s.count, 0), 60);
+  assert.equal(chest.add('COAL', 27 * 64), 27 * 64 - (27 * 64 - 60));
+  assert.throws(() => chest.add('COAL', 1, 'input'), /a chest has no named slots/);
+  const f = api.world.container(2, FY, 1);
+  assert.equal(f.add('MEAT_RAW', 3), 0);
+  assert.equal(f.add('COAL', 2, 'fuel'), 0);
+  assert.deepEqual(f.slots(), [{ id: I.MEAT_RAW, count: 3, durability: null }, { id: I.COAL, count: 2, durability: null }, null]);
+  assert.equal(f.take('MEAT_COOKED', 1), 0);
+  w.dataAt(2, FY, 1).output = { id: I.MEAT_COOKED, count: 2 };
+  assert.equal(f.take('MEAT_COOKED', 5), 2);
+  assert.throws(() => f.add('COAL', 1, 'top'), /slot must be 'input', 'fuel' or 'output'/);
+  assert.ok(changed.length >= 5);
+});
+
+test('a mod\'s storage survives a session without the mod (1.4)', async () => {
+  const r = await loadMod('away14', withApi('away14', `api.blocks.register('crate', { texture: '#886646', storage: true });`), NEW);
+  assert.equal(r.ok, true, r.error);
+  const api = globalThis.__api.away14, crate = api.id('away14:crate');
+  const w = flat();
+  fakeGame({ world: w });
+  w.setBlock(6, FY, 6, crate);
+  w.dataAt(6, FY, 6).slots[0] = { id: I.COAL, count: 9 };
+  api.blocks.memory(6, FY, 6).set({ n: 1 });
+  const mods = Object.fromEntries([...w.mods].map(([k, m]) => [k, [...m]]));
+  const tiles = JSON.parse(JSON.stringify(w.data.serialize()));
+  // Without the mod: its block id is not registered. Saved again untouched.
+  const def = BLOCKS[crate];
+  BLOCKS[crate] = BLOCKS[B.AIR];
+  try {
+    const w2 = new World(5, mods, { type: 'flat' }, tiles);
+    assert.equal(w2.data.get(6, FY, 6), undefined);
+    assert.deepEqual(JSON.parse(JSON.stringify(w2.data.serialize())), tiles);
+    var tiles2 = JSON.parse(JSON.stringify(w2.data.serialize()));
+  } finally { BLOCKS[crate] = def; }
+  // With the mod back: the items and the memory are there.
+  const w3 = new World(5, mods, { type: 'flat' }, tiles2);
+  assert.deepEqual(w3.data.get(6, FY, 6).slots[0], { id: I.COAL, count: 9 });
+  assert.deepEqual(w3.data.get(6, FY, 6).mem, { n: 1 });
+});

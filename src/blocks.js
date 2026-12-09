@@ -509,7 +509,10 @@ for (const f of FACINGS) { FURNACE_FACING.set(BLOCKS[B.FURNACE].facings[f], f); 
 /** The furnace with the same facing as furnace id, lit or not (any other id is returned as it is). */
 export function litFurnace(id, lit) {
   const f = FURNACE_FACING.get(id);
-  return f === undefined ? id : BLOCKS[lit ? B.FURNACE_LIT : B.FURNACE].facings[f];
+  if (f !== undefined) return BLOCKS[lit ? B.FURNACE_LIT : B.FURNACE].facings[f];
+  // A mod furnace (mod API 1.4): each form knows its other half, lit or unlit, with the same facing.
+  const b = BLOCKS[id];
+  return b && b.litPair !== undefined && !!b.lit !== lit ? b.litPair : id;
 }
 
 // ---------- farming (section 5) ----------
