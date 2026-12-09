@@ -6,14 +6,14 @@
 //   - entrypoints.main:    an ES module exporting `default` or `init`, called with the API
 // Full documentation: the Minecraft-2-Modding-Support repository (docs/api.md).
 import { B, BLOCKS, FLOW_BASE, defineBlock, refreshBlockTables, isBlockId, MOD_HIGH_BLOCK_IDS, VANILLA_TILES } from './blocks.js';
-import { I, ITEMS, CREATIVE_ITEMS, isKnownItem, itemDef, stackLimit } from './items.js';
-import { RECIPES, SMELTS, FUELS, shaped, smeltResult } from './recipes.js';
+import { I, ITEMS, CREATIVE_ITEMS, isKnownItem, itemDef, stackLimit, pickItem } from './items.js';
+import { RECIPES, SMELTS, FUELS, shaped, smeltResult, fuelTime } from './recipes.js';
 import { EXTRA_ORES, GEN_HOOKS } from './world.js';
 import { BIOME_KEYS, BIOME_NAMES, BIOMES, UNDER_NAMES } from './biomes.js';
 import { WH } from './consts.js';
 import { blockDrops } from './blocks.js';
 import { EXTRA_TILES, TILE, MAX_TILE } from './textures.js';
-import { modTier } from './content.js';
+import { modTier, CROPS } from './content.js';
 import { FACINGS } from './shapes.js';
 import { tickCrop } from './farming.js';
 import { modStoreKey } from './worlds.js';
@@ -430,15 +430,18 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       },
       /** What a block drops when mined (1.1): [[id, count], ...]. Random drops are rolled each call. */
       drops: (ref) => blockDrops(resolve(ref)).map(([id, n]) => [id, n]),
-      /** Facts about any block (1.1): { id, key, name, shape, hardness, tool, tier, light, solid, transparent, color, interactive (1.4) }. */
+      /** Facts about any block (1.1): { id, key, name, shape, hardness, tool, tier, light, solid, transparent, color }; from 1.4 also interactive, item (what places it) and crop ({ key, stage, stages, next, first, seed, ripe }, { key, wild, first, seed } or null). */
       info(ref) {
         const id = resolve(ref), b = BLOCKS[id];
         if (!isBlockId(id) || !b || (b === BLOCKS[B.AIR] && id !== B.AIR)) return null;
         return {
           id, key: nameOf(id), name: b.name, shape: b.shape, hardness: b.hardness, tool: b.tool, tier: b.tier,
           light: b.emit, solid: !!b.solid, transparent: !b.opaque, color: game && b.top !== undefined ? game.tileColor(b.top) : null,
-          // 1.4: does it act when right-clicked, or is it tracked by its mod?
+          // 1.4: does it act when right-clicked, or is it tracked by its mod? The item that places it
+          // (what picking it gives), and its crop facts.
           interactive: !!(b.interactive || b.use || b.toggle),
+          item: pickItem(id, true),
+          crop: cropInfo(id),
         };
       },
     },
@@ -548,6 +551,10 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
           SMELTS.push({ in: ing, out: [out, count], mod: mod.id });
         });
       },
+      /** What one of an item smelts into (1.4), from the game's and every mod's rows: [id, count] or null. */
+      smeltResult(ref) { const r = smeltResult(resolve(ref)); return r ? [r[0], r[1]] : null; },
+      /** The seconds an item burns in a furnace (1.4), or 0. */
+      fuelTime: (ref) => fuelTime(resolve(ref)),
       /** Make an item burn in a furnace (1.3): { item: ref, seconds: 1-3200 }. An existing fuel keeps its time (warned). */
       addFuel(f) {
         alive('fuels', true);
@@ -757,6 +764,11 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         g.inv.remove(id, n); g.refresh();
         return true;
       },
+      /**
+       * The worn armor (1.4): { helmet, chestplate, leggings, boots }, each { id, count, durability }
+       * or null; durability is what is left, or null for a piece that does not wear.
+       */
+      armor: () => armorOf(need().inv.armor),
       /** Wear down the held tool by n uses. */
       wearTool: (n = 1) => need().wearTool(n),
     },
@@ -855,6 +867,42 @@ function resolve(ref) {
   if (up in I) return I[up];
   throw new Error(`Unknown block/item "${ref}"`);
 }
+
+// ---------- crop facts (1.4) ----------
+// The first stage of each crop, by crop key ('WHEAT', 'mod:berry'), found once from BLOCKS.
+let firstStages = null;
+function firstStage(key) {
+  if (!firstStages || !firstStages.has(key)) {
+    firstStages = new Map();
+    for (let id = 0; id < BLOCKS.length; id++) { const c = BLOCKS[id]?.crop; if (c && c.stage === 0) firstStages.set(c.key, id); }
+  }
+  return firstStages.get(key);
+}
+// The game's wild plants by block id (the Pumpkin, the pumpkin's wild form, is a block of its own).
+const GAME_WILD = new Map(CROPS.filter((c) => c.wild && c.wild !== 'PUMPKIN').map((c) => [B[c.wild], c.key]));
+/** { key, stage, stages, next, first, seed, ripe } for a crop stage, { key, wild, first, seed } for a wild plant, else null. */
+function cropInfo(id) {
+  const b = BLOCKS[id];
+  const wildKey = b.wildOf ?? GAME_WILD.get(id);
+  if (wildKey !== undefined) {
+    const first = firstStage(wildKey) ?? null;
+    return { key: wildKey, wild: true, first, seed: first === null ? null : BLOCKS[first].item ?? null };
+  }
+  const c = b.crop;
+  if (!c) return null;
+  const first = firstStage(c.key) ?? id;
+  let stages = 0;
+  for (let s = first; s !== null && s !== undefined && BLOCKS[s].crop?.key === c.key; s = BLOCKS[s].crop.next) stages++;
+  return { key: c.key, stage: c.stage, stages, next: c.next, first, seed: BLOCKS[first].item ?? null, ripe: c.next === null };
+}
+/** The four worn stacks as mods see them (api.player.armor and the armorChanged event). */
+function armorOf(stacks) {
+  return Object.fromEntries(ARMOR_SLOTS.map((n, i) => {
+    const s = stacks[i];
+    return [n, s ? { id: s.id, count: s.count, durability: s.dur ?? null } : null];
+  }));
+}
+export { armorOf };
 
 const biomeKey = (b) => BIOME_KEYS[b] || 'plains';
 const BIOME_LIST = Object.freeze([...BIOME_KEYS]);

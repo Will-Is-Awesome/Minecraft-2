@@ -123,3 +123,42 @@ test('a crop from a mod written for 1.3 ignores wild', async () => {
   assert.equal(r.ok, true, r.error);
   assert.throws(() => globalThis.__api.wild13.id('wild13:bush~wild'), /Unknown block\/item/);
 });
+
+import { fakeGame } from './modhelp.mjs';
+import { smeltResult } from '../../src/recipes.js';
+
+test('reading the smelting and fuel lists (1.4)', async () => {
+  const r = await loadMod('read14', withApi('read14'), NEW);
+  assert.equal(r.ok, true, r.error);
+  const api = globalThis.__api.read14;
+  assert.deepEqual(api.recipes.smeltResult('MEAT_RAW'), smeltResult(I.MEAT_RAW));
+  assert.equal(api.recipes.smeltResult('MEAT_RAW')[0], I.MEAT_COOKED);
+  assert.equal(api.recipes.smeltResult('STONE_BRICKS'), null);
+  assert.equal(api.recipes.fuelTime('COAL'), 64);
+  assert.equal(api.recipes.fuelTime('STONE'), 0);
+});
+
+test('crop facts and the placing item in blocks.info (1.4)', async () => {
+  const r = await loadMod('crop14', cropMod('crop14', `wild: '#336636'`), NEW);
+  assert.equal(r.ok, true, r.error);
+  const api = globalThis.__api.crop14;
+  assert.deepEqual(api.blocks.info('WHEAT_CROP_3').crop, { key: 'WHEAT', stage: 3, stages: 4, next: null, first: B.WHEAT_CROP_0, seed: I.WHEAT_SEEDS, ripe: true });
+  assert.deepEqual(api.blocks.info('WHEAT_CROP_1').crop, { key: 'WHEAT', stage: 1, stages: 4, next: B.WHEAT_CROP_2, first: B.WHEAT_CROP_0, seed: I.WHEAT_SEEDS, ripe: false });
+  assert.deepEqual(api.blocks.info('WILD_WHEAT').crop, { key: 'WHEAT', wild: true, first: B.WHEAT_CROP_0, seed: I.WHEAT_SEEDS });
+  const s0 = api.id('crop14:bush'), s2 = api.id('crop14:bush~2');
+  assert.deepEqual(api.blocks.info(s2).crop, { key: 'crop14:bush', stage: 2, stages: 3, next: null, first: s0, seed: api.id('crop14:seed'), ripe: true });
+  assert.deepEqual(api.blocks.info('crop14:bush~wild').crop, { key: 'crop14:bush', wild: true, first: s0, seed: api.id('crop14:seed') });
+  assert.equal(api.blocks.info('STONE').crop, null);
+  assert.equal(api.blocks.info('FURNACE_E').item, B.FURNACE);
+  assert.equal(api.blocks.info('STONE').item, B.STONE);
+  assert.equal(api.blocks.info(s2).item, api.id('crop14:seed'));
+});
+
+test('worn armor (1.4)', async () => {
+  const r = await loadMod('arm14', withApi('arm14'), NEW);
+  assert.equal(r.ok, true, r.error);
+  fakeGame({ inv: { armor: [null, { id: 70000, count: 1, dur: 50 }, null, { id: 70001, count: 1 }] } });
+  assert.deepEqual(globalThis.__api.arm14.player.armor(), {
+    helmet: null, chestplate: { id: 70000, count: 1, durability: 50 }, leggings: null, boots: { id: 70001, count: 1, durability: null },
+  });
+});
