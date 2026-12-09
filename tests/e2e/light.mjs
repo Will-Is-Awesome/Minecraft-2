@@ -38,7 +38,8 @@ try {
   };
   const hold = (key) => page.evaluate(async (k) => {
     const { B } = await import('/src/blocks.js');
-    window.game.inv.slots[0] = k ? { id: B[k], count: 1 } : null;
+    const { I } = await import('/src/items.js');
+    window.game.inv.slots[0] = k ? { id: B[k] ?? I[k], count: 1 } : null;
     window.game.ui.renderHotbar(); // a new world starts on slot 1 (index 0)
   }, key);
   await hold(null);
@@ -48,12 +49,15 @@ try {
   await shot(page, 'light-held-torch.png');
   await hold('STONE');
   const after = await brightness();
+  await hold('STICK');
+  const item = await brightness();
   check('the closed room is dark with nothing held', dark < 12, dark.toFixed(1));
   check('holding a torch lights the room', lit > dark + 15, `${dark.toFixed(1)} -> ${lit.toFixed(1)}`);
   check('holding stone instead: dark again', Math.abs(after - dark) < 4, after.toFixed(1));
+  check('holding an item (a stick): dark', Math.abs(item - dark) < 4, item.toFixed(1));
 
   // Block sounds: rendered offline, each material's break sound is heard, and every material but
-  // glass keeps at least a third of its loudness below 500 Hz (low, not hissy).
+  // glass keeps its level (RMS) below 500 Hz at least a third of its full level (low, not hissy).
   const sounds = await page.evaluate(async () => {
     const { Audio } = await import('/src/audio.js');
     const SR = 44100;
