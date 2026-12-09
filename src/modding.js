@@ -572,6 +572,8 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
        * Register a crop (1.3): { name, stages: 2-8 textures, seed: an item of this mod,
        * drops: [[ref, min, max = min], ...] (the last stage), youngDrops (the others; default the seed) }.
        * Each stage is a block: "<key>", "<key>~1", ... Returns stage 0's id; the seed plants it on farmland.
+       * 1.4: `wild` (a texture) also registers "<key>~wild", a plant on grass that never grows and
+       * drops `wildDrops` (default: the ripe drops), for the mod to place in generation.
        */
       register(key, def = {}) {
         alive('crops', true);
@@ -584,7 +586,14 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         const ripe = dropsAt(`${at}.drops`, def.drops, false);
         const young = def.youngDrops === undefined ? null : dropsAt(`${at}.youngDrops`, def.youngDrops, true);
         const seedRef = def.seed, name = String(def.name || key);
+        // A wild form (1.4): a plant on grass that never grows and drops the harvest, as the game's
+        // Wild Wheat and the like; the mod places it where it likes from chunkGenerated.
+        const wild = !pre14 && def.wild !== undefined;
+        const wildName = `${full}~wild`;
+        if (wild && names.has(wildName)) throw new Error(`${wildName} is already registered`);
+        const wildDrops = wild && def.wildDrops !== undefined ? dropsAt(`${at}.wildDrops`, def.wildDrops, false) : null;
         const tiles = stages.map((spec) => texture(spec, full));
+        const wildTile = wild ? texture(def.wild, full) : null;
         const ids = [];
         stageNames.forEach((n, stage) => {
           const id = allocate('blocks', n, BLOCK_IDS, blockTaken);
@@ -597,6 +606,16 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
           ids.push(id);
         });
         ids.forEach((id, i) => { BLOCKS[id].crop.next = ids[i + 1] ?? null; });
+        let wildId = null;
+        if (wild) {
+          // No `crop` field: a crop block off farmland is removed. `wildOf` names the crop instead.
+          wildId = allocate('blocks', wildName, BLOCK_IDS, blockTaken);
+          BLOCKS[wildId] = defineBlock(`Wild ${name}`, wildTile, wildTile, wildTile, {
+            shape: 'cross', opaque: false, solid: false, lightOp: 0, hardness: 0, replaceable: true, support: true,
+            sound: 'grass', creative: false, category: 'plants', wildOf: full, mod: mod.id, key: wildName,
+          });
+          names.set(wildName, wildId);
+        }
         late(() => {
           let seed = null;
           try { seed = resolve(seedRef); } catch { /* not a name: refused below */ }
@@ -610,6 +629,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
             BLOCKS[id].item = seed;
             BLOCKS[id].drop = i === ids.length - 1 ? ripeDrop : youngDrop;
           });
+          if (wildId !== null) Object.assign(BLOCKS[wildId], { item: seed, drop: wildDrops ? rolls(wildDrops) : ripeDrop });
         });
         return ids[0];
       },

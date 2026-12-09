@@ -95,3 +95,31 @@ test('a pillar from a mod written for 1.3 is refused, as in 2.5.0', async () => 
   const r = await loadMod('pil13', withApi('pil13', `api.blocks.register('p', { texture: '#999998', shape: 'pillar' });`), OLD);
   assert.equal(r.error, 'pil13: blocks.p.shape: must be cube, cross, slab or stairs');
 });
+
+const cropMod = (id, extra) => withApi(id, `
+  api.items.register('seed', { texture: '#118811' });
+  api.items.register('berry', { texture: '#aa1111', food: 2 });
+  api.crops.register('bush', { stages: ['#113311', '#225522', '#447744'], seed: '${id}:seed', drops: [['${id}:berry', 2, 3]], ${extra} });`);
+
+test('a crop with a wild form (1.4)', async () => {
+  const r = await loadMod('wild14', cropMod('wild14', `wild: '#336633', wildDrops: [['wild14:berry', 1, 1]]`), NEW);
+  assert.equal(r.ok, true, r.error);
+  const api = globalThis.__api.wild14, w = BLOCKS[api.id('wild14:bush~wild')];
+  assert.equal(w.shape, 'cross');
+  assert.equal(w.support, true);
+  assert.equal(w.crop, undefined);
+  assert.equal(w.wildOf, 'wild14:bush');
+  assert.equal(w.item, api.id('wild14:seed'));
+  assert.equal(w.name, 'Wild bush');
+  for (let k = 0; k < 20; k++) assert.deepEqual(api.blocks.drops('wild14:bush~wild'), [[api.id('wild14:berry'), 1]]);
+  const r2 = await loadMod('wild14b', cropMod('wild14b', `wild: '#336634'`), NEW);
+  assert.equal(r2.ok, true, r2.error);
+  const api2 = globalThis.__api.wild14b;
+  assert.ok(api2.blocks.drops('wild14b:bush~wild').every(([id, n]) => id === api2.id('wild14b:berry') && n >= 2 && n <= 3));
+});
+
+test('a crop from a mod written for 1.3 ignores wild', async () => {
+  const r = await loadMod('wild13', cropMod('wild13', `wild: '#336635'`), OLD);
+  assert.equal(r.ok, true, r.error);
+  assert.throws(() => globalThis.__api.wild13.id('wild13:bush~wild'), /Unknown block\/item/);
+});
