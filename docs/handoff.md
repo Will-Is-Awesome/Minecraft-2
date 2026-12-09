@@ -45,8 +45,8 @@ How they connect:
 
 | Thing | Version | Notes |
 | --- | --- | --- |
-| Game, latest release | 2.4.0 | Mod API 1.2 |
-| Game, latest snapshot | 2.5.0-snapshot.7 | Mod API 1.3. All seven sections of the 2.5 design are built. |
+| Game, latest release | 2.5.0 | Mod API 1.3. All seven sections of the 2.5 design. Same game files as 2.5.0-snapshot.7. |
+| Game, previous release | 2.4.0 | Mod API 1.2. Its worlds do not open in 2.5 and stay playable in 2.4. |
 | Launcher | 0.7.0 | Released. Matches mod versions to the game version. |
 | Mods | 1.0.0 (game 2.4.0) and 2.0.0 (game `>=2.5.0-snapshot.7`, API `^1.3.0`) | Both published |
 | Haven Unbound pack | 1.0.0 and 2.0.0 | Both published |
@@ -61,20 +61,19 @@ The mods 2.0 and launcher 0.7 design is in Blockhaven-Mods:
 inventory of every mod against game 2.5 beside it. Plans are in each repository's
 `docs/superpowers/plans/`.
 
-Waiting on the owner: playing the 2.0.0 mods, snapshot 7 and launcher 0.7.0 on real hardware.
-Expect fixes from that; mod fixes need 2.0.1 (published versions never change).
+2.5.0 was released on the owner's word before anyone had played snapshot 7, the 2.0.0 mods or
+launcher 0.7.0 on real hardware. Expect fixes from play: a game fix is 2.5.1, a mod fix is 2.0.1
+(published versions never change).
 
 ## Parked
 
-- **The 2.5.0 release.** Not authorised. It is a version bump in the game, and it is offered to
-  every player as an update, so only on the owner's word. When it happens, check whether the mods'
-  `gameVersions` (`>=2.5.0-snapshot.7`) and docs that say "snapshot" need a pass.
 - **Blockhaven-Multiplayer-Server.** The repository exists and is empty. What to build there has
   not been discussed; start with a design conversation.
 - **Mod API 1.4.** `docs/api-gaps.md` in Blockhaven-Mods lists 13 things the 2.0.0 mods wanted and
   could not do (no way to see worn armor, no HUD drawing or key input, no wild crops, no mod
   furnace, script block changes send no events, and more), each with its workaround. It is the
-  natural input for the next API version.
+  natural input for the next API version. The owner has said this and the mod fixes come next, after
+  2.5.0.
 
 ## Decisions already made
 

@@ -39,9 +39,9 @@ To publish a new version, bump `version` in `package.json` and merge it into `ma
 
 When the launcher starts the game, it passes `--game-dir`, `--player-name`, `--width`/`--height`/`--fullscreen`, `--max-memory`, `--mods-manifest` and `--safe-mode` (see `desktop/launch-args.js`). Saves then go in `<game-dir>/data`, so each installation keeps its own world. Without those arguments, the game runs exactly as before.
 
-## 2.5 snapshots
+## Game 2.5
 
-Snapshots of 2.5 (`2.5.0-snapshot.N`) have a 512-block-tall world with sea level at 192. Worlds made in 2.4 or earlier are not opened by 2.5 (they stay in storage, greyed out, and play in 2.4). Run the tests with `npm test` (unit) and `npm run test:e2e` (browser).
+Game 2.5.0 was built in seven snapshots (`2.5.0-snapshot.N`), each described below, and its game files are the same as snapshot 7's. 2.5 has a 512-block-tall world with sea level at 192. Worlds made in 2.4 or earlier are not opened by 2.5 (they stay in storage, greyed out, and play in 2.4). Run the tests with `npm test` (unit) and `npm run test:e2e` (browser).
 
 Snapshot 2 (`2.5.0-snapshot.2`) brings the new world generator: 31 biomes, mountains up to about y 420, rivers, three kinds of cave with layered stone and three underground biomes, sky islands, eight tree species and small structures, biome-tinted grass and leaves, and world types (Standard, Large Biomes, Towering, Archipelago, Flat, Single Biome, Custom) on the Create World screen. A world made in snapshot 1 opens as a Standard world with all of its terrain made by the new generator: only the player's block edits are saved, so they stay where they were and may now float or be buried. `node tools/biome-map.mjs --out map.png` draws a world's biomes and heights.
 
