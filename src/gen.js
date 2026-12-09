@@ -112,7 +112,7 @@ function flatColumn(sea, T, x0, z0) {
 }
 
 /**
- * One 16 x 16 column of terrain. extraOres: [{ block, count, minY, maxY, size }] with
+ * One 16 x 16 column of terrain. extraOres: [{ block, count, minY, maxY, size, deep }] with
  * heights for sea level 192 (see scaleY). settings: the world's generation settings.
  */
 export function generateColumn(seed, cx, cz, extraOres = [], settings) {
@@ -462,7 +462,7 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
       for (let q = 0; q < o.size; q++) {
         if (x >= 0 && x < 16 && z >= 0 && z < 16 && y > 0 && y < H && y >= ymin && y <= ymax) {
           const i = idx(x, y, z);
-          if (STONE_FAMILY[d[i]]) d[i] = o.block;
+          if (STONE_FAMILY[d[i]]) d[i] = d[i] === B.DEEPSTONE && o.deep ? o.deep : o.block; // deep form (1.4)
         }
         const k = Math.floor(rng() * 6);
         if (k === 0) x++; else if (k === 1) x--; else if (k === 2) z++; else if (k === 3) z--; else if (k === 4) y++; else y--;

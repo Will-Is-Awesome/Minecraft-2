@@ -388,6 +388,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
           support: cross,
           sound: SOUNDS.includes(def.sound) ? def.sound : cross ? 'grass' : 'stone',
           mod: mod.id,
+          ...(!pre14 && def.interactive ? { interactive: true } : {}),
         };
         const ids = [];
         for (const [sfx, fields] of forms) {
@@ -421,13 +422,15 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       },
       /** What a block drops when mined (1.1): [[id, count], ...]. Random drops are rolled each call. */
       drops: (ref) => blockDrops(resolve(ref)).map(([id, n]) => [id, n]),
-      /** Facts about any block (1.1): { id, key, name, shape, hardness, tool, tier, light, solid, transparent, color }. */
+      /** Facts about any block (1.1): { id, key, name, shape, hardness, tool, tier, light, solid, transparent, color, interactive (1.4) }. */
       info(ref) {
         const id = resolve(ref), b = BLOCKS[id];
         if (!isBlockId(id) || !b || (b === BLOCKS[B.AIR] && id !== B.AIR)) return null;
         return {
           id, key: nameOf(id), name: b.name, shape: b.shape, hardness: b.hardness, tool: b.tool, tier: b.tier,
           light: b.emit, solid: !!b.solid, transparent: !b.opaque, color: game && b.top !== undefined ? game.tileColor(b.top) : null,
+          // 1.4: does it act when right-clicked, or is it tracked by its mod?
+          interactive: !!(b.interactive || b.use || b.toggle),
         };
       },
     },
@@ -457,6 +460,15 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         const id = allocate('items', full, ITEM_IDS, itemTaken);
         const item = { id, name: String(def.name || key), tile: texture(def.texture || '#ff00ff', full), stack: Math.max(1, Math.min(64, def.stack ?? 64)), mod: mod.id, key: full };
         if (def.food) { item.food = +def.food; item.sat = +(def.saturation ?? def.food * 0.6); }
+        if (def.returns !== undefined && !pre14) {
+          // 1.4: what is left in the slot when one is eaten (as the game's Tomato Soup leaves a Bowl).
+          const ref = def.returns;
+          late(() => {
+            const back = refAt(`items.${key}.returns`, ref);
+            if (isBlockId(back)) fail(`items.${key}.returns`, 'must be an item');
+            item.returns = back;
+          });
+        }
         if (def.tool) {
           const t = def.tool;
           if (!ITEM_TOOLS.includes(t.type)) throw new Error(`${full}: tool.type must be one of ${ITEM_TOOLS.join(', ')}`);
@@ -596,7 +608,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
     },
 
     worldgen: {
-      /** Generate ore veins in stone: { block, veinsPerChunk, minY, maxY, size } */
+      /** Generate ore veins in stone: { block, veinsPerChunk, minY, maxY, size, deep (1.4: the block placed instead in Deepstone) } */
       // Rows hold heights for sea level 192. Before 1.3 heights were for the old 128-tall
       // world and are clamped, then raised by 144; from 1.3 they are real (1-495) and checked.
       addOre(o) {
@@ -622,10 +634,16 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         const count = intAt(`${where}.veinsPerChunk`, o.veinsPerChunk ?? 4, 0, 64);
         const size = intAt(`${where}.size`, o.size ?? 5, 1, 32);
         const blockRef = o.block;
+        const deepRef = pre14 ? undefined : o.deep; // 1.4: the form placed in Deepstone; 2.5.0 ignored the key
         late(() => {
           const block = refAt(`${where}.block`, blockRef);
           if (!isBlockId(block) || block === B.AIR) fail(`${where}.block`, 'must be a block');
-          EXTRA_ORES.push({ block, count, minY, maxY, size, mod: mod.id });
+          let deep = 0;
+          if (deepRef !== undefined) {
+            deep = refAt(`${where}.deep`, deepRef);
+            if (!isBlockId(deep) || deep === B.AIR) fail(`${where}.deep`, 'must be a block');
+          }
+          EXTRA_ORES.push({ block, count, minY, maxY, size, deep, mod: mod.id });
         });
       },
     },

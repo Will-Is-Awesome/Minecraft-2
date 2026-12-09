@@ -20,7 +20,8 @@ import { BlockData } from './blockdata.js';
 
 export { CS, WH, SEA, idx, GENERATED, POPULATED, LIT, BIOME, BIOME_NAMES };
 
-// Ore veins added by mods: { block, count, minY, maxY, size } (see modding.js).
+// Ore veins added by mods: { block, count, minY, maxY, size, deep } (see modding.js); deep (1.4): the
+// block placed instead where the vein replaces Deepstone, or 0.
 export const EXTRA_ORES = [];
 // Called for every newly populated chunk with a chunk-local editor (see modding.js).
 export const GEN_HOOKS = [];

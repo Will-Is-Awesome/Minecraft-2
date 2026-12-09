@@ -32,3 +32,49 @@ test('scripted events skip mods written before 1.4', async () => {
   emit('blockBroken', { x: 2, y: 2, z: 3, id: 1, by: null });
   assert.deepEqual(globalThis.__heard.sort(), [['ev_new', 2], ['ev_old', 2]]);
 });
+
+import { B, BLOCKS } from '../../src/blocks.js';
+import { I, ITEMS } from '../../src/items.js';
+import { EXTRA_ORES } from '../../src/world.js';
+
+test('a 1.4 ore row names its deep form', async () => {
+  const r = await loadMod('deep14', withApi('deep14', `
+    api.blocks.register('zinc', { texture: '#889988' });
+    api.blocks.register('deep_zinc', { texture: '#556655' });
+    api.worldgen.addOre({ block: 'deep14:zinc', deep: 'deep14:deep_zinc', minY: 12, maxY: 44 });
+    api.worldgen.addOre({ block: 'deep14:zinc', minY: 100, maxY: 120 });`), NEW);
+  assert.equal(r.ok, true, r.error);
+  const rows = EXTRA_ORES.filter((o) => o.mod === 'deep14');
+  assert.equal(rows[0].deep, globalThis.__api.deep14.id('deep14:deep_zinc'));
+  assert.equal(rows[1].deep, 0);
+  const bad = await loadMod('deep14b', withApi('deep14b', `api.worldgen.addOre({ block: 'STONE', deep: 'COAL' });`), NEW);
+  assert.equal(bad.error, 'deep14b: ores[0].deep: must be a block');
+});
+
+test('a 1.4 food returns its container', async () => {
+  const r = await loadMod('ret14', withApi('ret14', `api.items.register('stew', { food: 6, returns: 'BOWL' });`), NEW);
+  assert.equal(r.ok, true, r.error);
+  assert.equal(ITEMS[globalThis.__api.ret14.id('ret14:stew')].returns, I.BOWL);
+  const bad = await loadMod('ret14b', withApi('ret14b', `api.items.register('stew', { food: 6, returns: 'STONE' });`), NEW);
+  assert.equal(bad.error, 'ret14b: items.stew.returns: must be an item');
+});
+
+test('interactive blocks', async () => {
+  const r = await loadMod('int14', withApi('int14', `api.blocks.register('altar', { texture: '#aa00aa', interactive: true }); api.blocks.register('plain', { texture: '#aa00ab' });`), NEW);
+  assert.equal(r.ok, true, r.error);
+  const api = globalThis.__api.int14;
+  for (const ref of ['int14:altar', 'FURNACE', 'CHEST', 'CRAFTING_TABLE', 'OAK_DOOR']) assert.equal(api.blocks.info(ref).interactive, true, ref);
+  for (const ref of ['int14:plain', 'STONE']) assert.equal(api.blocks.info(ref).interactive, false, ref);
+});
+
+test('a mod written for 1.3 gets what 2.5.0 gave it: deep, returns and interactive are ignored', async () => {
+  const r = await loadMod('old14', withApi('old14', `
+    api.blocks.register('altar', { texture: '#aa00ac', interactive: true });
+    api.items.register('stew', { food: 6, returns: 'BOWL' });
+    api.worldgen.addOre({ block: 'STONE', deep: 'COAL' });`), OLD);
+  assert.equal(r.ok, true, r.error);
+  const api = globalThis.__api.old14;
+  assert.equal(api.blocks.info('old14:altar').interactive, false);
+  assert.equal(ITEMS[api.id('old14:stew')].returns, undefined);
+  assert.equal(EXTRA_ORES.find((o) => o.mod === 'old14').deep, 0);
+});

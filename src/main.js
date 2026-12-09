@@ -216,7 +216,7 @@ const meshDefs = blockDefsForMesher();
 // Generation and meshing run on background threads (see workers.js).
 const pool = new WorkerPool({
   init: {
-    seed, extraOres: EXTRA_ORES.map(({ block, count, minY, maxY, size }) => ({ block, count, minY, maxY, size })), defs: meshDefs, settings: world.settings,
+    seed, extraOres: EXTRA_ORES.map(({ block, count, minY, maxY, size, deep }) => ({ block, count, minY, maxY, size, deep })), defs: meshDefs, settings: world.settings,
   },
 });
 world.attachPool(pool);
