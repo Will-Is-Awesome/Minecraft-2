@@ -45,8 +45,8 @@ How they connect:
 
 | Thing | Version | Notes |
 | --- | --- | --- |
-| Game, latest release | 2.5.0 | Mod API 1.3. All seven sections of the 2.5 design. Same game files as 2.5.0-snapshot.7. |
-| Game, next | 2.5.1 (not released) | Mod API 1.4 only, no new content. Built on branches `claude/project-thread-iui6ml` in the game and modding support; design `docs/superpowers/specs/2026-12-09-mod-api-1.4-design.md`, plan beside the 2.5 plans. Ships when the owner asks for the release. |
+| Game, latest release | 2.5.1 | Mod API 1.4 only, no new content. Design `docs/superpowers/specs/2026-12-09-mod-api-1.4-design.md`, plan beside the 2.5 plans. |
+| Game, before that | 2.5.0 | Mod API 1.3. All seven sections of the 2.5 design. Same game files as 2.5.0-snapshot.7. |
 | Game, previous release | 2.4.0 | Mod API 1.2. Its worlds do not open in 2.5 and stay playable in 2.4. |
 | Launcher | 0.7.0 | Released. Matches mod versions to the game version. |
 | Mods | 1.0.0 (game 2.4.0) and 2.0.0 (game `>=2.5.0-snapshot.7`, API `^1.3.0`) | Both published |
@@ -63,14 +63,14 @@ inventory of every mod against game 2.5 beside it. Plans are in each repository'
 `docs/superpowers/plans/`.
 
 2.5.0 was released on the owner's word before anyone had played snapshot 7, the 2.0.0 mods or
-launcher 0.7.0 on real hardware. Expect fixes from play: a game fix is 2.5.1, a mod fix is 2.0.1
+launcher 0.7.0 on real hardware. Expect fixes from play: a game fix is 2.5.2, a mod fix is 2.0.1
 (published versions never change).
 
 ## Parked
 
 - **Blockhaven-Multiplayer-Server.** The repository exists and is empty. What to build there has
   not been discussed; start with a design conversation.
-- **Mods using mod API 1.4.** After 2.5.1 ships, the mods are updated to replace each workaround
+- **Mods using mod API 1.4.** Next: the mods are updated to replace each workaround
   in `docs/api-gaps.md` (Blockhaven-Mods) with its 1.4 feature. That is new mod versions (2.1.0 or
   2.0.x, needing game 2.5.1) and a new pack version.
 

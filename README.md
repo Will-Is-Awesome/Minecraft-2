@@ -98,7 +98,15 @@ Game 2.5.0 adds mod API **1.3** (from `2.5.0-snapshot.7`):
 - A mod says which API it was written for with `modApi` in its `blockhaven.mod.json`; the desktop game reads it from the mod's folder. Before 1.3 (or no range), tiers and ore heights keep their old meanings. For a 1.3 mod, tiers are 1–7 as written and ore heights are real heights from 1 to 495, written for sea level 192 and moved with a Custom world's sea level like the game's own ores.
 - In 2.5 the game's own blocks and textures take more room, so mods get block ids 64–255, then 24576 and up (about 41,000 in all), and about 3,000 textures.
 
-The reference for every 1.3 member, with examples and what changed from 1.2, is in the Modding Support repo's `docs/api.md` and `docs/versions.md`.
+Game 2.5.1 adds mod API **1.4** and changes nothing else in the game:
+- **Blocks:** `shape: 'pillar'` (lies along the side it is placed against; forms `~x` and `~z`), `furnace: true` (the game's Furnace screen, four facings, a lit front), `storage: true` (the chest screen, 27 stacks), `interactive: true`, and `textures.front` / `frontLit`.
+- **Content:** an ore's `deep` form for Deepstone, a crop's `wild` form (and `wildDrops`), an item's `returns` (what is left after eating or burning one).
+- **Memory and containers:** `api.blocks.memory(x, y, z)` keeps a small value on one of the mod's blocks; `api.world.container(x, y, z)` reads and changes what chests, furnaces and mod storage hold. A missing mod's storage and memory are kept in the save until it is back.
+- **HUD and keys:** `api.ui.panel({ corner, width, height })`, one small canvas per mod in a corner, hidden with the HUD; `api.keys.register(name, defaultKey, fn)`, rebindable under Mods in Controls.
+- **Player and world:** `api.player.armor()`, an `armorChanged` event and `damage(n, { cause })` that armor softens; `api.recipes.smeltResult` and `fuelTime`; `interactive`, `item` and `crop` in `api.blocks.info`; `api.world.placeBlock` (as the player) and `breakBlock(..., { tool: 'held' })`; `{ events: true }` on `setBlock` and `breakBlock` sends `blockBroken` / `blockPlaced` with `by`; `useItem` has `defaultPrevented`.
+- A mod whose `modApi` is below 1.4 sees exactly what 2.5.0 gave it. A 1.4 mod declares `"modApi": "^1.4.0"` and `"gameVersions": ">=2.5.1"`.
+
+The reference for every 1.3 and 1.4 member, with examples and what changed from 1.2, is in the Modding Support repo's `docs/api.md` and `docs/versions.md`.
 
 The 16-mod [Haven Unbound](https://github.com/Will-Is-Awesome/Blockhaven-Modpacks) pack, from [Blockhaven-Mods](https://github.com/Will-Is-Awesome/Blockhaven-Mods), is built on it.
 
