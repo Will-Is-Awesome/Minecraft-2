@@ -33,9 +33,10 @@ export class LightEngine {
   // Spread light outward from every queued cell.
   propagate(q, sh) {
     const mask = 15 << sh;
-    const a = q.a;
     let c = null, ccx = 1e9, ccz = 1e9;
     for (let qi = 0; qi < q.n; qi += 3) {
+      // q.a is read afresh each time: a push past its end replaces it with a larger array.
+      const a = q.a;
       const x = a[qi], y = a[qi + 1], z = a[qi + 2];
       if (x >> 4 !== ccx || z >> 4 !== ccz) { ccx = x >> 4; ccz = z >> 4; c = this.world.chunks.get(ckey(ccx, ccz)); }
       if (!c) continue;

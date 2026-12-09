@@ -92,6 +92,10 @@ These were settled; don't reopen them without a reason.
 - The launcher must know which mod versions fit which game versions and use the right ones.
 - Old mod and pack versions stay published so older game versions keep working.
 - Fixes and small changes go out in 2.5.x updates (2.5.2 next); new content waits for 2.6 (2026-12-09).
+- 2.5.3 is a look-and-feel polish (2026-12-09): sky light fixed so mountain pockets are not black
+  (the light queue lost cells once it grew), gentler half-shade, a held block that gives off light
+  lights the player's surroundings as far as the same block placed, and lower block sounds with a
+  distinct texture per material. Pictures and sound clips Connor approved: project files `polish-2.5.3/`.
 - Mod API 1.4 ships as game 2.5.1: API only, no new content (2026-12-09). It adds block memory and
   mod storage blocks on top of the 13 gaps.
 - While a mod is missing, what its storage blocks hold and their memory are kept in the save and

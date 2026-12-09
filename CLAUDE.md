@@ -16,6 +16,8 @@ npm start                     # the game in Electron
   checkout: `BLOCKHAVEN_MODS_REPO=<mods>/repository node tests/e2e/mods.mjs` (published 1.0.0
   files) and `BLOCKHAVEN_MODS=<mods>/mods node tests/e2e/mods2.mjs` (2.x sources, about 210
   checks; `MODS2_ONLY=brassworks,base` runs only those sections).
+- Lighting: `tests/unit/light.test.mjs` (how sky light spreads) and `tests/e2e/light.mjs` (held light, block
+  sounds rendered offline).
 - `tests/e2e/modapi.mjs` covers the mod API up to 1.3 and `modapi14.mjs` what 1.4 added (test mods in
   `tests/mods/`). Unit tests for 1.4 are in `tests/unit/modding14.test.mjs`.
 
@@ -28,6 +30,8 @@ npm start                     # the game in Electron
 - Never `assert.deepEqual` large typed arrays (chunk data); it hangs. Compare lengths and a hash
   or loop.
 - Under a headless Linux container Electron needs `xvfb-run` and `--no-sandbox`.
+- On the owner's Windows machine, e2e screenshots show the 3D view black (Chromium 159 with
+  SwiftShader); checks that read pixels only mean something in a Linux cloud container.
 
 ## Layout
 

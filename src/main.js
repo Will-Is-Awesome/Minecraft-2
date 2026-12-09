@@ -967,6 +967,13 @@ function fireUseItem() {
   return prevented;
 }
 
+// The light level of the held stack: a block that gives off light (a torch, a lamp) lights the
+// player's surroundings while it is held. Items and blocks without light give none.
+function handLight() {
+  if (player.dead) return 0;
+  const s = inv.slots[selected];
+  return s && isBlockId(s.id) ? BLOCKS[s.id]?.emit || 0 : 0;
+}
 /** What a stack places: a block's own id, or the crop stage an item plants (its `plants`), else null. */
 function placeableId(stack) {
   if (!stack) return null;
@@ -1438,6 +1445,7 @@ function frame(now) {
     proj: perspective(fovNow * Math.PI / 180, canvas.width / canvas.height, 0.05, 1200),
     view: viewMatrix(player.yaw, player.pitch, eye),
     eye, sky, fog, skyMul: sk.skyMul, time: elapsed,
+    handLight: handLight(),
     chunks: world.chunks.values(),
     target,
     targetBox: hit && hit.block ? hit.block.box || null : null,
