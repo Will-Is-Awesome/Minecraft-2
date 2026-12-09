@@ -44,9 +44,17 @@ try {
   }, key);
   await hold(null);
   const dark = await brightness();
+  await shot(page, 'light-nothing-held.png');
   await hold('TORCH');
   const lit = await brightness();
   await shot(page, 'light-held-torch.png');
+  // What the game drew with: its state, the held light, and the light and block where the eye is.
+  const info = await page.evaluate(() => {
+    const g = window.game, p = g.player.pos;
+    const e = [Math.floor(p[0]), Math.floor(p[1] + 1.6), Math.floor(p[2])];
+    return { state: g.state, hand: g.renderer.handLight, eye: g.world.getBlock(...e), light: g.world.getLight(...e), pos: p.map((v) => +v.toFixed(1)) };
+  });
+  check('the game draws with the torch\'s light', info.hand === 14, JSON.stringify(info));
   await hold('STONE');
   const after = await brightness();
   await hold('STICK');

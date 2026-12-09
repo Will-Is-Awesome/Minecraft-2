@@ -436,7 +436,8 @@ export class Renderer {
     gl.uniform1f(W.u.uTime, s.time);
     gl.uniform1f(W.u.uWave, this.waving ? 1 : 0);
     gl.uniform1f(W.u.uBright, this.brightness);
-    gl.uniform1f(W.u.uHand, s.handLight || 0);
+    this.handLight = s.handLight || 0; // the held light last drawn with (for tests)
+    gl.uniform1f(W.u.uHand, this.handLight);
     gl.uniform1f(W.u.uAlpha, 1);
     gl.uniform1i(W.u.uTex, 0);
     gl.activeTexture(gl.TEXTURE0);
