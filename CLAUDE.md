@@ -30,6 +30,8 @@ npm start                     # the game in Electron
 - Never `assert.deepEqual` large typed arrays (chunk data); it hangs. Compare lengths and a hash
   or loop.
 - Under a headless Linux container Electron needs `xvfb-run` and `--no-sandbox`.
+- On the owner's Windows machine, e2e screenshots show the 3D view black (Chromium 159 with
+  SwiftShader); checks that read pixels only mean something in a Linux cloud container.
 
 ## Layout
 
