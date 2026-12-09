@@ -45,9 +45,10 @@ How they connect:
 
 | Thing | Version | Notes |
 | --- | --- | --- |
-| Game, latest release | 2.5.2 | Fixes only: closed doors and trapdoors block light; items on slabs and closed trapdoors drawn lit. |
-| Game, before that | 2.5.1 | Mod API 1.4 only, no new content. Design `docs/superpowers/specs/2026-12-09-mod-api-1.4-design.md`, plan beside the 2.5 plans. |
-| Game, earlier | 2.5.0 | Mod API 1.3. All seven sections of the 2.5 design. Same game files as 2.5.0-snapshot.7. |
+| Game, latest release | 2.5.3 | Look and feel: sky light reaches mountain pockets, held light sources, lower block sounds. |
+| Game, before that | 2.5.2 | Fixes only: closed doors and trapdoors block light; items on slabs and closed trapdoors drawn lit. |
+| Game, earlier | 2.5.1 | Mod API 1.4 only, no new content. Design `docs/superpowers/specs/2026-12-09-mod-api-1.4-design.md`, plan beside the 2.5 plans. |
+| Game, earlier still | 2.5.0 | Mod API 1.3. All seven sections of the 2.5 design. Same game files as 2.5.0-snapshot.7. |
 | Game, previous release | 2.4.0 | Mod API 1.2. Its worlds do not open in 2.5 and stay playable in 2.4. |
 | Launcher | 0.7.0 | Released. Matches mod versions to the game version. |
 | Mods | 1.0.0 (game 2.4.0), 2.0.0 (game `>=2.5.0-snapshot.7`, API `^1.3.0`), 2.1.x (game `>=2.5.1`, API `^1.4.0`) | All published. 2.1.x is 12 mods (four at 2.1.1); the other 4 stay 2.0.0 |
