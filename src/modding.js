@@ -19,7 +19,7 @@ import { tickCrop } from './farming.js';
 import { modStoreKey } from './worlds.js';
 import { removeModAchievements, registerAchievement, achievementById, UNDER_KEYS } from './achievements.js';
 
-export const MOD_API_VERSION = '1.3.0';
+export const MOD_API_VERSION = '1.4.0';
 
 // Ids handed to mods, in order. Blocks: 64..255, then 24576..65535 (the world stores 16-bit
 // block ids). Items: 1024..16383, then 65536 and up. Textures: the rest of the atlas.
@@ -50,12 +50,17 @@ const STORE_KEY = 'blockhaven-mod-store2';
 // (the desktop game reads it from the mod's blockhaven.mod.json). No readable range means
 // before 1.3. A mod written before 1.3 keeps the old meanings: tool tiers 1-3 (3 = skyglass,
 // read through modTier) and ore heights for the old 128-tall world (144 is added).
-export const writtenBefore13 = (mod) => {
+const writtenBefore = (mod, minor) => {
   const m = typeof mod.modApi === 'string' ? /(\d+)\.(\d+)/.exec(mod.modApi) : null;
   if (!m) return true;
   const [a, b] = [+m[1], +m[2]];
-  return a < 1 || (a === 1 && b < 3);
+  return a < 1 || (a === 1 && b < minor);
 };
+export const writtenBefore13 = (mod) => writtenBefore(mod, 3);
+// The same rule for 1.4: a mod written before 1.4 gets exactly what game 2.5.0 gave it. Keys new in
+// 1.4 that 2.5.0 ignored stay ignored, values 2.5.0 refused stay refused, and blocks a script places
+// or breaks never send it events.
+export const writtenBefore14 = (mod) => writtenBefore(mod, 4);
 
 // The running game (world, player, inventory, ...). main.js connects it once
 // the world exists; until then the world/player API throws a clear error.
@@ -93,7 +98,7 @@ GEN_HOOKS.push((raw) => {
   });
 });
 
-const listeners = new Map(); // event -> [{ modId, fn }]
+const listeners = new Map(); // event -> [{ modId, fn, pre14 }]
 const undoers = new Map();   // modId -> [fn], run if the mod is rolled back
 const names = new Map();     // 'mod:key' -> id, for everything mods registered
 const tileOf = new Map();    // 'mod:texture' -> atlas tile index
@@ -170,6 +175,7 @@ function hashStr(str) {
 // `life` is this load of the mod: { loaded, dead }, set by loadMods once it has loaded or failed.
 function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
   const old = writtenBefore13(mod);
+  const pre14 = writtenBefore14(mod);
   // Shared by every section: errors read "<mod id>: <where>: <problem>".
   const fail = (where, problem) => { throw new Error(`${mod.id}: ${where}: ${problem}`); };
   /**
@@ -781,7 +787,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       on(event, fn) {
         alive('events', false);
         if (!listeners.has(event)) listeners.set(event, []);
-        listeners.get(event).push({ modId: mod.id, fn });
+        listeners.get(event).push({ modId: mod.id, fn, pre14 });
       },
     },
   };
@@ -848,11 +854,14 @@ function rollback(modId) {
   removeModAchievements(modId);
 }
 
-// Called by the game. A failing listener is reported once and then disabled.
-export function emit(event, payload) {
+// Called by the game. A failing listener is reported once and then disabled. `scripted` (1.4):
+// the event comes from a mod's script (a block it placed or broke), and mods written before 1.4,
+// which never heard those, do not hear it.
+export function emit(event, payload, { scripted = false } = {}) {
   const list = listeners.get(event);
   if (!list) return;
   for (let i = list.length - 1; i >= 0; i--) {
+    if (scripted && list[i].pre14) continue;
     try { list[i].fn(payload); } catch (e) {
       console.error(`[${list[i].modId}] "${event}" handler failed and was disabled:`, e);
       list.splice(i, 1);
