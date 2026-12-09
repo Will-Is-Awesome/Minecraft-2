@@ -49,8 +49,8 @@ How they connect:
 | Game, before that | 2.5.0 | Mod API 1.3. All seven sections of the 2.5 design. Same game files as 2.5.0-snapshot.7. |
 | Game, previous release | 2.4.0 | Mod API 1.2. Its worlds do not open in 2.5 and stay playable in 2.4. |
 | Launcher | 0.7.0 | Released. Matches mod versions to the game version. |
-| Mods | 1.0.0 (game 2.4.0) and 2.0.0 (game `>=2.5.0-snapshot.7`, API `^1.3.0`) | Both published |
-| Haven Unbound pack | 1.0.0 and 2.0.0 | Both published |
+| Mods | 1.0.0 (game 2.4.0), 2.0.0 (game `>=2.5.0-snapshot.7`, API `^1.3.0`), 2.1.0 (game `>=2.5.1`, API `^1.4.0`) | 1.0.0 and 2.0.0 published. 2.1.0 (12 mods; the other 4 stay 2.0.0) is built and tested; it reaches players when the owner merges its `repository/` change |
+| Haven Unbound pack | 1.0.0, 2.0.0 and 2.1.0 | 2.1.0 (game 2.5.1) goes out with the 2.1.0 mods |
 
 Game 2.5 was designed in one document (`docs/superpowers/specs/2026-12-05-blockhaven-2.5-design.md`)
 and built in seven sections, one snapshot each: engine, world generation, blocks/items/ores,
@@ -63,16 +63,18 @@ inventory of every mod against game 2.5 beside it. Plans are in each repository'
 `docs/superpowers/plans/`.
 
 2.5.0 was released on the owner's word before anyone had played snapshot 7, the 2.0.0 mods or
-launcher 0.7.0 on real hardware. Expect fixes from play: a game fix is 2.5.2, a mod fix is 2.0.1
-(published versions never change).
+launcher 0.7.0 on real hardware. Expect fixes from play: a game fix is 2.5.2, a mod fix is 2.1.1
+(or 2.0.1 if game 2.5.0 needs it too; published versions never change).
+
+The mods 2.1 plan (each mod on mod API 1.4) is `docs/superpowers/plans/2026-12-09-haven-unbound-2.1.md`
+in Blockhaven-Mods; `docs/api-gaps.md` there lists the gaps 1.4 closed and the ones still open.
+The launcher re-matches mods only when an installation's game version changes, so players already
+on 2.5.1 press "Match mods to this version" once to get 2.1.0.
 
 ## Parked
 
 - **Blockhaven-Multiplayer-Server.** The repository exists and is empty. What to build there has
   not been discussed; start with a design conversation.
-- **Mods using mod API 1.4.** Next: the mods are updated to replace each workaround
-  in `docs/api-gaps.md` (Blockhaven-Mods) with its 1.4 feature. That is new mod versions (2.1.0 or
-  2.0.x, needing game 2.5.1) and a new pack version.
 
 ## Decisions already made
 
@@ -88,6 +90,8 @@ These were settled; don't reopen them without a reason.
   mod storage blocks on top of the 13 gaps.
 - While a mod is missing, what its storage blocks hold and their memory are kept in the save and
   come back with the mod (2026-12-09).
+- Mods 2.1 (2026-12-09): the campfire stays instant (no furnace screen); Brassworks machines and the
+  Timberwright crate hold items behind the game's chest screen.
 
 **Rulings made during the work, reported to the owner, not objected to**
 
@@ -96,16 +100,28 @@ Mods 2.0.0:
 - Skyglass Shard replaced by earlier materials in the lift, waystone, return scroll, sea lamp and
   bronze builder's wand recipes; the architect's wand and wand of blinking keep it.
 - Zinc ore at y 115-195 (tier 3), deep zinc at y 12-44. Lumina ore at y 8-36 (tier 2).
-- Fully Fitted is earned by crafting a full armor set (the API cannot see worn armor).
+- Fully Fitted is earned by crafting a full armor set (the API cannot see worn armor). 2.1.0: by
+  wearing a full set of one metal in Survival.
 - Silver gear may equal skyglass on a single number but never exceeds it. Hoes do damage 1, like
   the game's.
-- Wild berry bushes are ripe crop blocks on grass in forest biomes.
+- Wild berry bushes are ripe crop blocks on grass in forest biomes. 2.1.0: the crop's wild form;
+  bushes already in old worlds stay the old kind.
 - The harvester replants at the seed stage for free. The drill stops at water, at Brassworks
-  machines and at any mod block that is not an ore.
+  machines and at any mod block that is not an ore. 2.1.0: a replant takes one seed from the
+  harvest when it holds one, for mod crops too; the drill stops at water, unbreakable blocks and any
+  `interactive` block, is fuelled only by hand (never from its slots), and takes stackable furnace
+  fuels worth at least 8 blocks (4 seconds of burning a block): not lava buckets, logs or planks.
 - The builder's wand fills only empty cells, never a cell the player overlaps, and won't copy
-  waystones, campfires, altars or machines. Lifts stay copyable.
+  waystones, campfires, altars or machines. Lifts stay copyable. 2.1.0: it places as the player
+  does (over flowers, not crops), copies pillars lying the same way, and leaves the click to any
+  `interactive` block.
 - Tree felling stops at 256 logs and 1024 leaves. Vein mining respects tool tier.
-- Cartographer HUD draws through the page's `document`, the one place a mod steps outside the API.
+- Cartographer HUD draws through the page's `document` (2.0.0 only). 2.1.0 uses a 192 x 224 HUD
+  panel and a mod key; as a panel cannot be resized, M switches close view, wide view and hidden.
+- An installation moved back from 2.5.1 to 2.5.0 gets the 2.0.0 mods again: machines keep working,
+  but what Brassworks machines and crates hold is lost (2.0.0 has no storage blocks).
+- 2.1.0 version numbers: 2.1.0, not 3.0.0, because no block or item was removed. Deep zinc keeps
+  its own band (y 12-44) as the deep form of a second zinc row.
 
 Mod API 1.4 (2026-12-09):
 - A mod whose `modApi` is below 1.4 gets exactly what 2.5.0 gave it: 1.4 fields ignored, `pillar`

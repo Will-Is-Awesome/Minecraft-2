@@ -5,7 +5,7 @@
 // How to add a section (one per task; append it above the summary() call at the bottom):
 //
 //   // ---------- <mod id>: <what it proves> ----------
-//   if (MODS2.includes('<mod id>')) {
+//   if (want('<mod id>')) {
 //     await withMods(['<mod id>'], async (g, ids) => {
 //       const r = await g.page.evaluate(async (ids) => {
 //         const { world, player, inv } = window.game;        // the running game, as in the other e2e files
@@ -21,13 +21,16 @@
 //   MODS2           ids of the 2.x mods in the folder, sorted.
 //   loadSet(ids)    the ids plus their required dependencies, in load order (optional dependencies
 //                   are not added; ones already in the set load before the mods that name them).
-//   withMods(ids, fn)  starts the game with loadSet(ids) and calls fn(g, idsMap); closes the game
+//   withMods(ids, fn, { init })  starts the game with loadSet(ids) and calls fn(g, idsMap); closes the game
 //                   afterwards and returns what fn returned. g is lib.mjs's startGame result
 //                   ({ page, errors, logs, ... }); idsMap maps every vanilla name (STONE, STICK) and
 //                   every mod:key to its number.
 //   noProblems(g)   true when every mod of the load set loaded ok and the game logged no mod warning
 //                   and no error; problems(g) lists what is wrong (for check's info).
+//   want(id)        whether a section runs: the mod is in the folder, and MODS2_ONLY (a comma list of
+//                   section ids, 'base' and 'all' included) is unset or names it.
 // Each withMods starts its own browser: one at a time, never two at once.
+// MODS2_ONLY=brassworks,base runs just those sections, for working on one mod.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -48,6 +51,8 @@ for (const id of fs.readdirSync(MODS).sort()) {
 const MODS2 = Object.keys(man).sort();
 if (!MODS2.length) { console.log('no 2.x mods yet'); process.exit(0); }
 console.log(`game ${VERSION}: ${MODS2.length} 2.x mods: ${MODS2.join(', ')}`);
+const ONLY = process.env.MODS2_ONLY ? process.env.MODS2_ONLY.split(',').map((s) => s.trim()) : null;
+const want = (id) => (id === 'base' || id === 'all' || MODS2.includes(id)) && (!ONLY || ONLY.includes(id));
 
 /** The ids plus their required dependencies, in load order (dependencies first). */
 function loadSet(ids) {
@@ -71,7 +76,7 @@ function loadSet(ids) {
 }
 
 /** Starts the game with loadSet(ids), calls fn(g, idsMap), closes the game; returns fn's result. */
-async function withMods(ids, fn) {
+async function withMods(ids, fn, { init = null } = {}) {
   const order = loadSet(ids);
   const host = (base) => ({
     // As the desktop game passes them: modApi read from each mod's blockhaven.mod.json.
@@ -79,7 +84,7 @@ async function withMods(ids, fn) {
     playerName: 'Tester',
     gameVersion: VERSION,
   });
-  const g = await startGame({ query: '?seed=e2e', host, modsDir: path.resolve(MODS) });
+  const g = await startGame({ query: '?seed=e2e', host, modsDir: path.resolve(MODS), init });
   try {
     g.order = order;
     g.loaded = await g.page.evaluate(async () => (await import('/src/modding.js')).loadedMods.map((m) => ({ id: m.id, ok: m.ok, error: m.error })));
@@ -132,19 +137,21 @@ function gameWait(page, s, until = null) {
 }
 
 // ---------- base: every 2.x mod loads alone (smallest set) and all load together ----------
-for (const id of MODS2) {
-  await withMods([id], async (g) => {
-    await g.page.waitForTimeout(500); // let the first events (ready, chunkGenerated) run
-    check(`${id} loads alone`, noProblems(g), [`set ${g.order.join(', ')}`, ...problems(g)].join('; '));
+if (want('base')) {
+  for (const id of MODS2) {
+    await withMods([id], async (g) => {
+      await g.page.waitForTimeout(500); // let the first events (ready, chunkGenerated) run
+      check(`${id} loads alone`, noProblems(g), [`set ${g.order.join(', ')}`, ...problems(g)].join('; '));
+    });
+  }
+  await withMods(MODS2, async (g) => {
+    await g.page.waitForTimeout(500);
+    check(`all ${MODS2.length} 2.x mods load together`, noProblems(g), problems(g).join('; '));
   });
 }
-await withMods(MODS2, async (g) => {
-  await g.page.waitForTimeout(500);
-  check(`all ${MODS2.length} 2.x mods load together`, noProblems(g), problems(g).join('; '));
-});
 
 // ---------- deepvein_ores: zinc ore in the world, its tier, smelting, brass, storage, no game metals ----------
-if (MODS2.includes('deepvein_ores')) {
+if (want('deepvein_ores')) {
   await withMods(['deepvein_ores'], async (g, ids) => {
     const D = (k) => ids[`deepvein_ores:${k}`];
     const page = g.page;
@@ -156,8 +163,12 @@ if (MODS2.includes('deepvein_ores')) {
       const { WH } = await import('/src/consts.js');
       const { world, player } = window.game;
       const zinc = ids['deepvein_ores:zinc_ore'], deep = ids['deepvein_ores:deep_zinc_ore'];
-      const row = (id) => { const o = EXTRA_ORES.find((r) => r.block === id); return o ? [o.minY, o.maxY] : null; };
-      const rows = { zinc: row(zinc), deep: row(deep) };
+      // Zinc ore has two rows (its own band, and the Deepstone layer where its deep form takes over in
+      // Deepstone, mod API 1.4); deep zinc ore lies only in a row that names it as `deep`.
+      const rowsOf = (match) => EXTRA_ORES.filter(match).map((o) => [o.minY, o.maxY]);
+      const all = { zinc: rowsOf((r) => r.block === zinc), deep: rowsOf((r) => r.deep === deep) };
+      const rows = { zinc: all.zinc[0] || null, deep: all.deep[0] || null, deepRows: EXTRA_ORES.filter((r) => r.deep === deep).map((r) => ({ block: r.block, minY: r.minY, maxY: r.maxY })) };
+      const inside = (k, y) => all[k].some(([lo, hi]) => y >= lo && y <= hi);
       const pcx = Math.floor(player.pos[0]) >> 4, pcz = Math.floor(player.pos[2]) >> 4;
       const found = { zinc: 0, deep: 0 }, outside = { zinc: [], deep: [] };
       let chunks = 0;
@@ -169,7 +180,7 @@ if (MODS2.includes('deepvein_ores')) {
           const k = b === zinc ? 'zinc' : b === deep ? 'deep' : null;
           if (!k) continue;
           found[k]++;
-          if (!rows[k] || y < rows[k][0] || y > rows[k][1]) outside[k].push(y);
+          if (!inside(k, y)) outside[k].push(y);
         }
       }
       // What the mod registers: no copper, tin, silver or bronze of its own.
@@ -185,6 +196,8 @@ if (MODS2.includes('deepvein_ores')) {
       `${gen.found.zinc} in ${gen.chunks} chunks, row ${JSON.stringify(gen.rows.zinc)}; outside: ${gen.outside.zinc.join(',')}`);
     check('deepvein_ores: deep zinc ore generates round the spawn, only between its declared heights', gen.found.deep > 0 && gen.outside.deep.length === 0,
       `${gen.found.deep} in ${gen.chunks} chunks, row ${JSON.stringify(gen.rows.deep)}; outside: ${gen.outside.deep.join(',')}`);
+    check('deepvein_ores: deep zinc ore is the deep form (mod API 1.4 `deep`) of a zinc ore row in the Deepstone layer (y 12 to 44), not a row of its own',
+      JSON.stringify(gen.rows.deepRows) === JSON.stringify([{ block: ids['deepvein_ores:zinc_ore'], minY: 12, maxY: 44 }]), JSON.stringify(gen.rows.deepRows));
     check('deepvein_ores: zinc ore and deep zinc ore need harvest tier 3', JSON.stringify(gen.tiers) === '[3,3]', JSON.stringify(gen.tiers));
     const metals = gen.names.filter((k) => /copper|tin|silver|bronze/.test(k));
     check('deepvein_ores: registers none of copper, tin, silver or bronze', gen.names.length > 0 && metals.length === 0, `${metals.join(', ')} (of ${gen.names.length})`);
@@ -288,7 +301,7 @@ if (MODS2.includes('deepvein_ores')) {
 }
 
 // ---------- compact_blocks: each compressed block crafts and uncrafts; nine coal make the game's block ----------
-if (MODS2.includes('compact_blocks')) {
+if (want('compact_blocks')) {
   await withMods(['compact_blocks'], async (g, ids) => {
     const r = await g.page.evaluate(async (ids) => {
       const { CraftGrid } = await import('/src/screens.js');
@@ -328,7 +341,7 @@ if (MODS2.includes('compact_blocks')) {
 }
 
 // ---------- forgewright: brass and silver tools and armor craft, harvest, wear, till; a full set earns the achievement ----------
-if (MODS2.includes('forgewright')) {
+if (want('forgewright')) {
   await withMods(['forgewright'], async (g, ids) => {
     const page = g.page;
     const F = (k) => ids[`forgewright:${k}`];
@@ -415,21 +428,41 @@ if (MODS2.includes('forgewright')) {
     check('forgewright: a silver pickaxe (tier 5) harvests the game\'s skyglass ore', mined.silverSky.gone && mined.silverSky.drops.length > 0 && mined.silverSky.drops.every(([id]) => id === ids.SHARD), J(mined));
 
     // Wearing the four brass pieces: the armor points they declare, on the player and in the HUD.
+    // Fully Fitted (mod API 1.4: api.player.armor and armorChanged) is earned by wearing a full set of
+    // one metal in Survival: not in Creative, not for a mixed set.
     const worn = await page.evaluate(async ({ ids, pieces }) => {
       const { ITEMS } = await import('/src/items.js');
-      const { inv, player } = window.game;
+      const { inv, player, achievements } = window.game;
+      const frames = (n) => new Promise((r) => { let k = 0; const f = () => (++k >= n ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+      const stack = (id) => (id ? { id, count: 1, dur: ITEMS[id].armor?.dur ?? 1 } : null);
+      const wear = (metals) => pieces.forEach((p, i) => { inv.armor[i] = stack(ids[`forgewright:${metals[i]}_${p}`]); });
+      const has = () => achievements.tracker.has('forgewright:full_kit');
+      const before = has();
+      player.mode = 'creative';
+      wear(['brass', 'brass', 'brass', 'brass']);
+      await frames(10);
+      const creative = has();
+      inv.armor.fill(null);
+      await frames(3);
       player.mode = 'survival';
+      wear(['brass', 'brass', 'brass', 'silver']);
+      await frames(10);
+      const mixed = has();
       const declared = pieces.reduce((n, p) => n + (ITEMS[ids[`forgewright:brass_${p}`]]?.armor?.points || 0), 0);
-      pieces.forEach((p, i) => { const id = ids[`forgewright:brass_${p}`]; inv.armor[i] = id ? { id, count: 1, dur: ITEMS[id].armor?.dur ?? 1 } : null; });
-      await new Promise((r) => { let k = 0; const f = () => (++k >= 5 ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+      wear(['brass', 'brass', 'brass', 'brass']);
+      await frames(5);
       const el = document.getElementById('armor');
       const shields = [...el.querySelectorAll('img')].reduce((n, img) => n + (img.dataset.fill === 'full' ? 2 : img.dataset.fill === 'half' ? 1 : 0), 0);
       const points = player.armor.points();
+      const full = has();
       inv.armor.fill(null);
-      return { declared, points, shields, hudShown: !el.hidden };
+      return { declared, points, shields, hudShown: !el.hidden, before, creative, mixed, full };
     }, { ids, pieces: PIECES });
     check('forgewright: wearing the four brass pieces gives the armor points they declare (player and HUD)',
       worn.declared > 0 && worn.points === worn.declared && worn.hudShown && worn.shields === worn.declared, J(worn));
+    check('forgewright: a full brass set worn in Creative, or a mixed set (3 brass + 1 silver) worn in Survival, does not earn Fully Fitted',
+      worn.before === false && worn.creative === false && worn.mixed === false, J(worn));
+    check('forgewright: wearing a full brass set in Survival earns Fully Fitted', worn.full === true, J(worn));
 
     // The brass hoe tills dirt.
     const till = await page.evaluate((ids) => {
@@ -448,7 +481,7 @@ if (MODS2.includes('forgewright')) {
     }, ids);
     check('forgewright: the brass hoe tills dirt into farmland', till.used === true && [ids.FARMLAND, ids.FARMLAND_WET].includes(till.block), J(till));
 
-    // The achievement: craft the four brass armor pieces at a crafting table, through its screen, in Survival.
+    // The armor pieces craft at a crafting table, through its screen, in Survival.
     const T = await page.evaluate((ids) => {
       const { world, player, inv } = window.game;
       player.mode = 'survival';
@@ -460,10 +493,8 @@ if (MODS2.includes('forgewright')) {
     }, ids);
     await page.evaluate((p) => { document.getElementById('menu').hidden = true; window.game.openBlock(...p); }, T);
     await page.waitForFunction(() => window.game.ui.screen === 'table', null, { timeout: 10000 });
-    // Silver boots first, then brass helmet, chestplate, leggings: a mixed set of four (3 brass + 1 silver) earns nothing.
-    // Then the brass boots complete the brass set.
     const steps = [['silver', 'boots'], ['brass', 'helmet'], ['brass', 'chestplate'], ['brass', 'leggings'], ['brass', 'boots']];
-    const earnedAfter = [], stepErrors = [];
+    const stepErrors = [];
     for (const [metal, piece] of steps) {
       await page.evaluate(({ shape, ingot }) => {
         const { ui } = window.game;
@@ -471,19 +502,11 @@ if (MODS2.includes('forgewright')) {
         ui.afterChange();
       }, { shape: SHAPES[piece], ingot: METALS[metal] });
       await page.click('#bs-out .slot', { modifiers: ['Shift'], timeout: 5000 }).catch((e) => stepErrors.push(`${metal} ${piece}: click on the output failed: ${e.message.split('\n')[0]}`));
-      const last = metal === 'brass' && piece === 'boots';
-      if (!last) {
-        await page.waitForFunction((id) => window.game.inv.countOf(id) === 1, F(`${metal}_${piece}`), { timeout: 5000 })
-          .catch((e) => stepErrors.push(`${metal} ${piece}: not in the inventory: ${e.message.split('\n')[0]}`));
-      }
-      earnedAfter.push(last
-        ? await page.waitForFunction(() => window.game.achievements.tracker.has('forgewright:full_kit'), null, { timeout: 10000 }).then(() => true, () => false)
-        : await page.evaluate(() => window.game.achievements.tracker.has('forgewright:full_kit')));
+      await page.waitForFunction((id) => window.game.inv.countOf(id) === 1, F(`${metal}_${piece}`), { timeout: 5000 })
+        .catch((e) => stepErrors.push(`${metal} ${piece}: not in the inventory: ${e.message.split('\n')[0]}`));
     }
     const got = await page.evaluate(({ ids, steps }) => steps.map(([m, p]) => window.game.inv.countOf(ids[`forgewright:${m}_${p}`])), { ids, steps });
-    check('forgewright: a mixed set (3 brass + 1 silver) does not earn Fully Fitted', J(earnedAfter.slice(0, 4)) === J([false, false, false, false]) && J(got.slice(0, 4)) === J([1, 1, 1, 1]),
-      J({ earnedAfter, got, stepErrors }));
-    check('forgewright: crafting the fourth piece of a brass armor set earns Fully Fitted', earnedAfter[4] === true && got[4] === 1, J({ earnedAfter, got, stepErrors }));
+    check('forgewright: silver boots and the four brass armor pieces craft at a crafting table', J(got) === J([1, 1, 1, 1, 1]) && stepErrors.length === 0, J({ got, stepErrors }));
     await page.keyboard.press('KeyE');
     check('forgewright: no problems after the section', noProblems(g), problems(g).join('; '));
   });
@@ -549,7 +572,7 @@ const placeEachSrc = `async (ids, list, again) => {
 }`;
 
 // ---------- masons_palette: chiseled, tile and pillar forms of five game stones craft and place; tile slabs and stairs ----------
-if (MODS2.includes('masons_palette')) {
+if (want('masons_palette')) {
   await withMods(['masons_palette'], async (g, ids) => {
     const page = g.page;
     const M = (k) => ids[`masons_palette:${k}`];
@@ -617,6 +640,31 @@ if (MODS2.includes('masons_palette')) {
     const badStairs = stairs.filter((id) => !(at(id)?.placed && at(id).shape === 'stairs' && at(id).facing === 'n' && at(id).got === id));
     check('masons_palette: each tile stairs places facing north (shape stairs)', badStairs.length === 0, J(stairs.map(at)));
 
+    // Pillars (mod API 1.4 shape pillar) lie along the side they are placed against: on the ground
+    // upright, against an east or west face east-west (~x), against a north or south face north-south (~z).
+    const lie = await page.evaluate(({ ids, keys }) => {
+      const game = window.game, { world, player } = game;
+      player.mode = 'creative'; player.fly = true; player.vel = [0, 0, 0];
+      const p0 = player.pos.map(Math.floor);
+      const out = [];
+      keys.forEach((k, n) => {
+        const x = p0[0] + 4 + n * 4, y = p0[1] + 45, z = p0[2] + 8;
+        for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) world.setBlock(x + dx, y + dy, z + dz, ids.AIR);
+        world.setBlock(x, y, z, ids.STONE);
+        player.pos = [x + 0.5, y + 3, z + 3.5];
+        const put = (normal) => {
+          const t = [x + normal[0], y + normal[1], z + normal[2]];
+          game.placeBlock({ hit: [x, y, z], normal, id: ids.STONE, point: [x + 0.5 + normal[0] * 0.5, y + 0.5 + normal[1] * 0.5, z + 0.5 + normal[2] * 0.5] }, ids[`masons_palette:${k}`]);
+          return world.getBlock(...t);
+        };
+        out.push({ k, up: put([0, 1, 0]), east: put([1, 0, 0]), south: put([0, 0, 1]) });
+      });
+      return out;
+    }, { ids, keys: Object.keys(FAMILIES).map((f) => `${f}_pillar`) });
+    const badLie = lie.filter((l) => l.up !== M(l.k) || l.east !== M(`${l.k}~x`) || l.south !== M(`${l.k}~z`));
+    check('masons_palette: each pillar stands upright on the ground and lies east-west or north-south against a wall (forms ~x, ~z)',
+      lie.length === 5 && badLie.length === 0, J({ badLie, lie }));
+
     // The achievement: craft a pillar at a crafting table, in Survival.
     const cells = [null, ids.POLISHED_MARBLE, null, null, ids.POLISHED_MARBLE, null, null, ids.POLISHED_MARBLE, null];
     const a = await tableCraft(page, ids, cells, 'masons_palette:raised_in_stone');
@@ -627,7 +675,7 @@ if (MODS2.includes('masons_palette')) {
 }
 
 // ---------- timberwright: parquet, shingles, crate, bookshelf, lattice from any wood; shingle slab and stairs ----------
-if (MODS2.includes('timberwright')) {
+if (want('timberwright')) {
   await withMods(['timberwright'], async (g, ids) => {
     const page = g.page;
     const W = (k) => ids[`timberwright:${k}`];
@@ -685,6 +733,34 @@ if (MODS2.includes('timberwright')) {
     check('timberwright: shingle stairs place facing north (shape stairs)', stairs.placed && stairs.got === W('shingle_stairs') && stairs.shape === 'stairs' && stairs.facing === 'n', J(stairs));
     check('timberwright: parquet and lattice place', parquet.placed && parquet.got === W('parquet') && lattice.placed && lattice.got === W('lattice'), J([parquet, lattice]));
 
+    // The crate (mod API 1.4 storage) opens the game's chest screen, keeps what is put in it, and
+    // drops it when broken.
+    const crate = await page.evaluate(async (ids) => {
+      const game = window.game, { world, player, inv, entities, breakBlock } = game;
+      player.mode = 'creative'; player.fly = true; player.vel = [0, 0, 0];
+      const p0 = player.pos.map(Math.floor);
+      const q = [p0[0] - 4, p0[1] + 50, p0[2] + 6];
+      for (let dy = -1; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) world.setBlock(q[0] + dx, q[1] + dy, q[2] + dz, dy < 0 ? ids.STONE : ids.AIR);
+      player.pos = [q[0] + 0.5, q[1], q[2] + 2.5];
+      const placed = game.placeBlock({ hit: [q[0], q[1] - 1, q[2]], normal: [0, 1, 0], id: ids.STONE, point: [q[0] + 0.5, q[1], q[2] + 0.5] }, ids['timberwright:crate']);
+      const d = world.dataAt(...q);
+      if (d && d.slots) d.slots[3] = { id: ids.APPLE, count: 7 };
+      inv.slots.fill(null);
+      const used = game.useHeld({ hit: q, normal: [0, 1, 0], id: world.getBlock(...q), point: [q[0] + 0.5, q[1] + 1, q[2] + 0.5] });
+      const screen = game.ui.screen;
+      if (game.ui.screen) game.ui.closeScreen();
+      player.mode = 'survival';
+      for (let i = 0; i < 9; i++) inv.slots[i] = { id: ids.AXE_IRON, count: 1, dur: 200 };
+      entities.items.length = 0;
+      breakBlock({ hit: q, id: ids['timberwright:crate'], normal: [0, 1, 0] });
+      const drops = {};
+      for (const it of entities.items) drops[it.id] = (drops[it.id] || 0) + it.count;
+      entities.items.length = 0;
+      return { placed, slots: d && Array.isArray(d.slots) ? d.slots.length : null, used, screen, drops };
+    }, ids);
+    check('timberwright: the crate holds 27 stacks, opens the game\'s chest screen, and drops what it holds when broken',
+      crate.placed && crate.slots === 27 && crate.screen === 'chest' && crate.drops[ids.APPLE] === 7 && crate.drops[W('crate')] === 1, J(crate));
+
     // The achievement: craft shingle stairs at a crafting table, in Survival.
     const Q = W('shingles');
     const a = await tableCraft(page, ids, [Q, null, null, Q, Q, null, Q, Q, Q], 'timberwright:raise_the_roof');
@@ -740,7 +816,7 @@ const scanChunksSrc = `async (want) => {
 }`;
 
 // ---------- hearthside_kitchen: the berry bush crop, wild bushes in forests, flour and dishes, no game crops ----------
-if (MODS2.includes('hearthside_kitchen')) {
+if (want('hearthside_kitchen')) {
   await withMods(['hearthside_kitchen'], async (g, ids) => {
     const page = g.page;
     const H = (k) => ids[`hearthside_kitchen:${k}`];
@@ -836,11 +912,38 @@ if (MODS2.includes('hearthside_kitchen')) {
     check(`hearthside_kitchen: wild ripe bushes generate in the ${forestChunks.length} forest chunks scanned`, forestChunks.length >= 8 && scan.placed.length > 0,
       J({ chunks: scan.chunks, placed: scan.placed.length }));
     check(`hearthside_kitchen: none in the ${desertChunks.length} desert chunks scanned`, desertChunks.length >= 4 && inDesert.length === 0, J({ desertChunks, inDesert }));
-    const bad = scan.placed.filter((p) => p.id !== H(ripeKey) || p.before !== ids.AIR || p.below !== ids.GRASS || !BUSH_BIOMES.includes(p.biome));
+    const bad = scan.placed.filter((p) => p.id !== H('berry_bush~wild') || p.before !== ids.AIR || p.below !== ids.GRASS || !BUSH_BIOMES.includes(p.biome));
     const perChunk = {};
     for (const p of scan.placed) perChunk[`${p.cx},${p.cz}`] = (perChunk[`${p.cx},${p.cz}`] || 0) + 1;
-    check('hearthside_kitchen: every block it sets in generation is a ripe bush, in an air cell, on grass, in a forest column; at most 3 a chunk',
+    check('hearthside_kitchen: every block it sets in generation is a wild bush (berry_bush~wild), in an air cell, on grass, in a forest column; at most 3 a chunk',
       bad.length === 0 && Object.values(perChunk).every((n) => n <= 3), J({ bad: bad.slice(0, 5), perChunk }));
+
+    // The wild bush (mod API 1.4 crop `wild`): a wild crop to the game, it stays when a block next to
+    // it changes (the 2.0.0 workaround, a ripe stage on grass, popped off), and breaking it in Survival
+    // drops a ripe bush's berries.
+    const wild = await page.evaluate(async ({ ids, wildId }) => {
+      const { BLOCKS } = await import('/src/blocks.js');
+      const { world, player, inv, entities, breakBlock } = window.game;
+      player.mode = 'survival';
+      const p0 = player.pos.map(Math.floor);
+      const q = [p0[0] + 3, p0[1] + 40, p0[2] + 3];
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) { world.setBlock(q[0] + dx, q[1] - 1, q[2] + dz, ids.GRASS); world.setBlock(q[0] + dx, q[1], q[2] + dz, 0); }
+      world.setBlock(...q, wildId);
+      world.setBlock(q[0] + 1, q[1], q[2], ids.STONE); // a neighbour changes
+      world.setBlock(q[0] + 1, q[1], q[2], 0);
+      await new Promise((r) => { let k = 0; const f = () => (++k >= 10 ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+      const stays = world.getBlock(...q) === wildId;
+      const crop = BLOCKS[wildId]?.wildOf ?? null;
+      inv.slots.fill(null);
+      entities.items.length = 0;
+      breakBlock({ hit: q, id: wildId, normal: [0, 1, 0] });
+      const drops = entities.items.map((it) => [it.id, it.count]);
+      entities.items.length = 0;
+      return { stays, crop, gone: world.getBlock(...q) === 0, drops };
+    }, { ids, wildId: H('berry_bush~wild') });
+    const wildBerries = sum(wild.drops, H('berries'));
+    check('hearthside_kitchen: a wild bush stays when a block next to it changes, and breaking it drops a ripe bush\'s berries',
+      wild.stays && wild.gone && wildBerries >= rmin && wildBerries <= rmax && wild.drops.every(([i]) => i === H('berries')), J({ wild, rmin, rmax }));
 
     // Grids: flour from the game's wheat, each dish from its recipe, the game's bread untouched.
     const name = (r) => ids[r];
@@ -884,10 +987,17 @@ if (MODS2.includes('hearthside_kitchen')) {
       const why = eaten ? null : await page.evaluate(() => ({ state: window.game.state, useBlocked: window.game.useBlocked, pitch: window.game.player.pitch, held: window.game.inv.slots[window.game.ui.game.getSelected()] }));
       await page.evaluate(() => window.dispatchEvent(new MouseEvent('mouseup', { button: 2 })));
       const hunger = await page.evaluate(() => window.game.player.hunger);
-      ate.push([k, it.food, hunger - 2, eaten ? 'eaten' : `not eaten in 4 game seconds: ${JSON.stringify(why)}`]);
+      const bowls = await page.evaluate((id) => window.game.inv.countOf(id), ids.BOWL);
+      ate.push([k, it.food, hunger - 2, eaten ? 'eaten' : `not eaten in 4 game seconds: ${JSON.stringify(why)}`, bowls]);
     }
     const badFood = ate.filter(([, food, got, eaten]) => got !== food || eaten !== 'eaten');
     check(`hearthside_kitchen: eating each of its ${foods.length} foods restores the food it declares`, foods.length >= 7 && badFood.length === 0, J(ate));
+    // Hearty Stew and Garden Salad (mod API 1.4 `returns`) leave a Bowl, as the game's Tomato Soup does; the others nothing.
+    const bowlWrong = ate.filter(([k, , , , bowls]) => bowls !== (content.items[k].returns === 'BOWL' ? 1 : 0));
+    const withBowl = Object.entries(content.items).filter(([, it]) => it.returns === 'BOWL').map(([k]) => k).sort();
+    const bowlIn = content.recipes.filter((r) => r.inputs.some(([n]) => n === 'BOWL')).map((r) => r.output[0].split(':')[1]).sort();
+    check('hearthside_kitchen: Hearty Stew and Garden Salad need a Bowl and give it back when eaten; no other food leaves one',
+      J(withBowl) === J(['garden_salad', 'hearty_stew']) && J(bowlIn) === J(withBowl) && bowlWrong.length === 0, J({ withBowl, bowlIn, bowlWrong }));
     // The achievement for the tart: craft one at a crafting table, in Survival.
     const B_ = H('berries'), FL = H('flour');
     const a = await tableCraft(page, ids, [B_, B_, B_, B_, FL, null, null, null, null], 'hearthside_kitchen:sweet_tooth');
@@ -899,7 +1009,7 @@ if (MODS2.includes('hearthside_kitchen')) {
 }
 
 // ---------- verdant_wilds: each flower only in the biomes it names; no fern, cattail, moss, logs or cobble ----------
-if (MODS2.includes('verdant_wilds')) {
+if (want('verdant_wilds')) {
   await withMods(['verdant_wilds'], async (g, ids) => {
     const page = g.page;
     const V = (k) => ids[`verdant_wilds:${k}`];
@@ -992,7 +1102,7 @@ const useOnSrc = `(p, item, count) => {
 }`;
 
 // ---------- lumen_lanterns: gold, iron, paper (four colours) lanterns and the sea lamp craft, place and light a dark box ----------
-if (MODS2.includes('lumen_lanterns')) {
+if (want('lumen_lanterns')) {
   await withMods(['lumen_lanterns'], async (g, ids) => {
     const page = g.page;
     const L = (k) => ids[`lumen_lanterns:${k}`];
@@ -1064,12 +1174,12 @@ if (MODS2.includes('lumen_lanterns')) {
 }
 
 // ---------- survivalist_kit: recipes from any wood, the campfire cooks the game's raw foods and warms, achievement ----------
-if (MODS2.includes('survivalist_kit')) {
+if (want('survivalist_kit')) {
   await withMods(['survivalist_kit'], async (g, ids) => {
     const page = g.page;
     const S = (k) => ids[`survivalist_kit:${k}`];
     const J = (x) => JSON.stringify(x);
-    const { COOKING = {} } = await import(pathToFileURL(path.join(MODS, 'survivalist_kit', 'main.js')).href);
+    const modExports = await import(pathToFileURL(path.join(MODS, 'survivalist_kit', 'main.js')).href);
 
     const reg = await page.evaluate(async () => {
       const { BLOCKS } = await import('/src/blocks.js');
@@ -1105,8 +1215,11 @@ if (MODS2.includes('survivalist_kit')) {
       const name = (id) => Object.keys(I).find((k) => I[k] === id);
       return SMELTS.filter((s) => typeof s.in === 'number' && ITEMS[s.in]?.food).map((s) => [name(s.in), name(s.out[0])]).sort();
     });
-    check('survivalist_kit: its cooking table is the game\'s raw -> cooked foods (every food row of the smelting list)',
-      gameFoods.length >= 3 && J(Object.entries(COOKING).sort()) === J(gameFoods), J({ mod: COOKING, game: gameFoods }));
+    // The campfire reads the game's smelting list (mod API 1.4 api.recipes.smeltResult): it cooks every
+    // food row of it, and nothing that smelts into something other than food.
+    const COOKING = Object.fromEntries(gameFoods);
+    check('survivalist_kit: keeps no cooking table of its own (it reads the game\'s smelting list)', modExports.COOKING === undefined && typeof modExports.campfireResult === 'function',
+      J(Object.keys(modExports)));
 
     // Cooking over a placed campfire, in Survival: each raw food, Potato (new in 2.5, unknown to 1.0) first.
     const fire = await page.evaluate(async (ids) => {
@@ -1137,6 +1250,9 @@ if (MODS2.includes('survivalist_kit')) {
       fire.placed && fire.got === S('campfire') && cooked[0].use.looked === S('campfire') && cooked[0].raw_left === 0 && cooked[0].cooked === 3, J({ fire, potato: cooked[0] }));
     const bad = cooked.filter((c) => c.raw_left !== 0 || c.cooked !== 3);
     check(`survivalist_kit: the campfire cooks each of the ${order.length} raw foods of its table`, bad.length === 0, J(cooked));
+    const iron = await page.evaluate(`(${useOnSrc})(${J(fire.at)}, ${ids.RAW_IRON}, 3)`);
+    const ironLeft = await page.evaluate((ids) => [ids.RAW_IRON, ids.IRON_INGOT].map((id) => window.game.inv.countOf(id)), ids);
+    check('survivalist_kit: the campfire does not smelt Raw Iron (it smelts in a furnace, into no food)', iron.looked === S('campfire') && J(ironLeft) === J([3, 0]), J({ iron, ironLeft }));
     const badToast = cooked.filter((c) => c.toast.text !== c.toast.want);
     check('survivalist_kit: the cooking toast names the cooked food ("Cooked over the fire: Baked Potato ×3")', badToast.length === 0, J(cooked.map((c) => c.toast)));
     const earned = await page.waitForFunction(() => window.game.achievements.tracker.has('survivalist_kit:camp_cook'), null, { timeout: 5000 }).then(() => true, () => false);
@@ -1168,7 +1284,7 @@ if (MODS2.includes('survivalist_kit')) {
 }
 
 // ---------- wayfarer_stones: waystone from any wood, named by the game's biome names, travel, return scroll, achievement ----------
-if (MODS2.includes('wayfarer_stones')) {
+if (want('wayfarer_stones')) {
   await withMods(['wayfarer_stones'], async (g, ids) => {
     const page = g.page;
     const W = (k) => ids[`wayfarer_stones:${k}`];
@@ -1304,7 +1420,7 @@ const wandSrc = `(p, wand, shard, shards) => {
 }`;
 
 // ---------- runic_arcana: lumina ore deep down, the growth wand on game and mod crops, no shard for nothing, recipes, achievements ----------
-if (MODS2.includes('runic_arcana')) {
+if (want('runic_arcana')) {
   await withMods(['runic_arcana', 'hearthside_kitchen'], async (g, ids) => {
     const page = g.page;
     const R = (k) => ids[`runic_arcana:${k}`];
@@ -1410,24 +1526,15 @@ if (MODS2.includes('runic_arcana')) {
     const glow = await page.waitForFunction(() => window.game.achievements.tracker.has('runic_arcana:gloom_to_glow'), null, { timeout: 5000 }).then(() => true, () => false);
     check('runic_arcana: the arcane altar turns one Gloom Essence into 4 lumina shards and earns Gloom to Glow (Survival)',
       altar.looked === R('arcane_altar') && J(got) === J([0, 4]) && glow, J({ altar, got, glow }));
-    // Its crop table is the game's own: all six crops' last stages, and the pumpkin's last vine growing into a Pumpkin.
-    const { GAME_CROPS: RUNIC_CROPS = {}, GROWS_INTO = {} } = await import(pathToFileURL(path.join(MODS, 'runic_arcana', 'main.js')).href);
-    const gameCrops = await page.evaluate(async () => {
-      const { CROPS } = await import('/src/content.js');
-      const { B, BLOCKS } = await import('/src/blocks.js');
-      const name = (id) => Object.keys(B).find((k) => B[k] === id);
-      const last = Object.fromEntries(CROPS.map((c) => [c.block, c.stages - 1]));
-      const into = {};
-      for (const c of CROPS) { const n = BLOCKS[B[`${c.block}_${c.stages - 1}`]].crop.next; if (n !== null) into[c.block] = name(n); }
-      return { last, into };
-    });
-    check('runic_arcana: its crop table is the game\'s CROPS (six crops, last stages, the pumpkin vine grows into a Pumpkin)',
-      Object.keys(gameCrops.last).length === 6 && J(RUNIC_CROPS) === J(gameCrops.last) && J(GROWS_INTO) === J(gameCrops.into), J({ mod: [RUNIC_CROPS, GROWS_INTO], game: gameCrops }));
+    // No crop table of its own: it reads crops from the game (mod API 1.4 api.blocks.info crop), so a
+    // crop a later game adds grows too.
+    const runic = await import(pathToFileURL(path.join(MODS, 'runic_arcana', 'main.js')).href);
+    check('runic_arcana: keeps no crop table of its own (GAME_CROPS and GROWS_INTO are gone)', runic.GAME_CROPS === undefined && runic.GROWS_INTO === undefined, J(Object.keys(runic)));
     check('runic_arcana: no problems after the section', noProblems(g), problems(g).join('; '));
   });
 
   // With Verdant Wilds the wand plants its flowers on grass, spending a shard for each try that did.
-  if (MODS2.includes('verdant_wilds')) {
+  if (want('verdant_wilds')) {
     await withMods(['runic_arcana', 'verdant_wilds'], async (g, ids) => {
       const page = g.page;
       const J = (x) => JSON.stringify(x);
@@ -1453,8 +1560,16 @@ if (MODS2.includes('runic_arcana')) {
   }
 }
 
-// ---------- brassworks: harvester (ripe game and mod crops, replant, unripe left), drill rig to below y 126, recipes, achievement ----------
-if (MODS2.includes('brassworks')) {
+// ---------- brassworks: machines with their own slots (mod API 1.4 storage), harvester, drill rig to below y 126, a 2.0.0 world's machines, recipes, achievement ----------
+if (want('brassworks')) {
+  /** In the page: what the storage block at p holds, by id ({ id: count }), or null if it holds nothing at all (no storage). */
+  const boxSrc = `(p) => {
+    const d = window.game.world.dataAt(...p);
+    if (!d || !Array.isArray(d.slots)) return null;
+    const out = {};
+    for (const s of d.slots) if (s) out[s.id] = (out[s.id] || 0) + s.count;
+    return out;
+  }`;
   await withMods(['brassworks', 'hearthside_kitchen', ...(MODS2.includes('wayfarer_stones') ? ['wayfarer_stones'] : [])], async (g, ids) => {
     const page = g.page;
     const M = (k) => ids[`brassworks:${k}`];
@@ -1463,14 +1578,26 @@ if (MODS2.includes('brassworks')) {
       const { emit } = await import('/src/modding.js');
       for (let i = 0; i < n; i++) emit('tick', { dt });
     }, { n, dt });
+    const box = (p) => page.evaluate(`(${boxSrc})(${J(p)})`);
+    const toast = () => page.evaluate(() => document.getElementById('block-name').textContent);
+    // Sneak + right-click (the sneak key held around the click).
+    // The game reads the sneak key only while playing, so this starts play first if needed.
+    const sneakUse = async (p, item = null, count = 0) => {
+      if (await page.evaluate(() => window.game.state !== 'playing')) await play(page);
+      await page.keyboard.down('ShiftLeft');
+      const r = await page.evaluate(`(${useOnSrc})(${J(p)}, ${item}, ${count})`);
+      await page.keyboard.up('ShiftLeft');
+      return r;
+    };
+    const closeScreen = () => page.evaluate(() => { if (window.game.ui.screen) window.game.ui.closeScreen(); });
 
     const reg = await page.evaluate(async () => {
       const { BLOCKS } = await import('/src/blocks.js');
       const { ITEMS } = await import('/src/items.js');
       const keys = [];
-      BLOCKS.forEach((b) => { if (b && b.mod === 'brassworks') keys.push(b.key.split(':')[1]); });
-      for (const it of Object.values(ITEMS)) if (it && it.mod === 'brassworks') keys.push(it.key.split(':')[1]);
-      return keys.sort();
+      BLOCKS.forEach((b) => { if (b && b.mod === 'brassworks' && !/~/.test(b.key)) keys.push(b.key.split(':')[1]); });
+      for (const it of Object.values(ITEMS)) if (it && it.mod === 'brassworks' && !it.isBlock) keys.push(it.key.split(':')[1]);
+      return [...new Set(keys)].sort();
     });
     check('brassworks: registers its four (generator, drill rig, harvester, brass gear)',
       J(reg) === J(['brass_gear', 'cobble_generator', 'crop_harvester', 'drill_rig']), J(reg));
@@ -1484,14 +1611,15 @@ if (MODS2.includes('brassworks')) {
       [G, G, G, N, ids.PICK_STONE, N, null, N, null],
       [G, ids.AXE_STONE, G, BR, null, BR, null, null, null],
     ];
-    const want = [['brass gear', [G, 1]], ['cobblestone generator', [M('cobble_generator'), 1]], ['drill rig (game Bronze Ingots)', [M('drill_rig'), 1]], ['crop harvester', [M('crop_harvester'), 1]]];
+    const wantOut = [['brass gear', [G, 1]], ['cobblestone generator', [M('cobble_generator'), 1]], ['drill rig (game Bronze Ingots)', [M('drill_rig'), 1]], ['crop harvester', [M('crop_harvester'), 1]]];
     const made = await page.evaluate(`(${gridSrc})(${J(grids)})`);
-    const wrong = want.map(([what, out], i) => (J(made[i]) === J(out) ? null : `${what}: ${J(made[i])}`)).filter(Boolean);
+    const wrong = wantOut.map(([what, out], i) => (J(made[i]) === J(out) ? null : `${what}: ${J(made[i])}`)).filter(Boolean);
     check('brassworks: gear, generator, drill rig (from the game\'s Bronze Ingot) and harvester craft', wrong.length === 0, wrong.join('; '));
 
     // The harvester, placed through the game's placing code on a stone pad, with ripe Wheat, unripe
-    // Carrot and a ripe berry bush on farmland 2 blocks from it.
+    // Carrot and a ripe berry bush on farmland 2 blocks from it. It works in Survival.
     const p = await page.evaluate(`(${padSrc})(${J(ids)}, ${ids.STONE}, 6)`);
+    const H = [p[0], p[1] + 1, p[2]];
     const set = await page.evaluate(({ p, ids }) => {
       const game = window.game, { world, player } = game;
       player.mode = 'creative';
@@ -1501,8 +1629,10 @@ if (MODS2.includes('brassworks')) {
       player.pos = [x + 0.5, y + 1, z - 1.5];
       const id = ids['brassworks:crop_harvester'];
       const placed = id !== undefined && game.placeBlock({ hit: [x, y, z], normal: [0, 1, 0], id: ids.STONE, point: [x + 0.5, y + 1, z + 0.5] }, id);
+      player.mode = 'survival';
       return { placed };
     }, { p, ids });
+    const earnedBefore = await page.evaluate(() => window.game.achievements.tracker.has('brassworks:clockwork_harvest'));
     await ticks(2, 2.5); // one harvester step (every 4 s)
     const field = await page.evaluate(({ p }) => {
       const { world } = window.game, [x, y, z] = p;
@@ -1511,13 +1641,21 @@ if (MODS2.includes('brassworks')) {
     check('brassworks: the harvester replants ripe game Wheat at its first stage and leaves the unripe Carrot alone',
       set.placed && field.wheat === ids.WHEAT_CROP_0 && field.carrot === ids.CARROT_CROP_1, J({ set, field, want: [ids.WHEAT_CROP_0, ids.CARROT_CROP_1] }));
     check('brassworks: the harvester harvests a ripe Hearthside berry bush and replants it', field.bush === ids['hearthside_kitchen:berry_bush'], J(field));
-    await page.evaluate(() => { window.game.player.mode = 'survival'; });
-    const before = await page.evaluate(() => window.game.achievements.tracker.has('brassworks:clockwork_harvest'));
-    const take = await page.evaluate(`(${useOnSrc})(${J([p[0], p[1] + 1, p[2]])}, null, 0)`);
-    const got = await page.evaluate((ids) => ['WHEAT', 'CARROT', 'hearthside_kitchen:berries'].map((k) => window.game.inv.countOf(ids[k])), ids);
-    check('brassworks: right-clicking the harvester hands over wheat and berries, and no carrot', take.looked === M('crop_harvester') && got[0] >= 1 && got[1] === 0 && got[2] >= 1, J({ take, got }));
-    const earned = await page.waitForFunction(() => window.game.achievements.tracker.has('brassworks:clockwork_harvest'), null, { timeout: 5000 }).then(() => true, () => false);
-    check('brassworks: collecting a harvest from the harvester in Survival earns Clockwork Harvest', before === false && earned, J({ before, earned }));
+    const held = await box(H);
+    check('brassworks: what the harvester picks goes into its own slots: wheat and berries, no carrot',
+      !!held && held[ids.WHEAT] >= 1 && !held[ids.CARROT] && held[ids['hearthside_kitchen:berries']] >= 1, J(held));
+    const earned = await page.evaluate(() => window.game.achievements.tracker.has('brassworks:clockwork_harvest'));
+    check('brassworks: a harvester picking a crop in Survival earns Clockwork Harvest', earnedBefore === false && earned, J({ earnedBefore, earned }));
+    // Right-click opens its slots in the game's chest screen; sneak + right-click shows its status instead.
+    const open = await page.evaluate(`(${useOnSrc})(${J(H)}, null, 0)`);
+    const screen = await page.evaluate(() => window.game.ui.screen);
+    await closeScreen();
+    const status = await sneakUse(H);
+    const statusScreen = await page.evaluate(() => window.game.ui.screen);
+    const statusText = await toast();
+    check('brassworks: right-clicking a machine opens its slots (the chest screen); sneak + right-click shows what it holds without opening it',
+      open.looked === M('crop_harvester') && screen === 'chest' && status.looked === M('crop_harvester') && statusScreen === null && /^Holding .*Wheat/.test(statusText), J({ open, screen, statusScreen, statusText }));
+    await closeScreen();
 
     // The drill rig at y 300 over a column with no fluid down to y 100, fuelled with 8 coal.
     const drill = await page.evaluate(async (ids) => {
@@ -1532,31 +1670,32 @@ if (MODS2.includes('brassworks')) {
         if (!ok) continue;
         // Iron ore (tier 3: more than the drill's stone pickaxe) and copper ore (tier 2) on the way down.
         world.setBlock(x, 296, z, ids.IRON_ORE); world.setBlock(x, 295, z, ids.COPPER_ORE);
-        // A mod ore (key ending in _ore) does not stop it.
+        // A mod ore does not stop it, and nor does a mod block with no use of its own (a block of zinc).
         world.setBlock(x, 294, z, ids['deepvein_ores:zinc_ore']);
+        world.setBlock(x, 293, z, ids['deepvein_ores:zinc_block']);
         world.setBlock(x, 300, z, ids['brassworks:drill_rig']);
         return { x, z, at125: world.getBlock(x, 125, z) };
       }
       return null;
     }, ids);
     const D = drill && [drill.x, 300, drill.z];
-    const adopt = D && await page.evaluate(`(${useOnSrc})(${J(D)}, null, 0)`);
     const fuel = D && await page.evaluate(`(${useOnSrc})(${J(D)}, ${ids.COAL}, 8)`);
+    const fuelToast = await toast();
     const coalLeft = await page.evaluate((ids) => window.game.inv.countOf(ids.COAL), ids);
     await ticks(400, 2);
     const dug = D && await page.evaluate(({ x, z }) => {
       const { world } = window.game;
       let low = 300;
       while (low > 1 && world.getBlock(x, low - 1, z) === 0) low--;
-      return { low, at125: world.getBlock(x, 125, z) };
+      return { low, at125: world.getBlock(x, 125, z), at293: world.getBlock(x, 293, z) };
     }, drill);
-    const out = D && await page.evaluate(`(${useOnSrc})(${J(D)}, null, 0)`);
-    const items = await page.evaluate((ids) => ['RAW_IRON', 'RAW_COPPER', 'COBBLE'].map((k) => window.game.inv.countOf(ids[k])), ids);
-    check('brassworks: a drill rig at y 300, fuelled with 8 coal, digs its shaft (through a deepvein_ores zinc ore) to below y 126',
-      !!drill && adopt.looked === M('drill_rig') && coalLeft === 0 && dug.low < 126 && dug.at125 === 0, J({ drill, adopt, fuel, coalLeft, dug }));
-    check('brassworks: the drill keeps what a stone pickaxe harvests (copper ore, stone) and gets nothing from iron ore', items[0] === 0 && items[1] >= 1 && items[2] > 0, J({ out, items }));
+    const dHeld = D ? await box(D) : null;
+    check('brassworks: a drill rig at y 300, fuelled with 8 coal (16 blocks each, from the game\'s fuel list), digs its shaft through a zinc ore and a block of zinc to below y 126',
+      !!drill && fuel.looked === M('drill_rig') && fuelToast === 'Drill fuel: 128 blocks' && coalLeft === 0 && dug.low < 126 && dug.at125 === 0 && dug.at293 === 0, J({ drill, fuel, fuelToast, coalLeft, dug }));
+    check('brassworks: the drill keeps, in its slots, what a stone pickaxe harvests (copper ore, stone) and gets nothing from iron ore',
+      !!dHeld && !dHeld[ids.RAW_IRON] && dHeld[ids.RAW_COPPER] >= 1 && dHeld[ids.COBBLE] > 0, J(dHeld));
 
-    // A drill stops at water and leaves it.
+    // A drill fuelled with a Block of Coal (144 blocks, as the game's furnace burns it nine times as long) stops at water and leaves it.
     const wp = await page.evaluate(`(${padSrc})(${J(ids)}, ${ids.STONE}, -14)`);
     const wet = await page.evaluate(({ p, ids }) => {
       const { world } = window.game, [x, y, z] = [p[0], p[1] + 4, p[2]];
@@ -1565,34 +1704,69 @@ if (MODS2.includes('brassworks')) {
       world.setBlock(x, y - 1, z, ids.STONE); world.setBlock(x, y - 2, z, ids.WATER); world.setBlock(x, y - 3, z, ids.STONE);
       return [x, y, z];
     }, { p: wp, ids });
-    await page.evaluate(`(${useOnSrc})(${J(wet)}, null, 0)`);
-    await page.evaluate(`(${useOnSrc})(${J(wet)}, ${ids.COAL}, 2)`);
+    await page.evaluate(`(${useOnSrc})(${J(wet)}, ${ids.COAL_BLOCK}, 1)`);
+    const blockToast = await toast();
     await ticks(20, 2);
     const wetAfter = await page.evaluate(({ wet, ids }) => [1, 2, 3].map((d) => window.game.world.getBlock(wet[0], wet[1] - d, wet[2])), { wet, ids });
+    await sneakUse(wet);
+    const wetStatus = await toast();
+    check('brassworks: a Block of Coal fuels a drill for 144 blocks', blockToast === 'Drill fuel: 144 blocks', blockToast);
+    // Not fuel by hand: a Lava Bucket (one to a stack; the furnace would hand the bucket back) and
+    // logs (worth under half a coal). The click opens the drill's slots and nothing is taken.
+    const notFuel = [];
+    for (const [k, n] of [['LAVA_BUCKET', 1], ['LOG', 3]]) {
+      const u = await page.evaluate(`(${useOnSrc})(${J(wet)}, ${ids[k]}, ${n})`);
+      const screen = await page.evaluate(() => window.game.ui.screen);
+      await closeScreen();
+      notFuel.push({ k, looked: u.looked, screen, left: await page.evaluate((id) => window.game.inv.countOf(id), ids[k]), block: await page.evaluate((w) => window.game.world.getBlock(...w), wet) });
+    }
+    check('brassworks: a Lava Bucket or logs in hand are not burnt by the drill: the click opens its slots and they are kept',
+      notFuel.every((f) => f.looked === M('drill_rig') && f.screen === 'chest' && f.left === (f.k === 'LOG' ? 3 : 1) && f.block === M('drill_rig')), J(notFuel));
     check('brassworks: a drill digs the stone under it and stops at water, leaving it and what lies below',
-      J(wetAfter) === J([0, ids.WATER, ids.STONE]), J({ wetAfter, want: [0, ids.WATER, ids.STONE] }));
+      J(wetAfter) === J([0, ids.WATER, ids.STONE]) && /fuel 143 · depth 1 · finished/.test(wetStatus), J({ wetAfter, want: [0, ids.WATER, ids.STONE], wetStatus }));
+
     // A drill stops at another Brassworks machine in its shaft: the machine and what it holds survive.
     const gp = await page.evaluate(`(${padSrc})(${J(ids)}, ${ids.STONE}, -22)`);
     const gen = [gp[0], gp[1] + 2, gp[2]], rig = [gp[0], gp[1] + 4, gp[2]];
     await page.evaluate(({ gen, ids }) => { if (ids['brassworks:cobble_generator'] !== undefined) window.game.world.setBlock(...gen, ids['brassworks:cobble_generator']); }, { gen, ids });
-    await page.evaluate(`(${useOnSrc})(${J(gen)}, null, 0)`); // connect the generator
+    await sneakUse(gen); // a machine set without an event is taken on at its first click
     await ticks(6, 3); // it makes cobblestone
     await page.evaluate(({ gen, rig, ids }) => {
       const { world } = window.game;
       world.setBlock(gen[0], gen[1] + 1, gen[2], ids.STONE);
       if (ids['brassworks:drill_rig'] !== undefined) world.setBlock(...rig, ids['brassworks:drill_rig']);
     }, { gen, rig, ids });
-    await page.evaluate(`(${useOnSrc})(${J(rig)}, null, 0)`);
     await page.evaluate(`(${useOnSrc})(${J(rig)}, ${ids.COAL}, 2)`);
     await ticks(20, 2);
     const genAfter = await page.evaluate(({ gen }) => [window.game.world.getBlock(gen[0], gen[1] + 1, gen[2]), window.game.world.getBlock(...gen)], { gen });
-    await page.evaluate(({ rig }) => window.game.world.setBlock(...rig, 0), { rig }); // out of the way of the look down at the generator
-    const genUse = await page.evaluate(`(${useOnSrc})(${J(gen)}, null, 0)`);
-    const genCobble = await page.evaluate((ids) => window.game.inv.countOf(ids.COBBLE), ids);
-    check('brassworks: a drill above a cobblestone generator digs down to it and stops; the generator and its cobblestone survive',
-      genAfter[0] === 0 && genAfter[1] === M('cobble_generator') && genUse.looked === M('cobble_generator') && genCobble >= 4, J({ genAfter, genUse, genCobble }));
+    const genHeld = await box(gen);
+    check('brassworks: a drill above a cobblestone generator digs down to it and stops; the generator and the cobblestone in its slots survive',
+      genAfter[0] === 0 && genAfter[1] === M('cobble_generator') && !!genHeld && genHeld[ids.COBBLE] >= 4, J({ genAfter, genHeld }));
 
-    // A drill stops at a block of another mod that is not an ore: a wayfarer_stones waystone placed
+    // A drill stops at the game's chest: the chest and what it holds stay (2.0.0 broke it and lost them).
+    const cp = await page.evaluate(`(${padSrc})(${J(ids)}, ${ids.STONE}, 18)`);
+    const chest = await page.evaluate(({ cp, ids }) => {
+      const game = window.game, { world, player, inv } = game;
+      player.mode = 'creative';
+      player.pos = [cp[0] + 2.5, cp[1] + 1, cp[2] + 0.5];
+      const placed = game.placeBlock({ hit: cp, normal: [0, 1, 0], id: ids.STONE, point: [cp[0] + 0.5, cp[1] + 1, cp[2] + 0.5] }, ids.CHEST);
+      const at = [cp[0], cp[1] + 1, cp[2]];
+      const d = world.dataAt(...at);
+      if (d && d.slots) d.slots[0] = { id: ids.APPLE, count: 5 };
+      world.setBlock(at[0], at[1] + 1, at[2], ids.STONE);
+      const rig = [at[0], at[1] + 3, at[2]];
+      world.setBlock(...rig, ids['brassworks:drill_rig']);
+      player.mode = 'survival';
+      return { placed, at, rig, chestId: world.getBlock(...at) };
+    }, { cp, ids });
+    await page.evaluate(`(${useOnSrc})(${J(chest.rig)}, ${ids.COAL}, 2)`);
+    await ticks(20, 2);
+    const chestAfter = await page.evaluate(({ chest }) => ({ above: window.game.world.getBlock(chest.at[0], chest.at[1] + 1, chest.at[2]), id: window.game.world.getBlock(...chest.at) }), { chest });
+    const chestHeld = await box(chest.at);
+    check('brassworks: a drill above the game\'s chest digs down to it and stops; the chest and its apples stay',
+      chest.placed && chestAfter.above === 0 && chestAfter.id === chest.chestId && !!chestHeld && chestHeld[ids.APPLE] === 5, J({ chest, chestAfter, chestHeld }));
+
+    // A drill stops at a block of another mod with a use of its own: a wayfarer_stones waystone placed
     // through the game's placing code stays, and so does its entry in that mod's list.
     if (ids['wayfarer_stones:waystone'] !== undefined) {
       const sp = await page.evaluate(`(${padSrc})(${J(ids)}, ${ids.STONE}, 10)`);
@@ -1606,7 +1780,6 @@ if (MODS2.includes('brassworks')) {
         world.setBlock(...rig, ids['brassworks:drill_rig']);
         return { placed, stone, rig };
       }, { sp, ids });
-      await page.evaluate(`(${useOnSrc})(${J(ws.rig)}, null, 0)`);
       await page.evaluate(`(${useOnSrc})(${J(ws.rig)}, ${ids.COAL}, 2)`);
       await ticks(20, 2);
       const after = await page.evaluate(({ ws }) => {
@@ -1621,15 +1794,79 @@ if (MODS2.includes('brassworks')) {
         ws.placed && after.above === 0 && after.stone === ids['wayfarer_stones:waystone'] && after.entries.some((e) => J(e) === J(ws.stone)), J({ ws, after }));
     }
 
-    // Its crop table is the game's own: every field crop, its last stage and its seed (the pumpkin has no ripe stage).
-    const { GAME_CROPS: BRASS_CROPS = {} } = await import(pathToFileURL(path.join(MODS, 'brassworks', 'main.js')).href);
-    const gameRipe = await page.evaluate(async () => {
-      const { CROPS } = await import('/src/content.js');
-      return Object.fromEntries(CROPS.filter((c) => c.ripe).map((c) => [c.block, { last: c.stages - 1, seed: c.seed }]));
-    });
-    check('brassworks: its crop table (block, last stage, seed) is the game\'s CROPS with a ripe stage', J(BRASS_CROPS) === J(gameRipe), J({ mod: BRASS_CROPS, game: gameRipe }));
+    // Blocks a machine breaks are not the player's: the harvester picking a ripe berry bush above did
+    // not earn Hearthside's Bramble Picker. Breaking a drill gives back its unburnt coal, and the game
+    // drops what its slots hold.
+    const bramble = await page.evaluate(() => window.game.achievements.tracker.has('hearthside_kitchen:bramble_picker'));
+    check('brassworks: a berry bush the harvester picks does not earn Hearthside\'s Bramble Picker', bramble === false, J({ bramble }));
+    const broke = await page.evaluate(({ wet, ids }) => {
+      const { entities, breakBlock, player, inv } = window.game;
+      player.mode = 'survival';
+      inv.slots.fill(null);
+      for (let i = 0; i < 9; i++) inv.slots[i] = { id: ids.PICK_IRON, count: 1, dur: 200 };
+      entities.items.length = 0;
+      breakBlock({ hit: wet, id: ids['brassworks:drill_rig'], normal: [0, 1, 0] });
+      const out = {};
+      for (const it of entities.items) out[it.id] = (out[it.id] || 0) + it.count;
+      entities.items.length = 0;
+      return out;
+    }, { wet, ids });
+    check('brassworks: breaking a drill drops the drill and gives back its unburnt fuel as coal (143 blocks: 8 coal)', broke[M('drill_rig')] === 1 && broke[ids.COAL] === 8, J(broke));
+
+    // No crop or fuel tables of its own: it reads both from the game (mod API 1.4).
+    const exp = await import(pathToFileURL(path.join(MODS, 'brassworks', 'main.js')).href);
+    check('brassworks: keeps no crop or fuel table of its own (GAME_CROPS and DRILL_FUEL are gone)', exp.GAME_CROPS === undefined && exp.DRILL_FUEL === undefined, J(Object.keys(exp)));
     check('brassworks: no problems after the section', noProblems(g), problems(g).join('; '));
   });
+
+  // A world from the 2.0.0 mod: its machines' products were kept in the mod's own storage ('buf', by
+  // name). The first time such a machine's chunk is loaded they move into the machine's slots.
+  const POS = { gen: [8, 430, 8], drill: [12, 430, 8] };
+  const init = `(() => {
+    const real = Storage.prototype.getItem;
+    let done = false;
+    Storage.prototype.getItem = function (key) {
+      const v = real.call(this, key);
+      if (done || typeof key !== 'string' || !key.startsWith('blockhaven-mod-store2:')) return v;
+      done = true;
+      let s = null;
+      try { s = JSON.parse(v); } catch { s = null; }
+      if (!s || !s.mods) s = { mods: {} };
+      s.mods.brassworks = { machines: {
+        '${POS.gen.join()}': { type: 'generator', buf: { COBBLE: 5, 'deepvein_ores:raw_zinc': 3 }, fuel: 0, depth: 0, t: 0, done: false },
+        '${POS.drill.join()}': { type: 'drill', buf: { RAW_COPPER: 2 }, fuel: 40, depth: 3, t: 0, done: false },
+      } };
+      return JSON.stringify(s);
+    };
+  })()`;
+  await withMods(['brassworks'], async (g, ids) => {
+    const page = g.page;
+    const J = (x) => JSON.stringify(x);
+    const loaded = await page.evaluate(async ({ POS, ids }) => {
+      const { world, player } = window.game;
+      player.fly = true; player.vel = [0, 0, 0]; player.pos = [POS.gen[0] + 0.5, POS.gen[1] + 3, POS.gen[2] + 0.5];
+      for (let i = 0; i < 600 && !world.getChunk(0, 0); i++) await new Promise((r) => requestAnimationFrame(r));
+      if (!world.getChunk(0, 0)) return false;
+      world.setBlock(...POS.gen, ids['brassworks:cobble_generator']);
+      world.setBlock(...POS.drill, ids['brassworks:drill_rig']);
+      return true;
+    }, { POS, ids });
+    await page.evaluate(async () => { const { emit } = await import('/src/modding.js'); for (let i = 0; i < 2; i++) emit('tick', { dt: 2 }); });
+    const r = await page.evaluate(({ POS }) => {
+      const held = (p) => { const d = window.game.world.dataAt(...p); const o = {}; for (const s of d?.slots || []) if (s) o[s.id] = (o[s.id] || 0) + s.count; return o; };
+      let saved = null;
+      for (let i = 0; i < localStorage.length; i++) {
+        try { const v = JSON.parse(localStorage.getItem(localStorage.key(i))); if (v && v.mods && v.mods.brassworks) saved = v.mods.brassworks; } catch { /* not JSON */ }
+      }
+      return { gen: held(POS.gen), drill: held(POS.drill), saved: saved && saved.machines };
+    }, { POS });
+    const gk = POS.gen.join(), dk = POS.drill.join();
+    check('brassworks: a 2.0.0 generator\'s stored cobblestone and raw zinc move into its slots (it then makes more)',
+      loaded && r.gen[ids.COBBLE] >= 5 && r.gen[ids['deepvein_ores:raw_zinc']] === 3, J({ loaded, gen: r.gen }));
+    check('brassworks: a 2.0.0 drill\'s stored raw copper moves into its slots, and it keeps its fuel and depth',
+      r.drill[ids.RAW_COPPER] === 2 && r.saved && r.saved[dk] && r.saved[dk].fuel >= 39 && r.saved[dk].depth >= 3 && J(r.saved[dk].buf) === '{}' && r.saved[gk] && J(r.saved[gk].buf) === '{}', J({ drill: r.drill, saved: r.saved }));
+    check('brassworks: no problems after the 2.0.0 world', noProblems(g), problems(g).join('; '));
+  }, { init });
 }
 
 /** In the page: clicks Play so the game runs as when played (ticks, keys); resolves once playing. */
@@ -1640,8 +1877,8 @@ async function play(page) {
 }
 
 // ---------- builders_wand: the wand places its 3 x 3 at y 300 and at the top of the world, takes blocks in Survival, achievement ----------
-if (MODS2.includes('builders_wand')) {
-  await withMods(['builders_wand', ...(MODS2.includes('wayfarer_stones') ? ['wayfarer_stones'] : [])], async (g, ids) => {
+if (want('builders_wand')) {
+  await withMods(['builders_wand', ...['wayfarer_stones', 'masons_palette'].filter((m) => MODS2.includes(m))], async (g, ids) => {
     const page = g.page;
     const Wd = (k) => ids[`builders_wand:${k}`];
     const J = (x) => JSON.stringify(x);
@@ -1715,8 +1952,8 @@ if (MODS2.includes('builders_wand')) {
     const earned = await page.waitForFunction(() => window.game.achievements.tracker.has('builders_wand:wide_strokes'), null, { timeout: 5000 }).then(() => true, () => false);
     check('builders_wand: placing nine at once in Survival earns Wide Strokes (five does not)', before === false && earned, J({ before, earned }));
 
-    // Plants: a flower and a crop standing on two cells of the platform stay; the wand places only
-    // into the empty cells, and nothing is dropped.
+    // Plants: the wand places as the player would (mod API 1.4 placeBlock): over a flower, which the
+    // game lets a block replace, but not over a crop; nothing is dropped.
     const plants = await page.evaluate(({ ids, wand }) => {
       const game = window.game, { world, player, inv, entities } = game;
       const p0 = player.pos.map(Math.floor), x0 = p0[0] + 30, y = 300, z0 = p0[2];
@@ -1735,11 +1972,33 @@ if (MODS2.includes('builders_wand')) {
       entities.items.length = 0;
       return out;
     }, { ids, wand: Wd('builders_wand') });
-    check('builders_wand: a flower and a ripe crop on the platform stay (7 placed in the empty cells, nothing dropped)',
-      plants.placed === 7 && plants.flower === ids.FLOWER_RED && plants.crop === ids.WHEAT_CROP_3 && plants.dropped === 0, J(plants));
+    check('builders_wand: like the player\'s placing, it builds over a flower but not over a ripe crop (8 placed, the crop stays, nothing dropped)',
+      plants.placed === 8 && plants.flower === ids.STONE && plants.crop === ids.WHEAT_CROP_3 && plants.dropped === 0, J(plants));
 
-    // A block of another mod with a use of its own: the wand on a 3 x 3 of waystones places no
-    // waystone and takes none (in Survival, holding 5).
+    // A pillar lying east-west (masons_palette ~x): its copies lie the same way, and the upright pillar is what it takes in Survival.
+    if (ids['masons_palette:stone_pillar~x'] !== undefined) {
+      const pil = await page.evaluate(({ ids, wand }) => {
+        const game = window.game, { world, player, inv } = game;
+        const LYING = ids['masons_palette:stone_pillar~x'], UP = ids['masons_palette:stone_pillar'];
+        const p0 = player.pos.map(Math.floor), x0 = p0[0] + 38, y = 300, z0 = p0[2];
+        for (let i = -2; i <= 2; i++) for (let k = -2; k <= 2; k++) for (let j = 0; j <= 4; j++) world.setBlock(x0 + i, y + j, z0 + k, j === 0 && Math.abs(i) <= 1 && Math.abs(k) <= 1 ? LYING : 0);
+        player.mode = 'survival'; player.fly = true; player.vel = [0, 0, 0];
+        player.pos = [x0 + 0.5, y + 3, z0 + 0.5]; player.yaw = 0; player.pitch = -Math.PI / 2 + 0.01;
+        inv.slots.fill(null);
+        const sel = game.ui.game.getSelected();
+        inv.slots[sel] = { id: wand, count: 1 };
+        inv.slots[(sel + 1) % 9] = { id: UP, count: 20 };
+        game.useHeld();
+        const got = [];
+        for (let i = -1; i <= 1; i++) for (let k = -1; k <= 1; k++) got.push(world.getBlock(x0 + i, y + 1, z0 + k));
+        return { lying: got.filter((b) => b === LYING).length, other: got.filter((b) => b !== LYING), left: inv.countOf(UP) };
+      }, { ids, wand: Wd('builders_wand') });
+      check('builders_wand: copies of a pillar lying east-west lie east-west too, taking upright pillars from the inventory (9 placed, 9 taken)',
+        pil.lying === 9 && pil.left === 11, J(pil));
+    }
+
+    // A block of another mod with a use of its own (`interactive`): the wand leaves the click to it, so
+    // on a 3 x 3 of waystones it places no waystone and takes none (in Survival, holding 5).
     if (ids['wayfarer_stones:waystone'] !== undefined) {
       const ws = await page.evaluate(({ ids, wand }) => {
         const game = window.game, { world, player, inv } = game;
@@ -1766,7 +2025,7 @@ if (MODS2.includes('builders_wand')) {
 }
 
 // ---------- lift_blocks: a lift at y 300 carries the player up to one at y 340, sneaking brings them down ----------
-if (MODS2.includes('lift_blocks')) {
+if (want('lift_blocks')) {
   await withMods(['lift_blocks'], async (g, ids) => {
     const page = g.page;
     const J = (x) => JSON.stringify(x);
@@ -1817,7 +2076,7 @@ if (MODS2.includes('lift_blocks')) {
 }
 
 // ---------- cartographer_hud: the minimap names the biome with api.biomes.info, underground too; fluids drawn ----------
-if (MODS2.includes('cartographer_hud')) {
+if (want('cartographer_hud')) {
   await withMods(['cartographer_hud'], async (g, ids) => {
     const page = g.page;
     const J = (x) => JSON.stringify(x);
@@ -1848,10 +2107,24 @@ if (MODS2.includes('cartographer_hud')) {
       return { first: { x: p0[0], z: p0[2], key: first }, second, under };
     });
     // The text the minimap's info line shows a player at p (its biome part), after its next update.
+    // The map's two text lines are drawn on its panel's canvas (mod API 1.4 api.ui.panel): read them
+    // by recording what is drawn there, joined as "x, y, z · Biome · hh:mm".
+    await page.evaluate(() => {
+      if (window.__cartoLines) return;
+      window.__cartoLines = [];
+      const real = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) {
+        if (this.canvas.closest && this.canvas.closest('.mod-panel[data-mod="cartographer_hud"]')) {
+          window.__cartoLines.push(String(text));
+          if (window.__cartoLines.length > 2) window.__cartoLines.shift();
+        }
+        return real.call(this, text, ...rest);
+      };
+    });
     const shown = (p) => page.evaluate(async (p) => {
       const { player } = window.game;
       player.fly = true; player.vel = [0, 0, 0]; player.pos = [p[0] + 0.5, p[1], p[2] + 0.5];
-      const line = () => document.getElementById('cartographer')?.lastElementChild.textContent ?? '';
+      const line = () => window.__cartoLines.join(' · ');
       const want = `${p[0]}, ${p[1]}, ${p[2]} ·`;
       for (let i = 0; i < 200 && !line().startsWith(want); i++) await new Promise((r) => setTimeout(r, 25));
       player.pos = [p[0] + 0.5, p[1], p[2] + 0.5];
@@ -1870,6 +2143,23 @@ if (MODS2.includes('cartographer_hud')) {
     const u = places.under && await shown([places.under.x, places.under.y, places.under.z]);
     const uName = places.under && await page.evaluate(async (i) => (await import('/src/biomes.js')).UNDER_NAMES[i], places.under.u);
     check('cartographer_hud: below ground in an underground biome the minimap shows that biome\'s name', !!places.under && biomeOf(u) === uName, J({ under: places.under, u, uName }));
+
+    // The panel: in the top-right corner of the game's HUD, nothing of the mod's own on the page; M
+    // (a mod key, listed in Settings > Controls) switches close view, wide view, hidden, and back.
+    const panel = await page.evaluate(async () => {
+      const { MOD_KEYS } = await import('/src/modding.js');
+      const el = () => document.querySelector('#mod-panels [data-corner="top-right"] .mod-panel[data-mod="cartographer_hud"]');
+      const key = MOD_KEYS.find((k) => k.modId === 'cartographer_hud' || (k.id || '').startsWith('cartographer_hud'));
+      return { inCorner: !!el(), own: !!document.getElementById('cartographer'), size: el() ? [el().querySelector('canvas').width, el().querySelector('canvas').height] : null, key: key ? { id: key.id, label: key.label } : null };
+    });
+    const hiddenAfter = [];
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press('KeyM');
+      hiddenAfter.push(await page.evaluate(() => document.querySelector('.mod-panel[data-mod="cartographer_hud"]')?.hidden ?? null));
+    }
+    check('cartographer_hud: the minimap is a HUD panel in the top-right corner (192 x 224), not an element of its own',
+      panel.inCorner && !panel.own && J(panel.size) === J([192, 224]), J(panel));
+    check('cartographer_hud: its key is a mod key, and M switches close view, wide view, hidden, and back', !!panel.key && J(hiddenAfter) === J([false, true, false]), J({ key: panel.key, hiddenAfter }));
 
     // The names come from api.biomes.info (the game's names are its keys made readable, so test with stand-ins).
     const carto = await import(pathToFileURL(path.join(MODS, 'cartographer_hud', 'main.js')).href);
@@ -1900,7 +2190,7 @@ if (MODS2.includes('cartographer_hud')) {
 }
 
 // ---------- feller_and_vein: fells every wood however tall, vein-mines every ore with the held tool's tier, achievement ----------
-if (MODS2.includes('feller_and_vein')) {
+if (want('feller_and_vein')) {
   await withMods(['feller_and_vein', 'deepvein_ores'], async (g, ids) => {
     const page = g.page;
     const J = (x) => JSON.stringify(x);
@@ -2039,13 +2329,32 @@ if (MODS2.includes('feller_and_vein')) {
     const zw = await build(vein('deepvein_ores:deep_zinc_ore'));
     const zincWeak = await breakAt(zw, 'PICK_STONE', true, rest);
     check('feller_and_vein: a stone pickaxe on a deep zinc vein (tier 3) gets nothing and leaves the vein', Object.keys(zincWeak.drops).length === 0 && zincWeak.left.every((n) => n === 'deepvein_ores:deep_zinc_ore'), J(zincWeak));
+    // A log another mod's script breaks (blockBroken with `by`, mod API 1.4) fells nothing, even with
+    // an axe in hand: only the player's own cut does.
+    const scripted = await page.evaluate(async (ids) => {
+      const { emit } = await import('/src/modding.js');
+      const { world, player, inv } = window.game;
+      player.mode = 'survival';
+      const p0 = player.pos.map(Math.floor), x = p0[0] + 20, y = p0[1] + 60, z = p0[2] + 20;
+      for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) for (let dy = -1; dy <= 9; dy++) world.setBlock(x + dx, y + dy, z + dz, dy < 0 ? ids.STONE : 0);
+      for (let dy = 1; dy <= 5; dy++) world.setBlock(x, y + dy, z, ids.LOG);
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) world.setBlock(x + dx, y + 6, z + dz, ids.LEAVES);
+      inv.slots.fill(null);
+      for (let i = 0; i < 9; i++) inv.slots[i] = { id: ids.AXE_IRON, count: 1, dur: 200 };
+      world.setBlock(x, y, z, 0);
+      emit('blockBroken', { x, y, z, id: ids.LOG, by: 'some_mod' }, { scripted: true });
+      let logs = 0;
+      for (let dy = 1; dy <= 5; dy++) if (world.getBlock(x, y + dy, z) === ids.LOG) logs++;
+      return { logs };
+    }, ids);
+    check('feller_and_vein: a log broken by another mod\'s script fells nothing', scripted.logs === 5, J(scripted));
     check('feller_and_vein: no problems after the section', noProblems(g), problems(g).join('; '));
   });
 }
 
 
 // ---------- all 16: achievements, and every block placing and every item given with all loaded ----------
-if (MODS2.length === 16) {
+if (MODS2.length === 16 && want('all')) {
   await withMods(MODS2, async (g, ids) => {
     const page = g.page;
     const J = (x) => JSON.stringify(x);
