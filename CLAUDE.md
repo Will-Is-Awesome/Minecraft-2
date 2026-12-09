@@ -14,7 +14,8 @@ npm start                     # the game in Electron
 
 - `tests/e2e/mods.mjs` and `mods2.mjs` test the Haven Unbound mods and need a Blockhaven-Mods
   checkout: `BLOCKHAVEN_MODS_REPO=<mods>/repository node tests/e2e/mods.mjs` (published 1.0.0
-  files) and `BLOCKHAVEN_MODS=<mods>/mods node tests/e2e/mods2.mjs` (2.x sources, 191 checks).
+  files) and `BLOCKHAVEN_MODS=<mods>/mods node tests/e2e/mods2.mjs` (2.x sources, about 210
+  checks; `MODS2_ONLY=brassworks,base` runs only those sections).
 - `tests/e2e/modapi.mjs` covers the mod API up to 1.3 and `modapi14.mjs` what 1.4 added (test mods in
   `tests/mods/`). Unit tests for 1.4 are in `tests/unit/modding14.test.mjs`.
 
