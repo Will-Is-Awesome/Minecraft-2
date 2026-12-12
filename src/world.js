@@ -693,15 +693,23 @@ export class World {
   // Called every frame; each RANDOM_TICK seconds ticks the lit chunks within RANDOM_REACH of
   // chunk (cx, cz). rnd: the random source (the game passes Math.random; growth is play, not
   // generation). A long frame runs at most 4 ticks; the rest is dropped.
-  randomTicks(dt, cx, cz, rnd = Math.random) {
+  randomTicks(dt, cx, cz, rnd = Math.random) { this.randomTicksAt(dt, [[cx, cz]], rnd); }
+
+  /** Random ticks around several chunks (each player's): a chunk near two of them ticks once a step. */
+  randomTicksAt(dt, centers, rnd = Math.random) {
     this.randomTimer += dt;
     let n = 0;
     while (this.randomTimer >= RANDOM_TICK - 1e-9 && n < 4) {
       this.randomTimer -= RANDOM_TICK;
       n++;
-      for (let dz = -RANDOM_REACH; dz <= RANDOM_REACH; dz++) for (let dx = -RANDOM_REACH; dx <= RANDOM_REACH; dx++) {
-        const c = this.getChunk(cx + dx, cz + dz);
-        if (c && c.state >= LIT) this.randomTickChunk(c, rnd);
+      const done = centers.length > 1 ? new Set() : null;
+      for (const [cx, cz] of centers) {
+        for (let dz = -RANDOM_REACH; dz <= RANDOM_REACH; dz++) for (let dx = -RANDOM_REACH; dx <= RANDOM_REACH; dx++) {
+          const c = this.getChunk(cx + dx, cz + dz);
+          if (!c || c.state < LIT) continue;
+          if (done) { if (done.has(c)) continue; done.add(c); }
+          this.randomTickChunk(c, rnd);
+        }
       }
     }
     if (this.randomTimer >= RANDOM_TICK) this.randomTimer = 0;

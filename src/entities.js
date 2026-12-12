@@ -75,15 +75,21 @@ export class Mob extends Body {
 }
 
 export class EntityManager {
-  constructor(world, player, audio) {
+  /**
+   * players: the players' bodies, as a function returning them (the engine's players), or one
+   * body (tests). Creatures chase the nearest living player in Survival; items go to whoever
+   * touches them.
+   */
+  constructor(world, players, audio) {
     this.world = world;
-    this.player = player;
+    if (typeof players === 'function') this.players = players;
+    else { const one = players || null; this.players = () => (one ? [one] : []); }
     this.audio = audio;
     this.mobs = [];
     this.items = [];
     this.particles = [];
     this.spawnTimer = 0;
-    this.onPickup = null;   // (id, count, dur) -> leftover
+    this.onPickup = null;   // (body, id, count, dur) -> leftover: the player whose body touched the item
     this.onPlayerHit = null;
     this.onMobKilled = null; // (type): a creature the player killed (through hurtMob)
   }
@@ -159,20 +165,33 @@ export class EntityManager {
     if (byPlayer && this.onMobKilled) this.onMobKilled(m.type);
   }
 
+  /** The first player's body (what one player sees). */
+  get player() { return this.players()[0] || null; }
+
   update(dt, ctx) {
-    const p = this.player;
+    const players = this.players();
     // ---- Spawning ----
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
       this.spawnTimer = 1;
-      this.trySpawn(ctx);
+      // Around one player each second, picked at random.
+      const p = players.length > 1 ? players[Math.floor(Math.random() * players.length)] : players[0];
+      if (p) this.trySpawn(ctx, p);
     }
 
     // ---- Creatures ----
     for (let i = this.mobs.length - 1; i >= 0; i--) {
       const m = this.mobs[i];
-      const dx = p.pos[0] - m.pos[0], dz = p.pos[2] - m.pos[2], dy = p.pos[1] - m.pos[1];
-      const dist = Math.hypot(dx, dz);
+      // The nearest player (despawning, wandering away, sounds); a hostile chases the nearest
+      // living player in Survival within reach instead.
+      let p = null, dist = Infinity, target = null, tdist = Infinity;
+      for (const q of players) {
+        const d = Math.hypot(q.pos[0] - m.pos[0], q.pos[2] - m.pos[2]);
+        if (d < dist) { dist = d; p = q; }
+        if (m.def.hostile && q.survival && !q.dead && d < 24 && Math.abs(q.pos[1] - m.pos[1]) < 12 && d < tdist) { tdist = d; target = q; }
+      }
+      if (target) { p = target; dist = tdist; }
+      const dx = p ? p.pos[0] - m.pos[0] : 0, dz = p ? p.pos[2] - m.pos[2] : 0, dy = p ? p.pos[1] - m.pos[1] : 0;
       if (dist > 96 || m.pos[1] < -20 || (ctx.peaceful && m.def.hostile) || !this.world.getChunk(Math.floor(m.pos[0]) >> 4, Math.floor(m.pos[2]) >> 4)) {
         this.mobs.splice(i, 1);
         continue;
@@ -195,7 +214,7 @@ export class EntityManager {
       m.think -= dt;
       let speed = m.def.speed;
       let mx = 0, mz = 0;
-      const chasing = m.def.hostile && p.survival && !p.dead && dist < 24 && Math.abs(dy) < 12;
+      const chasing = target !== null;
       if (chasing) {
         mx = dx / (dist || 1); mz = dz / (dist || 1);
         if (dist < 1.3 && Math.abs(dy) < 1.6 && m.attackCd <= 0) {
@@ -263,9 +282,9 @@ export class EntityManager {
       b.vel[0] *= fr; b.vel[2] *= fr;
       b.move(dt);
       if (it.age > 300 || b.pos[1] < -20) { this.items.splice(i, 1); continue; }
-      const dd = Math.hypot(p.pos[0] - b.pos[0], p.pos[1] + 0.8 - b.pos[1], p.pos[2] - b.pos[2]);
-      if (it.age > 0.6 && !p.dead && dd < 1.7 && this.onPickup) {
-        const left = this.onPickup(it.id, it.count, it.dur);
+      const p = it.age > 0.6 && this.onPickup ? players.find((q) => !q.dead && Math.hypot(q.pos[0] - b.pos[0], q.pos[1] + 0.8 - b.pos[1], q.pos[2] - b.pos[2]) < 1.7) : null;
+      if (p) {
+        const left = this.onPickup(p, it.id, it.count, it.dur);
         if (left < it.count) this.audio.play('pop');
         if (left <= 0) this.items.splice(i, 1);
         else it.count = left;
@@ -291,8 +310,7 @@ export class EntityManager {
     }
   }
 
-  trySpawn(ctx) {
-    const p = this.player;
+  trySpawn(ctx, p) {
     const w = this.world;
     const passive = this.mobs.filter((m) => !m.def.hostile).length;
     const hostile = this.mobs.length - passive;

@@ -25,7 +25,7 @@ import { liveSettings, onFullscreenChange, applyUiScale as applyUiScaleTo } from
 import { achievementById } from './achievements.js';
 import { readRecord, noteEarned } from './achievement-record.js';
 import { renderAchievements } from './achievements-ui.js';
-import { Engine, LOCAL, DIFFICULTIES, DAY_LENGTH } from './engine/engine.js';
+import { Engine, LOCAL, DIFFICULTIES } from './engine/engine.js';
 import { EV } from './engine/events.js';
 import * as rules from './engine/blocks-rules.js';
 import * as uses from './engine/use-rules.js';
@@ -335,11 +335,6 @@ syncRecord();
 onEngineEvent = playEngineEvent;
 for (const [type, data] of earlyEvents.splice(0)) playEngineEvent(type, data);
 
-entities.onPickup = (id, count, dur) => {
-  const left = inv.add(id, count, dur);
-  if (left < count) ui.renderHotbar();
-  return left;
-};
 // A furnace or chest went: its screen, if open, closes now (what it showed has just dropped).
 engine.onDataGone = (x, y, z) => { if (ui.open && ui.open.pos.join() === `${x},${y},${z}`) ui.checkScreen(); };
 // What the engine says happened to this player.
@@ -904,8 +899,6 @@ let heightCache = new Map(), heightCacheAge = 0;
 let fovNow = settings.fov;
 let infoTimer = 0;
 
-// Once a second while simulating: where the player is, for the biome, depth and height achievements.
-let achievementTimer = 0;
 
 // Mods' HUD panels show only while playing (not behind a screen, the menu or the death screen); F1
 // hides them with the HUD (style.css). The top-left stack sits below the info box or debug screen.
@@ -940,7 +933,6 @@ function frame(now) {
   if (fpsAcc > 0.5) { fps = Math.round(fpsFrames / fpsAcc); fpsAcc = 0; fpsFrames = 0; }
 
   if (state === 'playing') emitModEvent('tick', { dt });
-  if (ready) achievements.armorCheck(engine, ps);
   const allLoaded = updateChunks(state === 'playing' ? 5 : 14);
   if (!ready) {
     const c = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
@@ -956,7 +948,6 @@ function frame(now) {
   const simulating = ready && (state === 'playing' || state === 'inventory');
   let hit = null;
   if (simulating) {
-    engine.time = (engine.time + dt / DAY_LENGTH) % 1;
     const pc = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
     const active = state === 'playing';
     if (pc && pc.meshed) {
@@ -979,20 +970,15 @@ function frame(now) {
       if (player.inWater && !wasInWater && player.vel[1] < -3) audio.play('splash');
       wasInWater = player.inWater;
     }
-    achievementTimer += dt;
-    if (achievementTimer >= 1) { achievementTimer = 0; achievements.placeChecks(engine, ps); }
     mouse.attackCd -= dt;
     if (active && !player.dead) {
       hit = lookHit();
       updateMining(dt, hit);
       updateUse(dt, hit);
     } else { mining.key = null; mining.progress = 0; }
-    world.tick(dt);
-    world.tickFurnaces(dt);
+    // The rules run for everyone: time, fluids, furnaces, crops, creatures, items, weather.
+    engine.tick(dt);
     if (ui.open) ui.tickScreen();
-    world.randomTicks(dt, Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4, Math.random);
-    entities.update(dt, { day: sk.day, mode: player.mode, peaceful: engine.difficulty === 'peaceful', mobDamage: DIFFICULTIES[engine.difficulty].mobDamage });
-    weather.update(dt, player.eye());
   } else if (state !== 'menu') hit = lookHit();
 
   // Audio

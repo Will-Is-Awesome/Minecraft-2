@@ -5,6 +5,13 @@ import { startGame, check, summary, shot } from './lib.mjs';
 
 const g = await startGame({ query: '?seed=e2e' });
 try {
+  // Nothing runs while the game is not being played (the menu is open): the time of day stands still.
+  const paused = await g.page.evaluate(async () => {
+    const t0 = window.game.engine.time;
+    await new Promise((r) => setTimeout(r, 1000));
+    return { state: window.game.state, t0, t1: window.game.engine.time };
+  });
+  check('with the menu open the time of day stands still', paused.state === 'menu' && paused.t0 === paused.t1, JSON.stringify(paused));
   const r = await g.page.evaluate(async () => {
     const { B } = await import('/src/blocks.js');
     const { WH, SEA, LIT } = await import('/src/consts.js');

@@ -54,7 +54,17 @@ export class Engine {
     this.players = new Map();
     // Creatures make sounds for everyone near them.
     this.audio = { play: (name, opts) => this.broadcast(EV.SOUND, { name, opts }) };
-    this.entities = new EntityManager(this.world, null, this.audio);
+    this.bodies = []; // the players' bodies, in the order they joined (creatures look at these)
+    this.entities = new EntityManager(this.world, () => this.bodies, this.audio);
+    // An item goes to the player who touches it.
+    this.entities.onPickup = (body, iid, count, dur) => {
+      const ps = this.playerOf(body);
+      if (!ps) return count;
+      const left = ps.inv.add(iid, count, dur);
+      if (left < count) this.send(ps.id, EV.INVENTORY);
+      return left;
+    };
+    this.placeTimer = 0;
     // A creature killed by a hit counts for the player who hit it (a mod's hit: the local player).
     this.entities.onMobKilled = (type) => this.track(this.killer || this.players.get(LOCAL), 'kill', type);
     this.spawn = save?.spawn ?? this.findSpawn();
@@ -72,10 +82,17 @@ export class Engine {
     };
   }
 
-  /** An action of a player's (see the actions in act's switch). Returns what the action returns. */
+  /** An action of a player's (see the actions in run's switch). Returns what the action returns. */
   act(playerId, a) {
     const ps = this.players.get(playerId);
     if (!ps || !a) return undefined;
+    const r = this.run(ps, a);
+    // Mods hear armorChanged as soon as what the player wears changed.
+    achievements.armorCheck(this, ps);
+    return r;
+  }
+
+  run(ps, a) {
     switch (a.t) {
       case 'select': ps.selected = (((a.slot | 0) % 9) + 9) % 9; ps.mineStart = null; this.send(ps.id, EV.INVENTORY); return true;
       case 'dig': return blocks.dig(this, ps, a.hit);
@@ -233,7 +250,7 @@ export class Engine {
     this.hookBody(ps);
     screens.hookGrids(this, ps);
     ps.inv.onHeld = (iid) => this.track(ps, 'item', iid);
-    if (id === LOCAL && !this.entities.player) this.entities.player = ps.body;
+    this.bodies.push(ps.body);
     if (!saved?.inv && ps.mode === 'creative') DEFAULT_HOTBAR.forEach((bid, i) => { ps.inv.slots[i] = { id: bid, count: 64 }; });
     const body = ps.body;
     if (saved?.player) {
@@ -256,6 +273,43 @@ export class Engine {
       achievements.trackArmor(this, ps);
     }
     return ps;
+  }
+
+  /** The player whose body this is. */
+  playerOf(body) {
+    for (const ps of this.players.values()) if (ps.body === body) return ps;
+    return null;
+  }
+
+  /** How much daylight there is now: 0 at night, 1 by day (as the sky is drawn). */
+  daylight() {
+    const elev = Math.sin(this.time * Math.PI * 2);
+    return Math.max(0, Math.min(1, (elev + 0.12) / 0.4));
+  }
+
+  // ---------- The simulation ----------
+  /**
+   * One simulation step for everyone: time of day, the world (fluids, furnaces), open screens,
+   * random ticks around each player, creatures and items, the weather, and once a second the
+   * place achievements. Called only while the game simulates (not while paused).
+   */
+  tick(dt) {
+    const day = this.daylight();
+    this.time = (this.time + dt / DAY_LENGTH) % 1;
+    const players = [...this.players.values()];
+    this.world.tick(dt);
+    this.world.tickFurnaces(dt);
+    for (const ps of players) if (ps.screen) screens.check(this, ps);
+    this.world.randomTicksAt(dt, players.map((ps) => [Math.floor(ps.body.pos[0]) >> 4, Math.floor(ps.body.pos[2]) >> 4]), Math.random);
+    this.entities.update(dt, { day, peaceful: this.difficulty === 'peaceful', mobDamage: DIFFICULTIES[this.difficulty].mobDamage });
+    // Rain and snow are drawn by each player's game; in step 1 the weather follows the first player.
+    if (players.length) this.weather.update(dt, players[0].body.eye());
+    for (const ps of players) achievements.armorCheck(this, ps);
+    this.placeTimer += dt;
+    if (this.placeTimer >= 1) {
+      this.placeTimer = 0;
+      for (const ps of players) achievements.placeChecks(this, ps);
+    }
   }
 
   /** Drop items where a player stands. */
