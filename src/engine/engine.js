@@ -95,7 +95,7 @@ export class Engine {
 
   run(ps, a) {
     switch (a.t) {
-      case 'select': ps.selected = (((a.slot | 0) % 9) + 9) % 9; ps.mineStart = null; this.send(ps.id, EV.INVENTORY); return true;
+      case 'select': ps.selected = (((a.slot | 0) % 9) + 9) % 9; this.send(ps.id, EV.INVENTORY); return true; // a dig carries on with the new tool
       case 'dig': return blocks.dig(this, ps, a.hit);
       case 'break': return blocks.playerBreak(this, ps, a.hit);
       case 'place': return blocks.useOn(this, ps, a.hit);
@@ -146,11 +146,15 @@ export class Engine {
     if (Array.isArray(a.vel) && a.vel !== body.vel) body.vel = a.vel.map(Number);
     if (typeof a.yaw === 'number') body.yaw = a.yaw;
     if (typeof a.pitch === 'number') body.pitch = a.pitch;
+    const flew = body.fly;
     if (typeof a.fly === 'boolean') body.fly = a.fly;
     const dt = Math.max(0, Math.min(0.25, +a.dt || 0));
     const prev = ps.lastPos;
     const across = Math.hypot(body.pos[0] - prev[0], body.pos[2] - prev[2]);
-    const fastest = (body.fly ? 22 : 5.6) * 1.5 + 3;
+    // The fastest a step can go: flying (before or after this step) or walking, or what the body's
+    // own speed carries it (gliding after flight stops, a knockback), up to 30 blocks a second.
+    const carried = Math.min(30, Math.hypot(body.vel[0], body.vel[2]));
+    const fastest = Math.max((flew || body.fly ? 22 : 5.6) * 1.5 + 3, carried * 1.25 + 3);
     if (across > fastest * Math.max(dt, 0.05)) {
       for (let i = 0; i < 3; i++) body.pos[i] = prev[i];
       body.vel = [0, 0, 0];

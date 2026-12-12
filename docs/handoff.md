@@ -81,7 +81,7 @@ on 2.5.1 press "Match mods to this version" once to get 2.1.0.
 
 Design approved by the owner on 2026-12-12: `docs/superpowers/specs/2026-12-12-multiplayer-design.md`
 (server engine, network play, invites, ways in, mod API 2.0, Haven Unbound 3.0, Server app, launcher
-Servers section). Built in steps, one plan each. Step 1, the engine split, is done on branch
+Servers section). Built in steps, one plan each. Step 1, the engine split, is built and tested on branch
 `claude/project-thread-0kpgr7` (plan `docs/superpowers/plans/2026-12-12-multiplayer-1-engine-split.md`):
 the rules live in `src/engine/` and single-player plays through them, with nothing a player sees
 changed. Step 2 (network play) needs its own plan. New content moves to 2.7.
@@ -89,7 +89,7 @@ changed. Step 2 (network play) needs its own plan. New content moves to 2.7.
 ## Parked
 
 - **Blockhaven-Multiplayer-Server.** The repository exists and is empty. Multiplayer is being built
-  in the game first (see "Multiplayer" below); the Server app comes in step 5 of that design.
+  in the game first (see "Multiplayer" above); the Server app comes in step 5 of that design.
 
 ## Decisions already made
 

@@ -30,6 +30,7 @@ import { EV } from './engine/events.js';
 import * as rules from './engine/blocks-rules.js';
 import * as screens from './engine/screens.js';
 import * as achievements from './engine/achievements.js';
+import { newMining, mineStep } from './client/mining.js';
 import { EAT_SECONDS } from './engine/use-rules.js';
 
 const REACH = 5;
@@ -98,6 +99,7 @@ let onEngineEvent = (type, data) => { earlyEvents.push([type, data]); };
 const engine = new Engine({
   seed, genSettings, save, entry: pending, mode: params.get('mode'),
   sink: (id, type, data) => onEngineEvent(type, data),
+  clock: () => performance.now() / 1000, // steady, unlike the wall clock
 });
 const playEngineEvent = (type, data) => {
   if (type === EV.ACHIEVEMENT) unlocked(data.id);
@@ -720,27 +722,17 @@ function tryAttack() {
   if (engine.act(LOCAL, { t: 'attack', mobId: h.mob.id })) mouse.attackCd = 0.45;
 }
 
-const mining = { key: null, progress: 0, digTimer: 0, creativeCd: 0, hit: null };
-// The player's break of the block hit: the engine checks it and breaks it.
-const breakBlock = (hit) => engine.act(LOCAL, { t: 'break', hit: rules.fromHit(hit) });
+const mining = newMining();
 
 function updateMining(dt, hit) {
-  mining.creativeCd -= dt;
-  if (!mouse.left || !hit || !hit.block) { mining.key = null; mining.progress = 0; mining.hit = null; return; }
-  const b = hit.block;
-  const def = BLOCKS[b.id];
-  const key = b.hit.join(',');
-  if (key !== mining.key) { mining.key = key; mining.progress = 0; engine.act(LOCAL, { t: 'dig', hit: rules.fromHit(b) }); }
-  mining.hit = b;
-  if (def.hardness < 0) return;
-  if (!player.survival) {
-    if (mining.creativeCd <= 0) { breakBlock(b); mining.creativeCd = 0.22; mining.key = null; }
-    return;
-  }
-  mining.progress += dt / breakTime(def);
-  mining.digTimer -= dt;
-  if (mining.digTimer <= 0) { mining.digTimer = 0.24; audio.play('dig', { mat: def.sound, pos: b.hit }); }
-  if (mining.progress >= 1) { breakBlock(b); mining.key = null; mining.progress = 0; }
+  const b = hit && hit.block;
+  mineStep(mining, dt, {
+    hit: b || null, held: mouse.left, survival: player.survival,
+    hardness: b ? BLOCKS[b.id].hardness : 0,
+    breakTime: () => breakTime(BLOCKS[b.id]),
+    act: (a) => engine.act(LOCAL, a), toHit: rules.fromHit,
+    sound: () => audio.play('dig', { mat: BLOCKS[b.id].sound, pos: b.hit }),
+  });
 }
 
 // The light level of the held stack: a block that gives off light (a torch, a lamp) lights the

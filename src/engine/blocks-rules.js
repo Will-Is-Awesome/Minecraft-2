@@ -18,6 +18,8 @@ export const REACH = 5;
 const BLOCK_REACH = REACH + 1;
 // A survival break counts once this share of the break time has passed since digging started.
 const BREAK_SLACK = 0.8;
+// The game counts the frame in which digging starts; the engine hears of it at that frame's end.
+const FRAME_SLACK = 0.05;
 const ATTACK_COOLDOWN = 0.45;
 
 /** A hit as the functions here use it: { hit: [x, y, z], id, normal, point, box }, or null. */
@@ -88,7 +90,7 @@ export function playerBreak(engine, ps, h) {
   if (def.hardness < 0) return false;
   if (ps.body.survival) {
     const m = ps.mineStart;
-    if (!m || m.key !== b.hit.join(',') || engine.clock() - m.at < BREAK_SLACK * breakTime(ps, def)) return false;
+    if (!m || m.key !== b.hit.join(',') || engine.clock() - m.at < BREAK_SLACK * breakTime(ps, def) - FRAME_SLACK) return false;
   }
   ps.mineStart = null;
   return breakBlock(engine, ps, b);

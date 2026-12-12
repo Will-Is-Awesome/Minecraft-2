@@ -112,3 +112,53 @@ test('flying a game reports is kept, in Survival too (as 2.5.3 does; step 2 chec
   assert.equal(ps.body.fly, true);
   assert.ok(ps.body.pos[1] > Y - 0.5, `stayed up: ${ps.body.pos[1]}`);
 });
+
+test('a step after flying stops, still gliding fast, is not refused at 30 fps', () => {
+  const { e, ps } = setup('creative');
+  ps.body.fly = true;
+  frame(e, ps, still);
+  const from = [...ps.body.pos];
+  const pos = [from[0] + 0.67, from[1], from[2]];
+  const r = e.act(LOCAL, { t: 'move', dt: 1 / 30, from, pos, vel: [20, 0, 0], yaw: 0, pitch: 0, fly: false, moved: 0.67, landedFall: 0 });
+  assert.equal(r.pos, undefined, 'not sent back');
+  assert.ok(Math.abs(ps.body.pos[0] - pos[0]) < 1e-9);
+});
+
+test('a step pushed by a knockback is not refused at 20 fps', () => {
+  const { e, ps } = setup('survival');
+  frame(e, ps, still);
+  const from = [...ps.body.pos];
+  const pos = [from[0] + 0.58, from[1], from[2]];
+  const r = e.act(LOCAL, { t: 'move', dt: 0.05, from, pos, vel: [11.6, 0, 0], yaw: 0, pitch: 0, fly: false, moved: 0.58, landedFall: 0 });
+  assert.equal(r.pos, undefined, 'not sent back');
+});
+
+test('a step far faster than anyone moves is still refused', () => {
+  const { e, ps } = setup('survival');
+  frame(e, ps, still);
+  const from = [...ps.body.pos];
+  const r = e.act(LOCAL, { t: 'move', dt: 0.05, from, pos: [from[0] + 5, from[1], from[2]], vel: [100, 0, 0], yaw: 0, pitch: 0, fly: false, moved: 5, landedFall: 0 });
+  assert.deepEqual(r.pos, from);
+});
+
+test('dying with a table open closes it, drops the cursor and grid, and respawns at the spawn', () => {
+  const { e, ps, events } = setup('survival');
+  e.world.setBlock(8, Y, 7, B.CRAFTING_TABLE);
+  assert.ok(e.act(LOCAL, { t: 'screen.open', kind: 'table', pos: [8, Y, 7] }));
+  for (let i = 0; i < ps.inv.slots.length; i++) ps.inv.slots[i] = { id: B.COBBLE, count: 64 }; // nowhere to put things back
+  ps.cursor = { id: B.DIRT, count: 5 };
+  ps.tableGrid.cells[0] = { id: B.PLANKS, count: 3 };
+  const before = e.entities.items.length;
+  ps.body.damage(1000, null, 'void');
+  assert.equal(ps.screen, null);
+  assert.equal(ps.cursor, null);
+  assert.ok(ps.tableGrid.cells.every((c) => !c));
+  const dropped = e.entities.items.slice(before).map((it) => it.id);
+  assert.ok(dropped.includes(B.DIRT) && dropped.includes(B.PLANKS), JSON.stringify(dropped));
+  assert.ok(events.some((v) => v.type === 'death'));
+  e.act(LOCAL, { t: 'respawn' });
+  assert.equal(ps.body.dead, false);
+  assert.equal(ps.body.health, 20);
+  assert.equal(ps.body.pos[0], e.spawn[0]);
+  assert.equal(ps.body.pos[2], e.spawn[1]);
+});
