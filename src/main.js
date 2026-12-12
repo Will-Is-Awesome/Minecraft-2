@@ -5,19 +5,16 @@ import { packSection, buildSectionMesh, blockDefsForMesher } from './mesher.js';
 import { packSectionMesh } from './meshpack.js';
 import { SH, NS } from './consts.js';
 import { Renderer, perspective, viewMatrix } from './renderer.js';
-import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, isFluid, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isBlockId, blockBoxes, solidFace, faceOf, hangsFrom } from './blocks.js';
+import { BLOCKS, B, T, REPLACEABLE, isFluid, blockDrops, wallTorchFacing, isBlockId, blockBoxes, solidFace, faceOf, hangsFrom } from './blocks.js';
 import { facingFromLook } from './shapes.js';
-import { ITEMS, Inventory, itemDef, isFood, I, canHarvest as canHarvestWith, loadStack, pickItem } from './items.js';
+import { ITEMS, itemDef, isFood, I, canHarvest as canHarvestWith, pickItem } from './items.js';
 import { tillAt, trample, isFarmland } from './farming.js';
 import { doorPlacement, toggleAt, trapdoorPlacement, ladderPlacement } from './doors.js';
 import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
-import { Player, safeFromLava } from './player.js';
-import { Armor } from './armor.js';
 import { raycast } from './physics.js';
 import { scoop, pour } from './buckets.js';
 import { fromFrame } from './tilt.js';
-import { EntityManager } from './entities.js';
-import { Weather, precipitationMesh } from './weather.js';
+import { precipitationMesh } from './weather.js';
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { FACES } from './mesher.js';
@@ -28,12 +25,13 @@ import * as worlds from './worlds.js';
 import { normalizeGen, genLabel } from './gensettings.js';
 import { SURFACE_BIOME_KEYS, BIOME_KEYS, UNDER_NAMES } from './biomes.js';
 import { liveSettings, onFullscreenChange, applyUiScale as applyUiScaleTo } from './window-settings.js';
-import { Tracker, achievementById, UNDER_KEYS } from './achievements.js';
+import { achievementById, UNDER_KEYS } from './achievements.js';
 import { readRecord, noteEarned } from './achievement-record.js';
 import { renderAchievements } from './achievements-ui.js';
 import { CROPS } from './content.js';
+import { Engine, LOCAL, DIFFICULTIES, DAY_LENGTH } from './engine/engine.js';
+import { EV } from './engine/events.js';
 
-const DAY_LENGTH = 1200;
 const REACH = 5;
 
 const $ = (id) => document.getElementById(id);
@@ -91,74 +89,22 @@ const pending = save ? null : worldEntry; // a new world: its mode and difficult
 
 // The world's generation settings, saved with its list entry (snapshot 1 entries hold { type: 'standard' }).
 const genSettings = normalizeGen(worldEntry.gen, SURFACE_BIOME_KEYS);
-const world = new World(seed, save?.mods, genSettings, save?.tiles); // save.tiles: furnace and chest contents
-world.loadGrowth(save?.growth); // saplings' growth stages; older saves have none
-const player = new Player(world);
-player.mode = params.get('mode') || save?.mode || pending?.mode || 'survival';
-const DIFFICULTIES = {
-  peaceful: { label: 'Peaceful', hint: 'No Hollows. Health and hunger refill on their own.', mobDamage: 0 },
-  easy: { label: 'Easy', hint: 'Hollows hit for 1 heart.', mobDamage: 2 },
-  normal: { label: 'Normal', hint: 'Hollows hit for 1½ hearts.', mobDamage: 3 },
-  hard: { label: 'Hard', hint: 'Hollows hit for 2½ hearts.', mobDamage: 5 },
-};
-let difficulty = DIFFICULTIES[save?.difficulty] ? save.difficulty : DIFFICULTIES[pending?.difficulty] ? pending.difficulty : 'normal';
-// save.seen: item ids ever held (recipe discovery); older saves have none and seed it from the inventory.
-// save.armor: the four worn pieces; older saves have none.
-const inv = new Inventory(save?.inv, save?.seen, save?.armor);
-// save.achievements: what this world has earned and its progress; older saves have none.
-const tracker = new Tracker(save?.achievements);
-player.armor = new Armor(inv.armor);
-if (!save) {
-  if (player.mode === 'creative') DEFAULT_HOTBAR.forEach((id, i) => { inv.slots[i] = { id, count: 64 }; });
-}
-let selected = save?.selected ?? 0;
-let timeOfDay = save?.time ?? 0.03;
 const audio = new Audio();
-const weather = new Weather(save?.weather, world.sea);
-const entities = new EntityManager(world, player, audio);
-
-// ---------- Spawning ----------
-function findSpawn() {
-  const [x, z] = world.terrain.findSpawn();
-  return [x + 0.5, z + 0.5];
-}
-
-let spawn = save?.spawn ?? findSpawn();
-// Feet height for a spawn at column (x, z): on the ground (under a sky island, never on it), or,
-// where the ground is under water, in the top water block so the player starts swimming.
-function spawnY(x, z) {
-  const s = world.terrain.sample(x, z);
-  let y = s.island ? Math.min(s.island.base - 1, world.topSolidY(x, z)) : world.topSolidY(x, z);
-  while (y > 0 && !SOLID[world.getBlock(x, y, z)]) y--;
-  if (isWater(world.getBlock(x, y + 1, z))) {
-    let w = y + 1;
-    while (w < WH - 1 && isWater(world.getBlock(x, w + 1, z))) w++;
-    return w + 0.5;
-  }
-  return y + 1.01;
-}
-function spawnAt(px, pz) {
-  const x = Math.floor(px), z = Math.floor(pz);
-  world.ensure(x >> 4, z >> 4, LIT);
-  const y = spawnY(x, z);
-  player.pos = [px, y, pz];
-  player.vel = [0, 0, 0];
-  return y;
-}
-function placeAtSpawn() { spawnAt(spawn[0], spawn[1]); }
-if (save?.player) {
-  const p = save.player;
-  player.pos = [p.x, p.y, p.z];
-  player.yaw = p.yaw; player.pitch = p.pitch; player.fly = !!p.fly && player.mode === 'creative';
-  player.health = p.health ?? 20; player.hunger = p.hunger ?? 20;
-  player.saturation = p.saturation ?? 5; player.air = p.air ?? 10;
-  world.ensure(Math.floor(p.x) >> 4, Math.floor(p.z) >> 4, LIT);
-  // Terrain is regenerated from the seed, so newer generation can put lava where the player
-  // was saved: lift them onto the first floor above it, or else to the spawn.
-  const safe = safeFromLava((x, y, z) => world.getBlock(x, y, z), player.pos, player.half, player.height, WH);
-  if (!safe) placeAtSpawn();
-  else if (safe !== player.pos) { player.pos = safe; player.vel = [0, 0, 0]; }
-} else placeAtSpawn();
+// The game's rules run in the engine (src/engine/); this page is the player's game. The engine's
+// events (sounds, toasts, screens) for this player arrive in onEngineEvent (below).
+let onEngineEvent = () => {};
+const engine = new Engine({
+  seed, genSettings, save, entry: pending, mode: params.get('mode'),
+  sink: (id, type, data) => onEngineEvent(type, data),
+});
+onEngineEvent = (type, data) => {
+  if (type === EV.SOUND) audio.play(data.name, data.opts);
+};
+const ps = engine.addPlayer(LOCAL, save);
+const { world, entities, weather } = engine;
+const player = ps.body, inv = ps.inv, tracker = ps.tracker;
+const placeAtSpawn = () => engine.placeAtSpawn(ps);
+const spawnAt = (x, z) => engine.spawnAt(ps, x, z);
 
 let saving = true; // off once this world is deleted
 let saveError = '';
@@ -170,24 +116,9 @@ function writeSave() {
   // synchronous IPC), so a save that returned is on disk.
   let saved = false;
   try {
-    worlds.writeSave(worldId, {
-      format: worlds.FORMAT, seed, spawn, mode: player.mode, difficulty, inv: inv.serialize(), selected, time: timeOfDay, weather: weather.serialize(),
-      // The inventory's crafting grid, and a stack held on the cursor, so nothing is lost if the page closes.
-      seen: [...inv.seen], grid: ui.grid.serialize(), ...(ui.cursor ? { cursor: { ...ui.cursor } } : {}),
-      armor: inv.serializeArmor(),
-      // What sits in an open crafting table's grid (the table keeps nothing): given back on load.
-      ...(ui.tableGrid.isEmpty() ? {} : { spill: ui.tableGrid.serialize().filter(Boolean) }),
-      player: {
-        x: player.pos[0], y: player.pos[1], z: player.pos[2], yaw: player.yaw, pitch: player.pitch, fly: player.fly,
-        health: player.health, hunger: player.hunger, saturation: player.saturation, air: player.air,
-      },
-      mods: world.serializeMods(),
-      tiles: world.data.serialize(),
-      growth: world.serializeGrowth(),
-      achievements: tracker.serialize(),
-    });
+    worlds.writeSave(worldId, engine.serialize());
     saved = true;
-    worlds.updateWorld(worldId, { mode: player.mode, difficulty, lastPlayed: Date.now() });
+    worlds.updateWorld(worldId, { mode: player.mode, difficulty: engine.difficulty, lastPlayed: Date.now() });
     saveError = '';
   } catch (e) {
     console.warn('Save failed', e);
@@ -347,9 +278,9 @@ function updateChunks(budgetMs) {
 
 // ---------- UI ----------
 const ui = new UI(atlas, {
-  inv, player, world,
-  getSelected: () => selected,
-  setSelected: (i) => { selected = i; ui.renderHotbar(); },
+  inv, player, world, ps,
+  getSelected: () => ps.selected,
+  setSelected: (i) => { ps.selected = i; ui.renderHotbar(); },
   mode: () => player.mode,
   dropItem: (id, count, dur) => throwItem(id, count, dur),
   dropAtFeet: (id, count, dur) => dropAtFeet(id, count, dur),
@@ -361,27 +292,6 @@ const ui = new UI(atlas, {
   smelted: (id, count) => { emitModEventSoon('smelt', { id, count }); track('smelt', { id, count }); },
   changed: () => trackArmor(),
 });
-// The crafting grid and cursor as saved: unknown items are dropped; a saved cursor stack, and what
-// was in an open crafting table (save.spill), go back into the inventory, else into the grid, else
-// at the player's feet.
-ui.grid.load(save?.grid);
-for (const s of [save?.cursor, ...(Array.isArray(save?.spill) ? save.spill : [])]) {
-  const held = loadStack(s);
-  if (held) {
-    held.count = inv.add(held.id, held.count, held.dur);
-    const free = ui.grid.cells.indexOf(null);
-    if (held.count > 0 && free >= 0) ui.grid.cells[free] = held;
-    else if (held.count > 0) dropAtFeet(held.id, held.count, held.dur);
-  }
-}
-// What a save had in an armor slot that cannot be worn there goes into the inventory, else at the feet.
-for (const s of inv.misplaced.splice(0)) {
-  const left = inv.add(s.id, s.count, s.dur);
-  if (left > 0) dropAtFeet(s.id, left, s.dur);
-}
-// Creative has no grid: give its items back.
-if (player.mode === 'creative') ui.returnAll();
-
 // ---------- Achievements ----------
 // Earned only in Survival (what was earned before stays earned in Creative). Each unlock shows a
 // toast at once and queues a save of the world that runs once the current click or step has
@@ -480,9 +390,7 @@ player.onLand = (fall) => {
 weather.onThunder = (delay, dist) => setTimeout(() => audio.play('thunder', { vol: Math.max(0.4, 1.2 - dist / 150), crack: dist < 60 ? 1 : 0.3 }), delay * 1000);
 
 // Drop items where the player stands (things that did not fit back in the inventory).
-function dropAtFeet(id, count, dur) {
-  entities.spawnItem(id, count, player.pos[0], player.pos[1] + 0.3, player.pos[2], dur);
-}
+function dropAtFeet(id, count, dur) { engine.dropAtFeet(ps, id, count, dur); }
 
 function throwItem(id, count, dur) {
   const e = player.eye(), d = player.look();
@@ -494,7 +402,7 @@ function throwItem(id, count, dur) {
 function updateWorldInfo() {
   const name = worlds.getWorld(worldId)?.name || worldEntry.name;
   $('world-name').textContent = name;
-  $('world-info').textContent = `${player.mode === 'creative' ? 'Creative' : 'Survival'} · ${DIFFICULTIES[difficulty].label} · seed ${seed}`;
+  $('world-info').textContent = `${player.mode === 'creative' ? 'Creative' : 'Survival'} · ${DIFFICULTIES[engine.difficulty].label} · seed ${seed}`;
   document.querySelectorAll('.mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === player.mode));
 }
 updateWorldInfo();
@@ -618,13 +526,13 @@ function renderWorldSettings(el) {
     o.value = id; o.textContent = d.label;
     select.append(o);
   }
-  select.value = difficulty;
+  select.value = engine.difficulty;
   const hint = document.createElement('p');
   hint.className = 'hint';
-  hint.textContent = DIFFICULTIES[difficulty].hint;
+  hint.textContent = DIFFICULTIES[engine.difficulty].hint;
   select.addEventListener('change', () => {
-    difficulty = select.value;
-    hint.textContent = DIFFICULTIES[difficulty].hint;
+    engine.difficulty = select.value;
+    hint.textContent = DIFFICULTIES[engine.difficulty].hint;
     updateWorldInfo();
     writeSave();
   });
@@ -721,9 +629,9 @@ let lastSpace = 0;
 let showDebug = false;
 
 function selectSlot(i) {
-  selected = (i + 9) % 9;
+  ps.selected = (i + 9) % 9;
   ui.renderHotbar();
-  const s = inv.slots[selected];
+  const s = inv.slots[ps.selected];
   if (s) ui.toast(itemDef(s.id).name);
 }
 
@@ -762,11 +670,11 @@ window.addEventListener('keydown', (e) => {
     if (n >= 1 && n <= 9) selectSlot(n - 1);
   }
   if (bound(e.code, 'drop') && !e.repeat) {
-    const s = inv.slots[selected];
+    const s = inv.slots[ps.selected];
     if (s) {
       const n = e.ctrlKey ? s.count : 1;
       throwItem(s.id, n, s.dur);
-      if (player.survival) { s.count -= n; if (s.count <= 0) inv.slots[selected] = null; }
+      if (player.survival) { s.count -= n; if (s.count <= 0) inv.slots[ps.selected] = null; }
       ui.renderHotbar();
     }
   }
@@ -852,12 +760,12 @@ window.addEventListener('mouseup', (e) => {
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('wheel', (e) => {
   if (state !== 'playing') return;
-  selectSlot(selected + (e.deltaY > 0 ? 1 : -1));
+  selectSlot(ps.selected + (e.deltaY > 0 ? 1 : -1));
 }, { passive: true });
 
 // ---------- Interaction ----------
 const heldTool = () => {
-  const s = inv.slots[selected];
+  const s = inv.slots[ps.selected];
   return s && ITEMS[s.id]?.tool ? { slot: s, ...ITEMS[s.id].tool } : null;
 };
 
@@ -867,7 +775,7 @@ function useTool() {
   if (!t) return;
   t.slot.dur--;
   if (t.slot.dur <= 0) {
-    inv.slots[selected] = null;
+    inv.slots[ps.selected] = null;
     audio.play('break', { mat: 'wood' });
     ui.toast('Your tool broke!');
   }
@@ -953,7 +861,7 @@ function updateMining(dt, hit) {
 
 // Right-click press: mods may react, and may cancel placing/eating for this click.
 function fireUseItem() {
-  const s = inv.slots[selected];
+  const s = inv.slots[ps.selected];
   const h = lookHit();
   const b = h && h.block;
   let prevented = false;
@@ -971,7 +879,7 @@ function fireUseItem() {
 // player's surroundings while it is held. Items and blocks without light give none.
 function handLight() {
   if (player.dead) return 0;
-  const s = inv.slots[selected];
+  const s = inv.slots[ps.selected];
   return s && isBlockId(s.id) ? BLOCKS[s.id]?.emit || 0 : 0;
 }
 /** What a stack places: a block's own id, or the crop stage an item plants (its `plants`), else null. */
@@ -999,15 +907,15 @@ function useOn(b) {
     audio.play('dig', { mat: 'dirt', pos: b.hit });
     return true;
   }
-  const id = placeableId(inv.slots[selected]);
+  const id = placeableId(inv.slots[ps.selected]);
   if (id === null || !placeBlock(b, id)) return false;
-  if (player.survival) { inv.takeOne(selected); ui.renderHotbar(); }
+  if (player.survival) { inv.takeOne(ps.selected); ui.renderHotbar(); }
   return true;
 }
 
 // The held stack's item when it is a bucket (empty: `scoops`; full: `pours`), else null.
 function heldBucket() {
-  const s = inv.slots[selected];
+  const s = inv.slots[ps.selected];
   const it = s && !isBlockId(s.id) ? ITEMS[s.id] : null;
   return it && (it.scoops || it.pours !== undefined) ? it : null;
 }
@@ -1029,8 +937,8 @@ function useBucket(b = raycast(world, player.eye(), player.look(), REACH)) {
     if (got.filled === I.LAVA_BUCKET) audio.play('place', { mat: 'stone', pos });
     else audio.play('splash', { pos });
     if (player.survival) {
-      inv.takeOne(selected);
-      if (!inv.slots[selected]) { inv.slots[selected] = { id: got.filled, count: 1 }; inv.seen.add(got.filled); track('item', got.filled); }
+      inv.takeOne(ps.selected);
+      if (!inv.slots[ps.selected]) { inv.slots[ps.selected] = { id: got.filled, count: 1 }; inv.seen.add(got.filled); track('item', got.filled); }
       else if (inv.add(got.filled, 1) > 0) dropAtFeet(got.filled, 1);
     }
   } else {
@@ -1044,7 +952,7 @@ function useBucket(b = raycast(world, player.eye(), player.look(), REACH)) {
     if (it.pours === B.LAVA) audio.play('place', { mat: 'stone', pos });
     else audio.play('splash', { pos });
     if (player.survival) {
-      const left = inv.useUp(selected);
+      const left = inv.useUp(ps.selected);
       if (left) dropAtFeet(left.id, left.count);
     }
   }
@@ -1055,7 +963,7 @@ function useBucket(b = raycast(world, player.eye(), player.look(), REACH)) {
 let eatTimer = 0;
 function updateUse(dt, hit) {
   mouse.placeCd -= dt;
-  const s = inv.slots[selected];
+  const s = inv.slots[ps.selected];
   // A hungry player holding food that plants (a carrot) plants it on farmland, and eats it elsewhere.
   const eating = mouse.right && !mouse.useBlocked && s && isFood(s.id) && player.survival && player.hunger < 20
     && !(hit && plantsAt(hit.block, s));
@@ -1066,7 +974,7 @@ function updateUse(dt, hit) {
       const f = ITEMS[s.id];
       player.eat(f.food, f.sat);
       // A bowl that does not fit back in drops at the feet.
-      const left = inv.useUp(selected);
+      const left = inv.useUp(ps.selected);
       if (left) dropAtFeet(left.id, left.count);
       audio.play('burp');
       eatTimer = 0;
@@ -1201,7 +1109,7 @@ function pickBlock() {
   const id = pickItem(h.block.id, player.survival);
   const at = inv.slots.findIndex((s, i) => i < 9 && s && s.id === id);
   if (at >= 0) selectSlot(at);
-  else if (!player.survival) { inv.slots[selected] = { id, count: 64 }; selectSlot(selected); }
+  else if (!player.survival) { inv.slots[ps.selected] = { id, count: 64 }; selectSlot(ps.selected); }
 }
 
 // ---------- Sky & weather ----------
@@ -1209,7 +1117,7 @@ const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
 function skyState() {
-  const ang = timeOfDay * Math.PI * 2;
+  const ang = engine.time * Math.PI * 2;
   const sunDir = [Math.cos(ang), Math.sin(ang), 0.25];
   const elev = Math.sin(ang);
   const day = clamp01((elev + 0.12) / 0.4);
@@ -1363,7 +1271,7 @@ function frame(now) {
   const simulating = ready && (state === 'playing' || state === 'inventory');
   let hit = null;
   if (simulating) {
-    timeOfDay = (timeOfDay + dt / DAY_LENGTH) % 1;
+    engine.time = (engine.time + dt / DAY_LENGTH) % 1;
     const pc = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
     const active = state === 'playing';
     if (pc && pc.meshed) {
@@ -1378,7 +1286,7 @@ function frame(now) {
         sprint: active && sprinting(),
       });
       // Peaceful: hunger and health refill on their own.
-      if (difficulty === 'peaceful' && player.survival && !player.dead) {
+      if (engine.difficulty === 'peaceful' && player.survival && !player.dead) {
         player.exhaustion = 0;
         player.hunger = Math.min(20, player.hunger + dt * 0.5);
         player.peacefulRegen = (player.peacefulRegen || 0) + dt;
@@ -1407,7 +1315,7 @@ function frame(now) {
     world.tickFurnaces(dt);
     if (ui.open) ui.tickScreen();
     world.randomTicks(dt, Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4, Math.random);
-    entities.update(dt, { day: sk.day, mode: player.mode, peaceful: difficulty === 'peaceful', mobDamage: DIFFICULTIES[difficulty].mobDamage });
+    entities.update(dt, { day: sk.day, mode: player.mode, peaceful: engine.difficulty === 'peaceful', mobDamage: DIFFICULTIES[engine.difficulty].mobDamage });
     weather.update(dt, player.eye());
   } else if (state !== 'menu') hit = lookHit();
 
@@ -1475,7 +1383,7 @@ function frame(now) {
 
   if (showDebug) {
     const p = player.pos;
-    const hours = Math.floor((timeOfDay * 24 + 6) % 24), mins = Math.floor((timeOfDay * 1440) % 60);
+    const hours = Math.floor((engine.time * 24 + 6) % 24), mins = Math.floor((engine.time * 1440) % 60);
     const fl = world.getLight(Math.floor(p[0]), Math.floor(p[1] + 0.5), Math.floor(p[2]));
     $('debug').textContent =
       `${fps} fps\nXYZ ${p[0].toFixed(1)} ${p[1].toFixed(1)} ${p[2].toFixed(1)}\n` +
@@ -1495,9 +1403,9 @@ requestAnimationFrame(frame);
 connectGame({
   worldId,
   world, player, inv, entities,
-  selected: () => selected,
-  getTime: () => timeOfDay,
-  setTime: (t) => { timeOfDay = t; },
+  selected: () => ps.selected,
+  getTime: () => engine.time,
+  setTime: (t) => { engine.time = t; },
   sound: (name, opts) => audio.play(name, opts),
   toast: (text) => ui.toast(text),
   refresh: () => ui.renderHotbar(),
@@ -1550,11 +1458,11 @@ connectGame({
 window.game = {
   world, player, inv, entities, weather, ui, settings, renderer, pool, chunkWork, audio,
   get state() { return state; }, get ready() { return ready; },
-  get difficulty() { return difficulty; },
+  get difficulty() { return engine.difficulty; },
   // Whether the current right-click press is spent (a door, a bucket that acted, a mod): for tests.
   get useBlocked() { return mouse.useBlocked; },
   achievements: { tracker, track, record: () => readRecord() },
-  setTime: (t) => { timeOfDay = t; },
+  setTime: (t) => { engine.time = t; },
   breakBlock, placeAtSpawn, spawnAt, placeBlock, pickBlock, lookHit, placeableId,
   openBlock: (x, y, z) => openBlock(x, y, z),
   // One right-click press on a look hit (lookHit()'s result, or a raycast result; default: where the

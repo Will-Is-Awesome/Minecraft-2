@@ -5,7 +5,7 @@ import { itemDef, ITEMS, I, creativeItems, ingredientIcon, ingredientLabel, matc
 import { armorPoints } from './armor.js';
 import { ARMOR_LABEL } from './content.js';
 import { RECIPES, needsTable, isBulk, discovered, SMELT_SECONDS } from './recipes.js';
-import { CraftGrid, clickSlot, quickMove, canMake, makeStack, furnaceSlots, furnaceTargets, chestSlots } from './screens.js';
+import { clickSlot, quickMove, canMake, makeStack, furnaceSlots, furnaceTargets, chestSlots } from './screens.js';
 import { BLOCKS } from './blocks.js';
 
 const $ = (id) => document.getElementById(id);
@@ -27,7 +27,6 @@ export class UI {
     this.screen = null; // null | 'inventory' | 'table' | 'furnace' | 'chest'
     this.open = null;   // the open table, furnace or chest: { kind, pos: [x, y, z], data }
     this.onAutoClose = null; // called when a screen closes by itself (block gone, player too far)
-    this.cursor = null; // stack held by the mouse in the inventory
     this.cursorEl = $('cursor-item');
     this.hotbarEl = $('hotbar');
     this.lastStats = '';
@@ -36,8 +35,8 @@ export class UI {
       this.cursorEl.style.top = e.clientY + 'px';
     });
     this.setupPalette();
-    // The inventory's 2×2 crafting grid and its recipe book.
-    this.grid = new CraftGrid(2);
+    // The inventory's 2×2 crafting grid and its recipe book. The grids and the cursor are the
+    // player's, kept by the engine (game.ps): see the getters below.
     this.grid.onCraft = (st) => this.crafted(st.id, st.count);
     // Where a take's items that no longer fit go: the player's feet.
     this.dropLeft = (id, count, dur) => this.game.dropAtFeet(id, count, dur);
@@ -46,7 +45,6 @@ export class UI {
       onChange: () => { this.afterChange(); },
     });
     // The crafting table's 3×3 grid (not saved: closing the screen returns its items).
-    this.tableGrid = new CraftGrid(3);
     this.tableGrid.onCraft = (st) => this.crafted(st.id, st.count);
     this.tableBook = new RecipeBook(this, $('bs-recipes'), {
       grid: this.tableGrid, table: true, searchId: 'table-recipe-search',
@@ -59,6 +57,12 @@ export class UI {
     this.toastTimer = 0;
     this.toastFrame = 0;
   }
+
+  /** The stack held by the mouse in a screen. */
+  get cursor() { return this.game.ps.cursor; }
+  set cursor(s) { this.game.ps.cursor = s; }
+  get grid() { return this.game.ps.grid; }
+  get tableGrid() { return this.game.ps.tableGrid; }
 
   crafted(id, count) { if (this.game.crafted) this.game.crafted(id, count); }
 
@@ -198,28 +202,11 @@ export class UI {
    * Put the cursor and both crafting grids (the inventory's and the table's) back into the
    * inventory; what does not fit stays where it is.
    */
-  stow() {
-    const inv = this.game.inv;
-    if (this.cursor) {
-      const left = inv.add(this.cursor.id, this.cursor.count, this.cursor.dur);
-      this.cursor = left > 0 ? { ...this.cursor, count: left } : null;
-    }
-    for (const grid of [this.grid, this.tableGrid]) {
-      grid.cells.forEach((c, i) => {
-        if (!c) return;
-        const left = inv.add(c.id, c.count, c.dur);
-        grid.cells[i] = left > 0 ? { ...c, count: left } : null;
-      });
-    }
-  }
+  stow() { this.game.ps.stow(); }
 
   /** Return the cursor and grids to the inventory, dropping what does not fit at the player's feet. */
   returnAll() {
-    this.stow();
-    const left = [this.cursor, ...this.grid.cells, ...this.tableGrid.cells].filter(Boolean);
-    this.cursor = null;
-    for (const grid of [this.grid, this.tableGrid]) { grid.cells.fill(null); grid.chosen = null; }
-    for (const s of left) this.game.dropAtFeet(s.id, s.count, s.dur);
+    this.game.ps.returnAll((id, count, dur) => this.game.dropAtFeet(id, count, dur));
     this.renderCursor();
   }
 
