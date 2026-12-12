@@ -104,3 +104,11 @@ test('a step is measured from where the game says it started', () => {
   const r = ps.body.walk(0.05, still);
   assert.equal(e.act(LOCAL, { t: 'move', dt: 0.05, from, pos: ps.body.pos, ...r }).pos, undefined);
 });
+
+test('flying a game reports is kept, in Survival too (as 2.5.3 does; step 2 checks it for other computers)', () => {
+  const { e, ps } = setup('survival');
+  ps.body.fly = true;
+  for (let i = 0; i < 10; i++) frame(e, ps, still);
+  assert.equal(ps.body.fly, true);
+  assert.ok(ps.body.pos[1] > Y - 0.5, `stayed up: ${ps.body.pos[1]}`);
+});

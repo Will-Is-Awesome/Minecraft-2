@@ -1,11 +1,11 @@
 // HUD (hotbar, armor, hearts, hunger, air), the inventory / crafting screen, and the crafting table,
 // furnace and chest screens.
 import { itemIcon, hudIcon } from './textures.js';
-import { itemDef, ITEMS, I, creativeItems, ingredientIcon, ingredientLabel, matches, maxDur, isArmorFor } from './items.js';
+import { itemDef, ITEMS, I, creativeItems, ingredientIcon, ingredientLabel, matches, maxDur } from './items.js';
 import { armorPoints } from './armor.js';
 import { ARMOR_LABEL } from './content.js';
 import { RECIPES, needsTable, isBulk, discovered, SMELT_SECONDS } from './recipes.js';
-import { clickSlot, quickMove, canMake, makeStack, furnaceSlots, furnaceTargets, chestSlots } from './screens.js';
+import { canMake, makeStack } from './screens.js';
 import { BLOCKS } from './blocks.js';
 
 const $ = (id) => document.getElementById(id);
@@ -36,16 +36,13 @@ export class UI {
     });
     this.setupPalette();
     // The inventory's 2×2 crafting grid and its recipe book. The grids and the cursor are the
-    // player's, kept by the engine (game.ps): see the getters below.
-    this.grid.onCraft = (st) => this.crafted(st.id, st.count);
-    // Where a take's items that no longer fit go: the player's feet.
-    this.dropLeft = (id, count, dur) => this.game.dropAtFeet(id, count, dur);
+    // player's, kept by the engine (game.ps): see the getters below. Every change to them is an
+    // action sent to the engine (game.act); this draws what it holds.
     this.book = new RecipeBook(this, $('recipes'), {
       grid: this.grid, searchId: 'recipe-search',
       onChange: () => { this.afterChange(); },
     });
     // The crafting table's 3×3 grid (not saved: closing the screen returns its items).
-    this.tableGrid.onCraft = (st) => this.crafted(st.id, st.count);
     this.tableBook = new RecipeBook(this, $('bs-recipes'), {
       grid: this.tableGrid, table: true, searchId: 'table-recipe-search',
       onChange: () => { this.afterChange(); },
@@ -63,8 +60,6 @@ export class UI {
   set cursor(s) { this.game.ps.cursor = s; }
   get grid() { return this.game.ps.grid; }
   get tableGrid() { return this.game.ps.tableGrid; }
-
-  crafted(id, count) { if (this.game.crafted) this.game.crafted(id, count); }
 
   // ---------- Achievement toasts ----------
   /** Show "Achievement earned" with a name, after any already waiting. */
@@ -193,6 +188,7 @@ export class UI {
   // ---------- Inventory screen ----------
   openInventory() {
     if (this.screen && this.screen !== 'inventory') this.closeScreen();
+    this.game.act({ t: 'screen.open', kind: 'inventory' });
     this.screen = 'inventory';
     $('inventory').hidden = false;
     this.renderInventory();
@@ -204,9 +200,9 @@ export class UI {
    */
   stow() { this.game.ps.stow(); }
 
-  /** Return the cursor and grids to the inventory, dropping what does not fit at the player's feet. */
+  /** Return the cursor and grids to the inventory, dropping what does not fit at the player's feet (the engine closes the screen). */
   returnAll() {
-    this.game.ps.returnAll((id, count, dur) => this.game.dropAtFeet(id, count, dur));
+    this.game.act({ t: 'screen.close' });
     this.renderCursor();
   }
 
@@ -227,11 +223,10 @@ export class UI {
   openScreen(kind, pos) {
     if (kind === 'inventory') { this.openInventory(); return true; }
     if (!SCREEN_TITLES[kind] || !pos) return false;
-    const [x, y, z] = pos;
-    if (BLOCKS[this.game.world.getBlock(x, y, z)].use !== kind) return false;
-    const data = kind === 'table' ? null : this.game.world.dataAt(x, y, z);
-    if (kind !== 'table' && !data) return false;
     if (this.screen) this.closeScreen();
+    if (!this.game.act({ t: 'screen.open', kind, pos })) return false;
+    const [x, y, z] = pos;
+    const data = this.game.ps.screen.data;
     this.screen = kind;
     this.open = { kind, pos: [x, y, z], data, key: '' };
     $('block-screen').hidden = false;
@@ -251,25 +246,9 @@ export class UI {
     this.renderHotbar();
   }
 
-  /**
-   * Is the open table, furnace or chest still there and in reach? Its block must still be one of
-   * its kind (a furnace lighting up or going out is), holding the same contents, and the player
-   * within 6 blocks of it.
-   */
-  screenValid() {
-    const o = this.open;
-    if (!o) return true;
-    const { world, player } = this.game;
-    const [x, y, z] = o.pos;
-    if (BLOCKS[world.getBlock(x, y, z)].use !== o.kind) return false;
-    if (o.data && world.data.get(x, y, z) !== o.data) return false;
-    const p = player.pos;
-    return Math.hypot(p[0] - (x + 0.5), p[1] - (y + 0.5), p[2] - (z + 0.5)) <= 6;
-  }
-
   /** Close the open block screen if it is no longer valid; returns whether it is still open. */
   checkScreen() {
-    if (!this.open || this.screenValid()) return true;
+    if (!this.open || this.game.checkScreen()) return true;
     this.closeScreen();
     if (this.onAutoClose) this.onAutoClose();
     return false;
@@ -294,10 +273,11 @@ export class UI {
     this.cursorEl.innerHTML = this.cursor ? this.slotHTML(this.cursor) : '';
   }
 
-  // Slot refs (see screens.js) for the inventory and the crafting grid.
+  // Slot refs for drawing: { name, get }. The name ({ area, i }, see engine/screens.js) is what a
+  // click sends to the engine.
   invRef(i) {
     const inv = this.game.inv;
-    return { get: () => inv.slots[i], set: (s) => { inv.slots[i] = s; } };
+    return { name: { area: 'inv', i }, get: () => inv.slots[i] };
   }
 
   invRefs(from, to) {
@@ -306,27 +286,23 @@ export class UI {
     return out;
   }
 
-  /** The armor slot i (0 helmet .. 3 boots): it takes only armor for that slot. */
+  /** The armor slot i (0 helmet .. 3 boots). */
   armorRef(i) {
     const inv = this.game.inv;
-    return { get: () => inv.armor[i], set: (s) => { inv.armor[i] = s; }, accepts: (s) => isArmorFor(s.id, i) };
+    return { name: { area: 'armor', i }, get: () => inv.armor[i] };
   }
 
-  cellRef(grid, i) { return { get: () => grid.cells[i], set: (s) => { grid.cells[i] = s; } }; }
+  cellRef(grid, i) { return { name: { area: grid === this.grid ? 'grid' : 'table', i }, get: () => grid.cells[i] }; }
 
   outRef(grid) {
     return {
-      takeOnly: true,
+      name: { area: grid === this.grid ? 'out' : 'tableOut', i: 0 },
       get: () => { const r = grid.result(); return r ? makeStack(r.out[0], r.out[1]) : null; },
-      set: () => { grid.take(); },
     };
   }
 
-  /**
-   * A slot element for a ref. `shift` is what shift-click does: an array of target refs to move
-   * the stack to, or a function.
-   */
-  refSlotEl(ref, shift) {
+  /** A slot element for a ref: a click (left, right, shift) goes to the engine as one action. */
+  refSlotEl(ref) {
     const s = ref.get();
     const el = document.createElement('div');
     el.className = 'slot';
@@ -335,26 +311,17 @@ export class UI {
     el.addEventListener('mousedown', (e) => {
       e.preventDefault();
       if (!this.checkScreen()) return; // its block went since the last frame
-      const right = e.button === 2;
-      if (e.shiftKey && !right && shift) {
-        if (typeof shift === 'function') shift();
-        else quickMove(ref, shift, this.dropLeft);
-      } else this.cursor = clickSlot(ref, this.cursor, right);
-      this.afterChange('click');
+      this.game.act({ t: 'slot', ref: ref.name, right: e.button === 2, shift: e.shiftKey });
+      this.afterChange();
     });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     return el;
   }
 
-  /** After the player moved items: note what is held as seen, play a sound and redraw. */
-  afterChange(sound) {
-    const inv = this.game.inv;
-    inv.noteHeld();
-    if (this.cursor) inv.seen.add(this.cursor.id);
-    if (sound) this.game.sound(sound);
+  /** After the player moved items (the engine has done it and played its sound): redraw. */
+  afterChange() {
     this.render();
     this.renderHotbar();
-    if (this.game.changed) this.game.changed();
   }
 
   renderInventory() {
@@ -374,7 +341,7 @@ export class UI {
     if (creative) $('armor-slots').innerHTML = '';
     else {
       $('armor-slots').replaceChildren(...armor.map((ref, i) => {
-        const el = this.refSlotEl(ref, [...main, ...hot]);
+        const el = this.refSlotEl(ref);
         el.classList.add('armor-slot');
         if (!ref.get()) {
           el.title = ARMOR_LABEL[i];
@@ -396,8 +363,7 @@ export class UI {
         b.innerHTML = `<img src="${this.icon(id)}" alt="">`;
         b.addEventListener('mousedown', (e) => {
           e.preventDefault();
-          inv.slots[this.game.getSelected()] = makeStack(id, itemDef(id).stack);
-          this.game.sound('click');
+          this.game.act({ t: 'creative.take', id });
           this.renderInventory();
           this.renderHotbar();
         });
@@ -405,7 +371,7 @@ export class UI {
       }
       grid.scrollTop = scroll;
     } else {
-      main.forEach((ref) => grid.appendChild(this.refSlotEl(ref, [...armor, ...hot])));
+      main.forEach((ref) => grid.appendChild(this.refSlotEl(ref)));
     }
     const hb = $('inv-hotbar');
     hb.innerHTML = '';
@@ -417,7 +383,7 @@ export class UI {
         el.innerHTML = this.slotHTML(inv.slots[i]);
         if (inv.slots[i]) el.title = itemDef(inv.slots[i].id).name;
         el.addEventListener('mousedown', () => { this.game.setSelected(i); this.renderInventory(); });
-      } else el = this.refSlotEl(hot[i], [...armor, ...main]);
+      } else el = this.refSlotEl(hot[i]);
       if (i === this.game.getSelected()) el.classList.add('selected');
       hb.appendChild(el);
     }
@@ -443,31 +409,25 @@ export class UI {
     $('bs-book').hidden = kind !== 'table';
     $('bs-furnace').hidden = kind !== 'furnace';
     $('bs-chest').hidden = kind !== 'chest';
-    const main = this.invRefs(9, 36), hot = this.invRefs(0, 9), all = [...main, ...hot];
-    // What shift-click on one of the player's slots does.
-    let shiftMain = hot, shiftHot = main;
+    const main = this.invRefs(9, 36), hot = this.invRefs(0, 9);
+    const blockRef = (i, get) => ({ name: { area: 'block', i }, get });
     if (kind === 'table') {
       this.renderGrid($('bs-grid'), $('bs-out'), this.tableGrid);
       this.tableBook.render();
     } else if (kind === 'furnace') {
-      const slots = furnaceSlots(data, (id, n) => { if (this.game.smelted) this.game.smelted(id, n); });
       o.key = [data.input, data.fuel, data.output].map((s) => (s ? s.id + ':' + s.count : '-')).join('|');
-      for (const [name, el] of [['input', 'fu-input'], ['fuel', 'fu-fuel'], ['output', 'fu-out']]) {
-        const slot = this.refSlotEl(slots[name], all);
+      for (const [i, name, el] of [[0, 'input', 'fu-input'], [1, 'fuel', 'fu-fuel'], [2, 'output', 'fu-out']]) {
+        const slot = this.refSlotEl(blockRef(i, () => data[name]));
         if (name === 'output') slot.classList.add('out');
         $(el).replaceChildren(slot);
       }
       this.renderFurnaceProgress();
-      shiftMain = shiftHot = (ref) => () => quickMove(ref, furnaceTargets(ref.get(), slots));
     } else {
-      const slots = chestSlots(data);
-      $('bs-chest').replaceChildren(...slots.map((ref) => this.refSlotEl(ref, all)));
-      shiftMain = shiftHot = slots;
+      $('bs-chest').replaceChildren(...data.slots.map((_, i) => this.refSlotEl(blockRef(i, () => data.slots[i]))));
     }
-    const shift = (s, ref) => (typeof s === 'function' ? s(ref) : s);
-    $('bs-inv').replaceChildren(...main.map((ref) => this.refSlotEl(ref, shift(shiftMain, ref))));
+    $('bs-inv').replaceChildren(...main.map((ref) => this.refSlotEl(ref)));
     $('bs-hotbar').replaceChildren(...hot.map((ref, i) => {
-      const el = this.refSlotEl(ref, shift(shiftHot, ref));
+      const el = this.refSlotEl(ref);
       if (i === this.game.getSelected()) el.classList.add('selected');
       return el;
     }));
@@ -485,12 +445,11 @@ export class UI {
 
   /** Draw a crafting grid and its output slot. Shift-click moves a cell to the inventory, or crafts all. */
   renderGrid(gridEl, outEl, grid) {
-    const all = [...this.invRefs(9, 36), ...this.invRefs(0, 9)];
     gridEl.innerHTML = '';
     gridEl.style.gridTemplateColumns = `repeat(${grid.w}, 46px)`;
-    grid.cells.forEach((_, i) => gridEl.appendChild(this.refSlotEl(this.cellRef(grid, i), all)));
+    grid.cells.forEach((_, i) => gridEl.appendChild(this.refSlotEl(this.cellRef(grid, i))));
     outEl.innerHTML = '';
-    const out = this.refSlotEl(this.outRef(grid), () => { grid.takeAll(this.game.inv, this.dropLeft); });
+    const out = this.refSlotEl(this.outRef(grid));
     out.classList.add('out');
     outEl.appendChild(out);
   }
@@ -597,33 +556,9 @@ export class RecipeBook {
    * inventory). Bulk recipes craft straight from the inventory, at a table only. Returns success.
    */
   craft(r, all = false) {
-    const ui = this.ui, inv = ui.game.inv;
     if (!this.usable(r)) return false;
-    let ok = false;
-    if (isBulk(r)) {
-      for (let times = all ? 64 : 1; times > 0 && inv.canCraft(r); times--) {
-        const res = inv.craft(r);
-        if (res && res[1] > 0) ui.game.dropAtFeet(res[0], res[1]);
-        if (res) ui.crafted(r.out[0], r.out[1]);
-        ok = true;
-      }
-    } else {
-      ok = this.grid.fill(r, inv);
-      if (ok && all) {
-        let made = 0;
-        for (;;) {
-          const n = this.grid.takeAll(inv, ui.dropLeft);
-          made += n;
-          if (n === 0 || !this.grid.fill(r, inv)) break;
-        }
-        // The set laid out last had no room for its output: it goes back to the inventory it
-        // came from (it always fits there). Anything that somehow does not stays in the grid.
-        this.grid.returnTo(inv).forEach((st, i) => { this.grid.cells[i] = st; });
-        ok = made > 0;
-      }
-    }
-    ui.game.sound(ok ? (all || isBulk(r) ? 'craft' : 'click') : 'click');
+    const ok = this.ui.game.act({ t: 'book', recipe: RECIPES.indexOf(r), all });
     this.onChange();
-    return ok;
+    return Boolean(ok);
   }
 }

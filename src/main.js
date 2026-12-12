@@ -15,7 +15,7 @@ import { precipitationMesh } from './weather.js';
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { FACES } from './mesher.js';
-import { emit as emitModEvent, emitSoon as emitModEventSoon, loadedMods, connectGame, armorOf, MOD_KEYS, pressModKey } from './modding.js';
+import { emit as emitModEvent, loadedMods, connectGame, armorOf, MOD_KEYS, pressModKey } from './modding.js';
 import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS, assignModKeys } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 import * as worlds from './worlds.js';
@@ -29,6 +29,7 @@ import { Engine, LOCAL, DIFFICULTIES, DAY_LENGTH } from './engine/engine.js';
 import { EV } from './engine/events.js';
 import * as rules from './engine/blocks-rules.js';
 import * as uses from './engine/use-rules.js';
+import * as screens from './engine/screens.js';
 import { EAT_SECONDS } from './engine/use-rules.js';
 
 const REACH = 5;
@@ -104,6 +105,7 @@ onEngineEvent = (type, data) => {
   else if (type === EV.HURT) onHurt();
   else if (type === EV.ARMOR_BROKE) onArmorBroke();
   else if (type === EV.DEATH) onDeath(data.cause);
+  else if (type === EV.SCREEN && data.kind === null && ui.open) ui.checkScreen();
 };
 const ps = engine.addPlayer(LOCAL, save);
 const { world, entities, weather } = engine;
@@ -290,12 +292,10 @@ const ui = new UI(atlas, {
   dropItem: (id, count, dur) => throwItem(id, count, dur),
   dropAtFeet: (id, count, dur) => dropAtFeet(id, count, dur),
   sound: (n) => audio.play(n),
-  // Each take of a crafting result or of a furnace's output. Achievements count it at once; mods
-  // hear of it (in any mode) once the click has finished and the items are in the cursor or the
-  // inventory, before the save an unlock queues (both run as microtasks, the mod event first).
-  crafted: (id, count) => { emitModEventSoon('craft', { id, count }); track('craft', { id, count }); },
-  smelted: (id, count) => { emitModEventSoon('smelt', { id, count }); track('smelt', { id, count }); },
-  changed: () => trackArmor(),
+  // Every change to the inventory, its grids and the open screen is an action for the engine.
+  act: (a) => engine.act(LOCAL, a),
+  // Is the open block screen still valid? The engine closes it (and says so) when not.
+  checkScreen: () => screens.check(engine, ps),
 });
 // ---------- Achievements ----------
 // Earned only in Survival (what was earned before stays earned in Creative). Each unlock shows a

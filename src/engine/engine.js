@@ -14,6 +14,7 @@ import { PlayerState } from './player-state.js';
 import { EV } from './events.js';
 import * as blocks from './blocks-rules.js';
 import * as uses from './use-rules.js';
+import * as screens from './screens.js';
 
 export const LOCAL = 'local';
 export const FORMAT = 2;
@@ -61,6 +62,7 @@ export class Engine {
     this.onDataGone = null; // (x, y, z): for the page, whose screen of it closes
     this.world.onDataRemoved = (x, y, z, stacks) => {
       for (const st of stacks) this.entities.spawnItem(st.id, st.count, x + 0.5, y + 0.3, z + 0.5, st.dur);
+      this.checkScreens();
       if (this.onDataGone) this.onDataGone(x, y, z);
     };
   }
@@ -83,6 +85,11 @@ export class Engine {
       case 'throw': return uses.throwHeld(this, ps, Boolean(a.all));
       case 'move': return this.move(ps, a);
       case 'respawn': return this.respawn(ps);
+      case 'screen.open': return screens.open(this, ps, a.kind, a.pos);
+      case 'screen.close': screens.close(this, ps); return true;
+      case 'slot': return screens.clickRef(this, ps, a.ref, Boolean(a.right), Boolean(a.shift));
+      case 'book': return screens.book(this, ps, a.recipe, Boolean(a.all));
+      case 'creative.take': return screens.creativeTake(this, ps, a.id);
       default: throw new Error(`Unknown action ${a.t}`);
     }
   }
@@ -105,7 +112,7 @@ export class Engine {
     if (Array.isArray(a.vel) && a.vel !== body.vel) body.vel = a.vel.map(Number);
     if (typeof a.yaw === 'number') body.yaw = a.yaw;
     if (typeof a.pitch === 'number') body.pitch = a.pitch;
-    if (typeof a.fly === 'boolean') body.fly = a.fly && body.mode === 'creative';
+    if (typeof a.fly === 'boolean') body.fly = a.fly;
     const dt = Math.max(0, Math.min(0.25, +a.dt || 0));
     const prev = ps.lastPos;
     const across = Math.hypot(body.pos[0] - prev[0], body.pos[2] - prev[2]);
@@ -139,6 +146,9 @@ export class Engine {
     return {};
   }
 
+  /** Close every block screen whose block went or whose player walked away. */
+  checkScreens() { for (const ps of this.players.values()) screens.check(this, ps); }
+
   /** A dead player comes back at the spawn with full health. */
   respawn(ps) {
     if (!ps.body.dead) return false;
@@ -159,7 +169,10 @@ export class Engine {
       this.send(ps.id, EV.INVENTORY);
       this.track(ps, 'armor', ps.inv.armor.map((st) => (st ? st.id : null)));
     };
-    body.onDeath = () => this.send(ps.id, EV.DEATH, { cause: body.deathCause });
+    body.onDeath = () => {
+      if (ps.screen) screens.close(this, ps);
+      this.send(ps.id, EV.DEATH, { cause: body.deathCause });
+    };
   }
 
   /** Count something a player did toward achievements. */
@@ -212,6 +225,7 @@ export class Engine {
     ps.mode = saved ? (id === LOCAL ? this.newMode : saved.mode || 'survival') : this.newMode;
     this.players.set(id, ps);
     this.hookBody(ps);
+    screens.hookGrids(this, ps);
     if (id === LOCAL && !this.entities.player) this.entities.player = ps.body;
     if (!saved?.inv && ps.mode === 'creative') DEFAULT_HOTBAR.forEach((bid, i) => { ps.inv.slots[i] = { id: bid, count: 64 }; });
     const body = ps.body;

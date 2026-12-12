@@ -24,6 +24,7 @@ export class PlayerState {
     this.cursor = null;              // the stack held by the mouse in a screen
     this.grid = new CraftGrid(2);    // the inventory's crafting grid (saved)
     this.tableGrid = new CraftGrid(3); // an open crafting table's grid (not saved: closing returns it)
+    this.screen = null;              // the open screen: { kind, pos, data } (see screens.js)
     this.grid.load(saved?.grid);
   }
 
