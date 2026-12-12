@@ -81,10 +81,15 @@ export const writtenBefore13 = (mod) => writtenBefore(mod, 3);
 // or breaks never send it events.
 export const writtenBefore14 = (mod) => writtenBefore(mod, 4);
 
-// The running game (world, player, inventory, ...). main.js connects it once
-// the world exists; until then the world/player API throws a clear error.
+// The running game (world, player, inventory, ...). main.js connects it once the world exists:
+// { engine, playerId, client, worldId }, the engine's rules for that player plus what stays with
+// the player's own game (client: panel, tileColor, sneaking, containerChanged). Unit tests may
+// connect a stand-in object of the same members directly. Until then the world/player API throws
+// a clear error.
 let game = null;
-export function connectGame(g) { game = g; }
+export function connectGame(g) {
+  game = g && g.engine ? g.engine.modGame(g.playerId, g.client, { worldId: g.worldId }) : g;
+}
 const need = () => {
   if (!game) throw new Error('The world is not loaded yet: use the world and player API from the "ready" event or later');
   return game;

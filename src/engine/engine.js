@@ -16,6 +16,7 @@ import * as blocks from './blocks-rules.js';
 import * as uses from './use-rules.js';
 import * as screens from './screens.js';
 import * as achievements from './achievements.js';
+import { raycast } from '../physics.js';
 
 export const LOCAL = 'local';
 export const FORMAT = 2;
@@ -275,6 +276,45 @@ export class Engine {
     return ps;
   }
 
+  // ---------- Mods ----------
+  /**
+   * What the mod API works on for one player (modding.js connectGame({ engine, playerId, client })):
+   * the world, that player's body, inventory and achievements, all the engine's. client holds what
+   * stays with the player's own game: panel, tileColor, sneaking, containerChanged (redraw an open
+   * screen).
+   */
+  modGame(playerId, client = {}, extra = {}) {
+    const engine = this;
+    const ps = () => engine.players.get(playerId);
+    return {
+      ...extra,
+      get world() { return engine.world; },
+      get entities() { return engine.entities; },
+      get player() { return ps().body; },
+      get inv() { return ps().inv; },
+      selected: () => ps().selected,
+      getTime: () => engine.time,
+      setTime: (t) => { engine.time = t; },
+      sound: (name, opts) => engine.send(playerId, EV.SOUND, { name, opts }),
+      toast: (text) => engine.send(playerId, EV.TOAST, { text }),
+      refresh: () => engine.send(playerId, EV.INVENTORY),
+      sneaking: () => (client.sneaking ? client.sneaking() : false),
+      raycast: (reach) => {
+        const body = ps().body;
+        const h = raycast(engine.world, body.eye(), body.look(), Math.max(0, Math.min(64, reach)));
+        return h ? { x: h.hit[0], y: h.hit[1], z: h.hit[2], id: h.id, normal: [...h.normal] } : null;
+      },
+      wearTool: (n) => { for (let i = 0; i < n; i++) blocks.useTool(engine, ps()); },
+      heldTool: () => blocks.heldTool(ps()),
+      placeAs: (by, item, x, y, z, face, look) => blocks.placeAs(engine, by, item, x, y, z, face, look),
+      containerChanged: (x, y, z) => { if (client.containerChanged) client.containerChanged(x, y, z); },
+      grantAchievement: (id) => achievements.grant(engine, ps(), id),
+      hasAchievement: (id) => ps().tracker.has(id),
+      panel: (...a) => client.panel(...a),
+      tileColor: (tile) => (client.tileColor ? client.tileColor(tile) : [0, 0, 0]),
+    };
+  }
+
   /** The player whose body this is. */
   playerOf(body) {
     for (const ps of this.players.values()) if (ps.body === body) return ps;
@@ -304,12 +344,20 @@ export class Engine {
     this.entities.update(dt, { day, peaceful: this.difficulty === 'peaceful', mobDamage: DIFFICULTIES[this.difficulty].mobDamage });
     // Rain and snow are drawn by each player's game; in step 1 the weather follows the first player.
     if (players.length) this.weather.update(dt, players[0].body.eye());
-    for (const ps of players) achievements.armorCheck(this, ps);
+    this.observe();
     this.placeTimer += dt;
     if (this.placeTimer >= 1) {
       this.placeTimer = 0;
       for (const ps of players) achievements.placeChecks(this, ps);
     }
+  }
+
+  /**
+   * Checks that run every drawn frame once the world is ready, paused or not (as 2.5.3 did): mods
+   * hear armorChanged when what a player wears changed, however it changed.
+   */
+  observe() {
+    for (const ps of this.players.values()) achievements.armorCheck(this, ps);
   }
 
   /** Drop items where a player stands. */

@@ -710,7 +710,6 @@ window.addEventListener('wheel', (e) => {
 }, { passive: true });
 
 // ---------- Interaction ----------
-const heldTool = () => rules.heldTool(ps);
 const breakTime = (def) => rules.breakTime(ps, def);
 
 function lookHit() {
@@ -795,7 +794,6 @@ function updateUse(dt, hit) {
 
 // Places block id against the block hit as the player, or as mod `by` (see blocks-rules.js).
 const placeBlock = (b, id, look = player.look(), by = null) => rules.placeBlock(engine, by === null ? ps : null, b, id, look, by);
-const placeAs = (by, item, x, y, z, face, look) => rules.placeAs(engine, by, item, x, y, z, face, look);
 
 function pickBlock() {
   const h = lookHit();
@@ -933,6 +931,7 @@ function frame(now) {
   if (fpsAcc > 0.5) { fps = Math.round(fpsFrames / fpsAcc); fpsAcc = 0; fpsFrames = 0; }
 
   if (state === 'playing') emitModEvent('tick', { dt });
+  if (ready) engine.observe();
   const allLoaded = updateChunks(state === 'playing' ? 5 : 14);
   if (!ready) {
     const c = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
@@ -1062,23 +1061,9 @@ ui.renderHotbar();
 requestAnimationFrame(frame);
 
 // The running game, for the mod API (see modding.js).
-connectGame({
-  worldId,
-  world, player, inv, entities,
-  selected: () => ps.selected,
-  getTime: () => engine.time,
-  setTime: (t) => { engine.time = t; },
-  sound: (name, opts) => audio.play(name, opts),
-  toast: (text) => ui.toast(text),
-  refresh: () => ui.renderHotbar(),
+// Mods work on the engine, as this player (LOCAL); what they draw and the keys held stay here.
+connectGame({ engine, playerId: LOCAL, worldId, client: {
   sneaking: () => sneaking(),
-  raycast: (reach) => {
-    const h = raycast(world, player.eye(), player.look(), Math.max(0, Math.min(64, reach)));
-    return h ? { x: h.hit[0], y: h.hit[1], z: h.hit[2], id: h.id, normal: [...h.normal] } : null;
-  },
-  wearTool: (n) => { for (let i = 0; i < n; i++) rules.useTool(engine, ps); },
-  heldTool: () => heldTool(),
-  placeAs,
   // A mod's HUD panel (api.ui.panel): a canvas and a text line in a corner stack.
   panel: (modId, corner, width, height) => {
     const el = document.createElement('div'), canvas = document.createElement('canvas'), line = document.createElement('div');
@@ -1095,9 +1080,6 @@ connectGame({
   },
   // What a chest or furnace holds was changed by a mod (api.world.container): redraw its screen if open.
   containerChanged: (x, y, z) => { if (ui.open && ui.open.pos.join() === `${x},${y},${z}`) ui.renderBlockScreen(); },
-  // A mod's own achievement (api.achievements): earned only in Survival, as the game's are.
-  grantAchievement: (id) => achievements.grant(engine, ps, id),
-  hasAchievement: (id) => tracker.has(id),
   tileColor: (() => {
     const cache = new Map();
     return (tile) => {
@@ -1110,7 +1092,7 @@ connectGame({
       return cache.get(tile);
     };
   })(),
-});
+} });
 
 // Exposed for debugging and automated smoke tests.
 window.game = {
