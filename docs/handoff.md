@@ -77,16 +77,29 @@ in Blockhaven-Mods; `docs/api-gaps.md` there lists the gaps 1.4 closed and the o
 The launcher re-matches mods only when an installation's game version changes, so players already
 on 2.5.1 press "Match mods to this version" once to get 2.1.0.
 
+### Multiplayer (game 2.6.0, under way)
+
+Design approved by the owner on 2026-12-12: `docs/superpowers/specs/2026-12-12-multiplayer-design.md`
+(server engine, network play, invites, ways in, mod API 2.0, Haven Unbound 3.0, Server app, launcher
+Servers section). Built in steps, one plan each. Step 1, the engine split, is done on branch
+`claude/project-thread-0kpgr7` (plan `docs/superpowers/plans/2026-12-12-multiplayer-1-engine-split.md`):
+the rules live in `src/engine/` and single-player plays through them, with nothing a player sees
+changed. Step 2 (network play) needs its own plan. New content moves to 2.7.
+
 ## Parked
 
-- **Blockhaven-Multiplayer-Server.** The repository exists and is empty. What to build there has
-  not been discussed; start with a design conversation.
+- **Blockhaven-Multiplayer-Server.** The repository exists and is empty. Multiplayer is being built
+  in the game first (see "Multiplayer" below); the Server app comes in step 5 of that design.
 
 ## Decisions already made
 
 These were settled; don't reopen them without a reason.
 
 **By the owner**
+
+- Multiplayer (2026-12-12): one engine runs the world for everyone; the Server app and an in-game
+  "Invite friends" both run it. Invites always needed; per-launcher keys, no accounts. Haven
+  Unbound works online on day one (mod API 2.0, 1.x mods don't run on 2.6). Multiplayer is 2.6.0.
 
 - Mods for 2.5 build on the game's own content: anything the game has is dropped from the mods, and
   they keep or add only what the game lacks.

@@ -28,7 +28,6 @@ import { renderAchievements } from './achievements-ui.js';
 import { Engine, LOCAL, DIFFICULTIES } from './engine/engine.js';
 import { EV } from './engine/events.js';
 import * as rules from './engine/blocks-rules.js';
-import * as uses from './engine/use-rules.js';
 import * as screens from './engine/screens.js';
 import * as achievements from './engine/achievements.js';
 import { EAT_SECONDS } from './engine/use-rules.js';
@@ -291,10 +290,8 @@ function updateChunks(budgetMs) {
 const ui = new UI(atlas, {
   inv, player, world, ps,
   getSelected: () => ps.selected,
-  setSelected: (i) => { ps.selected = i; ui.renderHotbar(); },
+  setSelected: (i) => engine.act(LOCAL, { t: 'select', slot: i }),
   mode: () => player.mode,
-  dropItem: (id, count, dur) => throwItem(id, count, dur),
-  dropAtFeet: (id, count, dur) => dropAtFeet(id, count, dur),
   sound: (n) => audio.play(n),
   // Every change to the inventory, its grids and the open screen is an action for the engine.
   act: (a) => engine.act(LOCAL, a),
@@ -318,7 +315,8 @@ engine.onSaveSoon = () => saveSoon();
 // What this world earned that the record lacks goes in, with this world's name and when it was earned.
 function syncRecord() {
   const record = readRecord();
-  const missing = [...tracker.earned].filter(([id]) => !Object.hasOwn(record, id));
+  const missing = [...tracker.earned] // boundary: reads what this world earned, for the installation's record
+    .filter(([id]) => !Object.hasOwn(record, id));
   if (missing.length) noteEarned(missing.map(([id, at]) => ({ id, world: worldName(), at })));
 }
 // The world save after an unlock waits for the click or key that earned it to finish: an unlock
@@ -361,10 +359,6 @@ player.onLand = (fall) => {
 weather.onThunder = (delay, dist) => setTimeout(() => audio.play('thunder', { vol: Math.max(0.4, 1.2 - dist / 150), crack: dist < 60 ? 1 : 0.3 }), delay * 1000);
 
 // Drop items where the player stands (things that did not fit back in the inventory).
-function dropAtFeet(id, count, dur) { engine.dropAtFeet(ps, id, count, dur); }
-
-const throwItem = (id, count, dur) => uses.throwItem(engine, ps, id, count, dur);
-
 function updateWorldInfo() {
   const name = worlds.getWorld(worldId)?.name || worldEntry.name;
   $('world-name').textContent = name;
@@ -472,9 +466,8 @@ function renderWorldSettings(el) {
     b.dataset.mode = mode;
     b.textContent = label;
     b.addEventListener('click', () => {
-      player.mode = mode;
-      if (player.mode === 'survival') player.fly = false;
-      else ui.returnAll(); // creative has no crafting grid
+      engine.act(LOCAL, { t: 'mode', mode });
+      if (player.mode === 'creative') ui.returnAll(); // creative has no crafting grid
       updateWorldInfo();
       ui.lastStats = '';
       ui.renderHotbar();
@@ -497,7 +490,7 @@ function renderWorldSettings(el) {
   hint.className = 'hint';
   hint.textContent = DIFFICULTIES[engine.difficulty].hint;
   select.addEventListener('change', () => {
-    engine.difficulty = select.value;
+    engine.act(LOCAL, { t: 'difficulty', difficulty: select.value });
     hint.textContent = DIFFICULTIES[engine.difficulty].hint;
     updateWorldInfo();
     writeSave();
@@ -1102,7 +1095,7 @@ window.game = {
   // Whether the current right-click press is spent (a door, a bucket that acted, a mod): for tests.
   get useBlocked() { return mouse.useBlocked; },
   achievements: { tracker, track: (type, data) => achievements.track(engine, ps, type, data), record: () => readRecord() },
-  setTime: (t) => { engine.time = t; },
+  setTime: (t) => { engine.time = t; }, // boundary: a test hook, as 2.5.3 had it
   breakBlock: (hit) => rules.breakBlock(engine, ps, rules.toHit(hit)), placeAtSpawn, spawnAt, placeBlock, pickBlock, lookHit, placeableId,
   openBlock: (x, y, z) => openBlock(x, y, z),
   // One right-click press on a look hit (lookHit()'s result, or a raycast result; default: where the

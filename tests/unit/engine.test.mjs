@@ -66,3 +66,18 @@ test('engine imports without a DOM', () => {
     assert.doesNotMatch(text, /\b(document|window|localStorage|requestAnimationFrame|performance)\b/, f);
   }
 });
+
+test('mode and difficulty change through actions', () => {
+  const e = new Engine({ seed: 3, genSettings: { type: 'flat' }, mode: 'creative' });
+  const ps = e.addPlayer(LOCAL, null);
+  ps.body.fly = true;
+  assert.equal(e.act(LOCAL, { t: 'mode', mode: 'survival' }), true);
+  assert.equal(ps.mode, 'survival');
+  assert.equal(ps.body.fly, false, 'no flying in Survival');
+  assert.equal(e.act(LOCAL, { t: 'mode', mode: 'spectator' }), false);
+  assert.equal(ps.mode, 'survival');
+  assert.equal(e.act(LOCAL, { t: 'difficulty', difficulty: 'hard' }), true);
+  assert.equal(e.difficulty, 'hard');
+  assert.equal(e.act(LOCAL, { t: 'difficulty', difficulty: 'nightmare' }), false);
+  assert.equal(e.difficulty, 'hard');
+});

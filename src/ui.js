@@ -20,9 +20,9 @@ const PALETTE_TABS = [['all', 'All'], ['natural', 'Natural'], ['stone', 'Stone']
 export class UI {
   constructor(atlas, game) {
     this.atlas = atlas;
-    // { inv, player, world, getSelected, setSelected, mode(), dropItem(id,count,dur), dropAtFeet(id,count,dur), sound(name),
-    //   crafted(id, count), smelted(id, count), changed() }: crafted and smelted (each take of a
-    //   result) for achievements and mod events, changed for achievements.
+    // { inv, player, world, ps, getSelected, setSelected, mode(), sound(name), act(action),
+    //   checkScreen(), ... }: the screens read the player's state (ps) and change it only with
+    //   act (engine actions: screen.open, screen.close, slot, book, creative.take).
     this.game = game;
     this.screen = null; // null | 'inventory' | 'table' | 'furnace' | 'chest'
     this.open = null;   // the open table, furnace or chest: { kind, pos: [x, y, z], data }
@@ -57,7 +57,7 @@ export class UI {
 
   /** The stack held by the mouse in a screen. */
   get cursor() { return this.game.ps.cursor; }
-  set cursor(s) { this.game.ps.cursor = s; }
+  set cursor(s) { this.game.ps.cursor = s; } // boundary: a test hook (e2e tests put stacks on the cursor)
   get grid() { return this.game.ps.grid; }
   get tableGrid() { return this.game.ps.tableGrid; }
 

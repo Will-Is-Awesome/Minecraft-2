@@ -112,6 +112,17 @@ export class Engine {
       case 'screen.close': screens.close(this, ps); return true;
       case 'slot': return screens.clickRef(this, ps, a.ref, Boolean(a.right), Boolean(a.shift));
       case 'book': return screens.book(this, ps, a.recipe, Boolean(a.all));
+      case 'mode': {
+        if (a.mode !== 'survival' && a.mode !== 'creative') return false;
+        ps.mode = a.mode;
+        if (a.mode === 'survival') ps.body.fly = false;
+        this.send(ps.id, EV.INVENTORY);
+        return true;
+      }
+      case 'difficulty':
+        if (!DIFFICULTIES[a.difficulty]) return false;
+        this.difficulty = a.difficulty;
+        return true;
       case 'creative.take': return screens.creativeTake(this, ps, a.id);
       default: throw new Error(`Unknown action ${a.t}`);
     }
