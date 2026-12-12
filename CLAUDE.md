@@ -30,7 +30,7 @@ npm start                     # the game in Electron
 - Never `assert.deepEqual` large typed arrays (chunk data); it hangs. Compare lengths and a hash
   or loop.
 - Under a headless Linux container Electron needs `xvfb-run` and `--no-sandbox`.
-- Client code (`main.js`, `ui.js`) must not write game state; send an engine action instead.
+- Client code (`main.js`, `ui.js`, `src/client/`) must not write game state; send an engine action instead.
   `tests/unit/boundary.test.mjs` checks (a deliberate exception carries `// boundary: <why>`).
 - On the owner's Windows machine, e2e screenshots show the 3D view black (Chromium 159 with
   SwiftShader); checks that read pixels only mean something in a Linux cloud container.
@@ -40,8 +40,8 @@ npm start                     # the game in Electron
 - `src/engine/`: the game's rules (the multiplayer server engine). `Engine` owns the world,
   creatures, weather, time and every player's state (`PlayerState`); it changes only through
   `engine.act(playerId, action)` and `engine.tick(dt)`, and reports to each player as events
-  (`events.js`). It uses no window and runs in Node. `main.js` and `ui.js` are the player's game:
-  they read state, send actions and play events.
+  (`events.js`). It uses no window and runs in Node. `main.js`, `ui.js` and `src/client/` are the
+  player's game: they read state, send actions and play events.
 - `src/modding.js`: the mod API (currently 1.4). A mod's `modApi` decides what it gets: one written
   before 1.4 sees exactly what game 2.5.0 gave it (`writtenBefore14`). Its public docs live in Minecraft-2-Modding-Support
   (`docs/api.md`); change both together, and add the feature to that repository's examples.
