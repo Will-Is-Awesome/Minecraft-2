@@ -4,8 +4,10 @@
 // page with one player, LOCAL.
 import { World, LIT } from '../world.js';
 import { WH } from '../consts.js';
-import { SOLID, isWater, DEFAULT_HOTBAR } from '../blocks.js';
+import { SOLID, isWater, DEFAULT_HOTBAR, blockDrops } from '../blocks.js';
 import { safeFromLava } from '../player.js';
+import { trample } from '../farming.js';
+import { itemDef } from '../items.js';
 import { EntityManager } from '../entities.js';
 import { Weather } from '../weather.js';
 import { PlayerState } from './player-state.js';
@@ -50,6 +52,17 @@ export class Engine {
     this.audio = { play: (name, opts) => this.broadcast(EV.SOUND, { name, opts }) };
     this.entities = new EntityManager(this.world, null, this.audio);
     this.spawn = save?.spawn ?? this.findSpawn();
+    // Blocks the simulation breaks (water washing a torch away) drop for players in Survival.
+    this.world.onBlockBroken = (x, y, z, bid) => {
+      if (![...this.players.values()].some((p) => p.body.survival)) return;
+      for (const [did, n] of blockDrops(bid)) this.entities.spawnItem(did, n, x + 0.5, y + 0.3, z + 0.5);
+    };
+    // A furnace or chest went (broken, or replaced by a mod): what it held drops where it stood.
+    this.onDataGone = null; // (x, y, z): for the page, whose screen of it closes
+    this.world.onDataRemoved = (x, y, z, stacks) => {
+      for (const st of stacks) this.entities.spawnItem(st.id, st.count, x + 0.5, y + 0.3, z + 0.5, st.dur);
+      if (this.onDataGone) this.onDataGone(x, y, z);
+    };
   }
 
   /** An action of a player's (see the actions in act's switch). Returns what the action returns. */
@@ -68,8 +81,85 @@ export class Engine {
       case 'eat': return uses.eat(this, ps);
       case 'pick': return uses.pick(this, ps, a.hit);
       case 'throw': return uses.throwHeld(this, ps, Boolean(a.all));
+      case 'move': return this.move(ps, a);
+      case 'respawn': return this.respawn(ps);
       default: throw new Error(`Unknown action ${a.t}`);
     }
+  }
+
+  // ---------- Movement and survival ----------
+  /**
+   * A player's game moved their body one step and reports it: { dt, from, pos, vel, yaw, pitch,
+   * fly, moved, landedFall } (from: where the step started). A step faster than the player could move is refused: the body goes back
+   * to where it was, and the answer is { pos } for the game to put it there. Then hunger, air and
+   * damage run (Player.survive), with Peaceful's refill, the fall out of the world and trampling.
+   */
+  move(ps, a) {
+    const body = ps.body;
+    if (body.dead) return {};
+    // Where the step started: as the game reports it (`from`), else where the last step ended,
+    // unless the body was put somewhere new since (a teleport, a respawn: a new pos array).
+    if (body.pos !== ps.seenPos || !ps.lastPos) { ps.seenPos = body.pos; ps.lastPos = [...body.pos]; }
+    if (Array.isArray(a.from)) ps.lastPos = a.from.map(Number);
+    if (Array.isArray(a.pos) && a.pos !== body.pos) for (let i = 0; i < 3; i++) body.pos[i] = +a.pos[i];
+    if (Array.isArray(a.vel) && a.vel !== body.vel) body.vel = a.vel.map(Number);
+    if (typeof a.yaw === 'number') body.yaw = a.yaw;
+    if (typeof a.pitch === 'number') body.pitch = a.pitch;
+    if (typeof a.fly === 'boolean') body.fly = a.fly && body.mode === 'creative';
+    const dt = Math.max(0, Math.min(0.25, +a.dt || 0));
+    const prev = ps.lastPos;
+    const across = Math.hypot(body.pos[0] - prev[0], body.pos[2] - prev[2]);
+    const fastest = (body.fly ? 22 : 5.6) * 1.5 + 3;
+    if (across > fastest * Math.max(dt, 0.05)) {
+      for (let i = 0; i < 3; i++) body.pos[i] = prev[i];
+      body.vel = [0, 0, 0];
+      return { pos: [...prev] };
+    }
+    const moved = Math.max(0, Math.min(+a.moved || 0, across + 1e-6));
+    const landedFall = Math.max(0, +a.landedFall || 0);
+    body.survive(dt, { moved, landedFall });
+    // Peaceful: hunger and health refill on their own.
+    if (this.difficulty === 'peaceful' && body.survival && !body.dead) {
+      body.exhaustion = 0;
+      body.hunger = Math.min(20, body.hunger + dt * 0.5);
+      body.peacefulRegen = (body.peacefulRegen || 0) + dt;
+      if (body.peacefulRegen >= 2) { body.peacefulRegen = 0; body.health = Math.min(20, body.health + 1); }
+    }
+    this.track(ps, 'distance', across);
+    // A jump (or any fall of more than 1.1 blocks) onto farmland tramples it back to dirt.
+    if (landedFall > 0) {
+      const [px, py, pz] = body.pos;
+      trample(this.world, Math.floor(px), Math.floor(py - 0.05), Math.floor(pz), landedFall);
+    }
+    if (body.pos[1] < -40) {
+      if (body.survival) body.damage(1000, null, 'void'); else this.placeAtSpawn(ps);
+    }
+    ps.lastPos = [...body.pos];
+    ps.seenPos = body.pos;
+    return {};
+  }
+
+  /** A dead player comes back at the spawn with full health. */
+  respawn(ps) {
+    if (!ps.body.dead) return false;
+    this.placeAtSpawn(ps);
+    ps.body.respawnStats();
+    this.send(ps.id, EV.RESPAWN);
+    return true;
+  }
+
+  /** What the engine hears from a player's body: hurt, armor breaking, death. */
+  hookBody(ps) {
+    const body = ps.body;
+    body.onHurt = () => this.send(ps.id, EV.HURT);
+    body.onArmorBreak = (stacks) => {
+      for (const s of stacks) this.send(ps.id, EV.TOAST, { text: `Your ${itemDef(s.id).name} broke!` });
+      this.send(ps.id, EV.SOUND, { name: 'break', opts: { mat: 'stone' } });
+      this.send(ps.id, EV.ARMOR_BROKE, { stacks: stacks.map((s) => ({ ...s })) });
+      this.send(ps.id, EV.INVENTORY);
+      this.track(ps, 'armor', ps.inv.armor.map((st) => (st ? st.id : null)));
+    };
+    body.onDeath = () => this.send(ps.id, EV.DEATH, { cause: body.deathCause });
   }
 
   /** Count something a player did toward achievements. */
@@ -121,6 +211,7 @@ export class Engine {
     const ps = new PlayerState(id, this.world, saved);
     ps.mode = saved ? (id === LOCAL ? this.newMode : saved.mode || 'survival') : this.newMode;
     this.players.set(id, ps);
+    this.hookBody(ps);
     if (id === LOCAL && !this.entities.player) this.entities.player = ps.body;
     if (!saved?.inv && ps.mode === 'creative') DEFAULT_HOTBAR.forEach((bid, i) => { ps.inv.slots[i] = { id: bid, count: 64 }; });
     const body = ps.body;

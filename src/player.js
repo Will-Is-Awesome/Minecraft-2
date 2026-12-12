@@ -133,8 +133,19 @@ export class Player extends Body {
     this.dead = false; this.vel = [0, 0, 0]; this.fallDist = 0; this.invuln = 1;
   }
 
+  /** One step: move, then hunger, air and damage (what a single page used to do every frame). */
   update(dt, input) {
     if (this.dead) return;
+    this.survive(dt, this.walk(dt, input));
+  }
+
+  /**
+   * Walk the body one step from the player's input (the player's game does this). Returns
+   * { moved, landedFall }: the distance walked across the ground and the height of a fall that
+   * ended this step, for survive.
+   */
+  walk(dt, input) {
+    if (this.dead) return { moved: 0, landedFall: 0 };
     const w = this.world;
     const [px, py, pz] = this.pos;
     this.updateWater();
@@ -210,13 +221,22 @@ export class Player extends Body {
     const moved = Math.hypot(this.pos[0] - before[0], this.pos[2] - before[1]);
     this.bob += moved * 1.6;
     if (this.landedFall > 0 && this.onLand) this.onLand(this.landedFall);
+    return { moved, landedFall: this.landedFall };
+  }
 
+  /**
+   * Hunger, air, regeneration and damage for one step the body moved (the engine does this, from
+   * the player's report: `moved` across the ground and `landedFall`, the fall that ended).
+   * headInWater (drowning) is as move found it at the start of the step.
+   */
+  survive(dt, { moved = 0, landedFall = 0 } = {}) {
+    if (this.dead) return;
     this.invuln = Math.max(0, this.invuln - dt);
     this.hurtTime = Math.max(0, this.hurtTime - dt);
     if (!this.survival) { this.air = 10; return; }
 
     // Fall damage
-    if (this.landedFall > 3.4) this.damage(Math.floor(this.landedFall - 3), null, 'fall');
+    if (landedFall > 3.4) this.damage(Math.floor(landedFall - 3), null, 'fall');
     // Cactus
     if (this.touching(B.CACTUS)) this.damage(1, null, 'cactus');
     // Lava: at once on contact, then every LAVA_EVERY seconds, whatever else has just hurt.

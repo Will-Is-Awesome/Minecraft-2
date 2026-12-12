@@ -406,17 +406,17 @@ check('in Creative the torch was placed', await page.evaluate(([x, y, z]) => win
 await openInv();
 await page.click('#inv-hotbar .slot:nth-child(2)');
 await closeInv();
-// 400 frames of movement, 2 blocks at a time (back and forth, so the player stays near).
+// 400 steps of movement, half a block at a time (back and forth, so the player stays near), reported
+// to the engine as the game reports each frame's step.
 await page.evaluate(() => {
-  const p = window.game.player;
-  const update = p.update;
-  window.moved = 0;
-  p.update = function (...a) { update.apply(this, a); this.pos[0] += window.moved++ % 2 ? -2 : 2; };
-  window.unwrapMove = () => { p.update = update; };
+  const g = window.game, p = g.player;
+  for (let i = 0; i < 400; i++) {
+    const from = [...p.pos];
+    p.pos[0] += i % 2 ? -0.5 : 0.5;
+    g.engine.act('local', { t: 'move', dt: 0.05, from, pos: p.pos, moved: 0.5, landedFall: 0 });
+  }
+  window.unwrapMove = () => {};
 });
-const m0 = Date.now();
-await page.waitForFunction(() => window.moved >= 400, null, { timeout: 240000, polling: 100 });
-console.log(`  (400 frames took ${Date.now() - m0} ms)`);
 await page.evaluate((home) => { window.unwrapMove(); const p = window.game.player; p.pos = [...home]; p.vel = [0, 0, 0]; }, home);
 await page.evaluate((ids) => {
   const g = window.game;

@@ -5,9 +5,9 @@ import { packSection, buildSectionMesh, blockDefsForMesher } from './mesher.js';
 import { packSectionMesh } from './meshpack.js';
 import { SH, NS } from './consts.js';
 import { Renderer, perspective, viewMatrix } from './renderer.js';
-import { BLOCKS, T, blockDrops, isBlockId } from './blocks.js';
+import { BLOCKS, T, isBlockId } from './blocks.js';
 import { ITEMS, itemDef, isFood } from './items.js';
-import { trample, isFarmland } from './farming.js';
+import { isFarmland } from './farming.js';
 import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
 import { raycast } from './physics.js';
 import { fromFrame } from './tilt.js';
@@ -101,6 +101,9 @@ onEngineEvent = (type, data) => {
   else if (type === EV.PARTICLES) entities.spawnParticles(data.block, data.x, data.y, data.z, data.n);
   else if (type === EV.TOAST) ui.toast(data.text);
   else if (type === EV.INVENTORY) ui.renderHotbar();
+  else if (type === EV.HURT) onHurt();
+  else if (type === EV.ARMOR_BROKE) onArmorBroke();
+  else if (type === EV.DEATH) onDeath(data.cause);
 };
 const ps = engine.addPlayer(LOCAL, save);
 const { world, entities, weather } = engine;
@@ -352,40 +355,28 @@ entities.onPickup = (id, count, dur) => {
   if (left < count) ui.renderHotbar();
   return left;
 };
-world.onBlockBroken = (x, y, z, id) => {
-  if (player.survival) for (const [did, n] of blockDrops(id)) entities.spawnItem(did, n, x + 0.5, y + 0.3, z + 0.5);
-};
-// A furnace or chest went (broken, or replaced by a mod): what it held drops where it stood, in any mode.
-world.onDataRemoved = (x, y, z, stacks) => {
-  for (const s of stacks) entities.spawnItem(s.id, s.count, x + 0.5, y + 0.3, z + 0.5, s.dur);
-  // Its screen, if open, closes now: what it showed has just dropped.
-  if (ui.open && ui.open.pos.join() === `${x},${y},${z}`) ui.checkScreen();
-};
-player.onHurt = () => {
+// A furnace or chest went: its screen, if open, closes now (what it showed has just dropped).
+engine.onDataGone = (x, y, z) => { if (ui.open && ui.open.pos.join() === `${x},${y},${z}`) ui.checkScreen(); };
+// What the engine says happened to this player.
+function onHurt() {
   audio.play('hurt');
   if (!settings.hurtFlash) return;
   const el = $('hurt-overlay');
   el.classList.add('on');
   setTimeout(() => el.classList.remove('on'), 120);
-};
-player.onArmorBreak = (stacks) => {
-  for (const s of stacks) ui.toast(`Your ${itemDef(s.id).name} broke!`);
-  audio.play('break', { mat: 'stone' });
+}
+function onArmorBroke() {
   if (ui.screen === 'inventory') ui.renderInventory();
-  trackArmor();
-};
-player.onDeath = () => {
+}
+function onDeath(cause) {
   if (ui.screen) ui.closeScreen();
   state = 'dead';
   document.exitPointerLock();
-  $('death-title').textContent = player.deathCause === 'lava' ? 'You burned' : 'You fell';
+  $('death-title').textContent = cause === 'lava' ? 'You burned' : 'You fell';
   $('death').hidden = false;
-};
+}
 player.onLand = (fall) => {
   if (fall > 1.2) audio.play('step', { mat: BLOCKS[player.groundBlock()].sound, vol: 1.5 });
-  // A jump (or any fall of more than 1.1 blocks) onto farmland tramples it back to dirt.
-  const [px, py, pz] = player.pos;
-  trample(world, Math.floor(px), Math.floor(py - 0.05), Math.floor(pz), fall);
 };
 weather.onThunder = (delay, dist) => setTimeout(() => audio.play('thunder', { vol: Math.max(0.4, 1.2 - dist / 150), crack: dist < 60 ? 1 : 0.3 }), delay * 1000);
 
@@ -561,8 +552,7 @@ document.querySelectorAll('#menu .back').forEach((b) => b.addEventListener('clic
 
 $('respawn').addEventListener('click', () => {
   $('death').hidden = true;
-  placeAtSpawn();
-  player.respawnStats();
+  engine.act(LOCAL, { t: 'respawn' });
   state = 'menu';
   lock();
 });
@@ -997,8 +987,9 @@ function frame(now) {
     const pc = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
     const active = state === 'playing';
     if (pc && pc.meshed) {
-      const prev = [player.pos[0], player.pos[2]];
-      player.update(dt, {
+      const from = [...player.pos];
+      // The body moves here; the engine checks the step and runs hunger, air and damage.
+      const step = player.walk(dt, {
         forward: active && (held('forward') || keys.has('ArrowUp')),
         back: active && (held('back') || keys.has('ArrowDown')),
         left: active && (held('left') || keys.has('ArrowLeft')),
@@ -1007,23 +998,13 @@ function frame(now) {
         down: active && sneaking(),
         sprint: active && sprinting(),
       });
-      // Peaceful: hunger and health refill on their own.
-      if (engine.difficulty === 'peaceful' && player.survival && !player.dead) {
-        player.exhaustion = 0;
-        player.hunger = Math.min(20, player.hunger + dt * 0.5);
-        player.peacefulRegen = (player.peacefulRegen || 0) + dt;
-        if (player.peacefulRegen >= 2) { player.peacefulRegen = 0; player.health = Math.min(20, player.health + 1); }
-      }
-      track('distance', Math.hypot(player.pos[0] - prev[0], player.pos[2] - prev[1]));
+      engine.act(LOCAL, { t: 'move', dt, from, pos: player.pos, vel: player.vel, yaw: player.yaw, pitch: player.pitch, fly: player.fly, ...step });
       if (player.onGround && !player.inWater) {
-        stepDist += Math.hypot(player.pos[0] - prev[0], player.pos[2] - prev[1]);
+        stepDist += Math.hypot(player.pos[0] - from[0], player.pos[2] - from[2]);
         if (stepDist > 2.1) { stepDist = 0; audio.play('step', { mat: BLOCKS[player.groundBlock()].sound }); }
       }
       if (player.inWater && !wasInWater && player.vel[1] < -3) audio.play('splash');
       wasInWater = player.inWater;
-    }
-    if (player.pos[1] < -40) {
-      if (player.survival) player.damage(1000, null, 'void'); else placeAtSpawn();
     }
     achievementTimer += dt;
     if (achievementTimer >= 1) { achievementTimer = 0; trackPlace(); }
@@ -1178,7 +1159,7 @@ connectGame({
 
 // Exposed for debugging and automated smoke tests.
 window.game = {
-  world, player, inv, entities, weather, ui, settings, renderer, pool, chunkWork, audio,
+  engine, world, player, inv, entities, weather, ui, settings, renderer, pool, chunkWork, audio,
   get state() { return state; }, get ready() { return ready; },
   get difficulty() { return engine.difficulty; },
   // Whether the current right-click press is spent (a door, a bucket that acted, a mod): for tests.
