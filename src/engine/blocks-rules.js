@@ -131,7 +131,8 @@ export function attack(engine, ps, mobId) {
   if (Math.hypot(m.pos[0] - e[0], m.pos[1] + m.def.height / 2 - e[1], m.pos[2] - e[2]) > REACH + m.def.half + 1) return false;
   ps.attackAt = now;
   const t = heldTool(ps);
-  engine.entities.hurtMob(m, t ? t.dmg : 1, ps.body.pos);
+  engine.killer = ps;
+  try { engine.entities.hurtMob(m, t ? t.dmg : 1, ps.body.pos); } finally { engine.killer = null; }
   engine.broadcast(EV.SOUND, { name: 'hit', opts: { pos: m.pos } });
   ps.body.exhaustion += 0.1;
   if (t) useTool(engine, ps);

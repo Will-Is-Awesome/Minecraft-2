@@ -15,6 +15,7 @@ import { EV } from './events.js';
 import * as blocks from './blocks-rules.js';
 import * as uses from './use-rules.js';
 import * as screens from './screens.js';
+import * as achievements from './achievements.js';
 
 export const LOCAL = 'local';
 export const FORMAT = 2;
@@ -36,8 +37,10 @@ export class Engine {
    */
   constructor({ seed, genSettings, save = null, entry = null, mode = null, sink = () => {}, pool = null, clock = () => Date.now() / 1000 }) {
     this.clock = clock; // seconds, for checking how long a player took (digging, eating)
-    // Achievements (see track): set by the page until the engine keeps them itself.
-    this.onTrack = null;
+    // Asked after an achievement is earned: the host saves the world soon (and then writes the
+    // installation's record of achievements).
+    this.onSaveSoon = null;
+    this.killer = null; // the player whose hit is being dealt (attack), for the kill achievements
     this.seed = seed;
     this.save = save;
     this.newMode = mode || save?.mode || entry?.mode || 'survival';
@@ -52,6 +55,8 @@ export class Engine {
     // Creatures make sounds for everyone near them.
     this.audio = { play: (name, opts) => this.broadcast(EV.SOUND, { name, opts }) };
     this.entities = new EntityManager(this.world, null, this.audio);
+    // A creature killed by a hit counts for the player who hit it (a mod's hit: the local player).
+    this.entities.onMobKilled = (type) => this.track(this.killer || this.players.get(LOCAL), 'kill', type);
     this.spawn = save?.spawn ?? this.findSpawn();
     // Blocks the simulation breaks (water washing a torch away) drop for players in Survival.
     this.world.onBlockBroken = (x, y, z, bid) => {
@@ -176,7 +181,8 @@ export class Engine {
   }
 
   /** Count something a player did toward achievements. */
-  track(ps, type, data) { if (ps && this.onTrack) this.onTrack(ps, type, data); }
+  /** Feed an achievement event to a player's tracker (Survival only; see achievements.js). */
+  track(ps, type, data) { achievements.track(this, ps, type, data); }
 
   /** Send an event to one player. */
   send(playerId, type, data = {}) { this.sink(playerId, type, data); }
@@ -226,6 +232,7 @@ export class Engine {
     this.players.set(id, ps);
     this.hookBody(ps);
     screens.hookGrids(this, ps);
+    ps.inv.onHeld = (iid) => this.track(ps, 'item', iid);
     if (id === LOCAL && !this.entities.player) this.entities.player = ps.body;
     if (!saved?.inv && ps.mode === 'creative') DEFAULT_HOTBAR.forEach((bid, i) => { ps.inv.slots[i] = { id: bid, count: 64 }; });
     const body = ps.body;
@@ -243,6 +250,11 @@ export class Engine {
       else if (safe !== body.pos) { body.pos = safe; body.vel = [0, 0, 0]; }
     } else this.placeAtSpawn(ps);
     ps.settle(saved, (sid, count, dur) => this.dropAtFeet(ps, sid, count, dur));
+    // A world from before achievements: what the player carries and wears counts.
+    if (saved && saved.achievements === undefined && ps.mode === 'survival') {
+      ps.inv.noteHeld();
+      achievements.trackArmor(this, ps);
+    }
     return ps;
   }
 

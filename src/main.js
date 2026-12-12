@@ -15,14 +15,14 @@ import { precipitationMesh } from './weather.js';
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { FACES } from './mesher.js';
-import { emit as emitModEvent, loadedMods, connectGame, armorOf, MOD_KEYS, pressModKey } from './modding.js';
+import { emit as emitModEvent, loadedMods, connectGame, MOD_KEYS, pressModKey } from './modding.js';
 import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS, assignModKeys } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 import * as worlds from './worlds.js';
 import { normalizeGen, genLabel } from './gensettings.js';
 import { SURFACE_BIOME_KEYS, BIOME_KEYS, UNDER_NAMES } from './biomes.js';
 import { liveSettings, onFullscreenChange, applyUiScale as applyUiScaleTo } from './window-settings.js';
-import { achievementById, UNDER_KEYS } from './achievements.js';
+import { achievementById } from './achievements.js';
 import { readRecord, noteEarned } from './achievement-record.js';
 import { renderAchievements } from './achievements-ui.js';
 import { Engine, LOCAL, DIFFICULTIES, DAY_LENGTH } from './engine/engine.js';
@@ -30,6 +30,7 @@ import { EV } from './engine/events.js';
 import * as rules from './engine/blocks-rules.js';
 import * as uses from './engine/use-rules.js';
 import * as screens from './engine/screens.js';
+import * as achievements from './engine/achievements.js';
 import { EAT_SECONDS } from './engine/use-rules.js';
 
 const REACH = 5;
@@ -92,13 +93,16 @@ const genSettings = normalizeGen(worldEntry.gen, SURFACE_BIOME_KEYS);
 const audio = new Audio();
 // The game's rules run in the engine (src/engine/); this page is the player's game. The engine's
 // events (sounds, toasts, screens) for this player arrive in onEngineEvent (below).
-let onEngineEvent = () => {};
+// Events from before the page is ready (an achievement earned while the world loads) wait for it.
+const earlyEvents = [];
+let onEngineEvent = (type, data) => { earlyEvents.push([type, data]); };
 const engine = new Engine({
   seed, genSettings, save, entry: pending, mode: params.get('mode'),
   sink: (id, type, data) => onEngineEvent(type, data),
 });
-onEngineEvent = (type, data) => {
-  if (type === EV.SOUND) audio.play(data.name, data.opts);
+const playEngineEvent = (type, data) => {
+  if (type === EV.ACHIEVEMENT) unlocked(data.id);
+  else if (type === EV.SOUND) audio.play(data.name, data.opts);
   else if (type === EV.PARTICLES) entities.spawnParticles(data.block, data.x, data.y, data.z, data.n);
   else if (type === EV.TOAST) ui.toast(data.text);
   else if (type === EV.INVENTORY) ui.renderHotbar();
@@ -304,16 +308,13 @@ const ui = new UI(atlas, {
 // record (achievement-record.js), so the record never holds what the world lost.
 const worldName = () => worlds.getWorld(worldId)?.name || worldEntry.name;
 const achievementName = (id) => achievementById(id)?.name ?? id;
-function unlocked(ids) {
-  for (const id of ids) ui.achievementToast(achievementName(id));
+// The engine earned one (ACHIEVEMENT): a toast now; the record once the save it asked for is written.
+function unlocked(id) {
+  ui.achievementToast(achievementName(id));
   recordPending = true;
   saveSoon();
 }
-function track(type, data) {
-  if (player.mode !== 'survival') return;
-  const got = tracker.handle(type, data);
-  if (got.length) unlocked(got);
-}
+engine.onSaveSoon = () => saveSoon();
 // What this world earned that the record lacks goes in, with this world's name and when it was earned.
 function syncRecord() {
   const record = readRecord();
@@ -328,27 +329,11 @@ function saveSoon() {
   saveQueued = true;
   queueMicrotask(() => { saveQueued = false; writeSave(); });
 }
-const trackArmor = () => track('armor', inv.armor.map((s) => (s ? s.id : null)));
-// Mods hear armorChanged (mod API 1.4, any game mode) when the pieces worn change: put on, taken off,
-// broken, lost on death. Checked every frame once the world is ready; wear alone is not a change.
-let wornKey = null;
-function noteArmor() {
-  const key = inv.armor.map((s) => (s ? s.id : '')).join();
-  if (wornKey === null) { wornKey = key; return; }
-  if (key === wornKey) return;
-  wornKey = key;
-  emitModEvent('armorChanged', armorOf(inv.armor));
-}
-engine.onTrack = (_ps, type, data) => track(type, data);
-inv.onHeld = (id) => track('item', id);
-entities.onMobKilled = (type) => track('kill', type);
 // The record heals: what this world's save holds that the record lacks goes in.
 syncRecord();
-// A world from before achievements: what it carries and wears counts.
-if (save && save.achievements === undefined && player.mode === 'survival') {
-  inv.noteHeld();
-  trackArmor();
-}
+// From here the page plays the engine's events as they come, after those that came while it loaded.
+onEngineEvent = playEngineEvent;
+for (const [type, data] of earlyEvents.splice(0)) playEngineEvent(type, data);
 
 entities.onPickup = (id, count, dur) => {
   const left = inv.add(id, count, dur);
@@ -921,18 +906,6 @@ let infoTimer = 0;
 
 // Once a second while simulating: where the player is, for the biome, depth and height achievements.
 let achievementTimer = 0;
-function trackPlace() {
-  if (player.mode !== 'survival' || player.dead) return;
-  const [px, py, pz] = player.pos;
-  const x = Math.floor(px), y = Math.floor(py), z = Math.floor(pz);
-  track('biome', BIOME_KEYS[world.biomeAt(x, z)]);
-  const u = world.terrain.under(x, y, z);
-  if (u !== 0) track('under', UNDER_KEYS[u - 1]);
-  if (!player.onGround) return;
-  track('y', { y: py, sea: world.sea });
-  const island = world.terrain.sample(x, z).island;
-  if (island && py >= island.base) track('island');
-}
 
 // Mods' HUD panels show only while playing (not behind a screen, the menu or the death screen); F1
 // hides them with the HUD (style.css). The top-left stack sits below the info box or debug screen.
@@ -967,7 +940,7 @@ function frame(now) {
   if (fpsAcc > 0.5) { fps = Math.round(fpsFrames / fpsAcc); fpsAcc = 0; fpsFrames = 0; }
 
   if (state === 'playing') emitModEvent('tick', { dt });
-  if (ready) noteArmor();
+  if (ready) achievements.armorCheck(engine, ps);
   const allLoaded = updateChunks(state === 'playing' ? 5 : 14);
   if (!ready) {
     const c = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
@@ -1007,7 +980,7 @@ function frame(now) {
       wasInWater = player.inWater;
     }
     achievementTimer += dt;
-    if (achievementTimer >= 1) { achievementTimer = 0; trackPlace(); }
+    if (achievementTimer >= 1) { achievementTimer = 0; achievements.placeChecks(engine, ps); }
     mouse.attackCd -= dt;
     if (active && !player.dead) {
       hit = lookHit();
@@ -1137,11 +1110,7 @@ connectGame({
   // What a chest or furnace holds was changed by a mod (api.world.container): redraw its screen if open.
   containerChanged: (x, y, z) => { if (ui.open && ui.open.pos.join() === `${x},${y},${z}`) ui.renderBlockScreen(); },
   // A mod's own achievement (api.achievements): earned only in Survival, as the game's are.
-  grantAchievement: (id) => {
-    if (player.mode !== 'survival' || !tracker.grant(id)) return false;
-    unlocked([id]);
-    return true;
-  },
+  grantAchievement: (id) => achievements.grant(engine, ps, id),
   hasAchievement: (id) => tracker.has(id),
   tileColor: (() => {
     const cache = new Map();
@@ -1164,7 +1133,7 @@ window.game = {
   get difficulty() { return engine.difficulty; },
   // Whether the current right-click press is spent (a door, a bucket that acted, a mod): for tests.
   get useBlocked() { return mouse.useBlocked; },
-  achievements: { tracker, track, record: () => readRecord() },
+  achievements: { tracker, track: (type, data) => achievements.track(engine, ps, type, data), record: () => readRecord() },
   setTime: (t) => { engine.time = t; },
   breakBlock: (hit) => rules.breakBlock(engine, ps, rules.toHit(hit)), placeAtSpawn, spawnAt, placeBlock, pickBlock, lookHit, placeableId,
   openBlock: (x, y, z) => openBlock(x, y, z),
