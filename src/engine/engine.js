@@ -10,6 +10,7 @@ import { EntityManager } from '../entities.js';
 import { Weather } from '../weather.js';
 import { PlayerState } from './player-state.js';
 import { EV } from './events.js';
+import * as blocks from './blocks-rules.js';
 
 export const LOCAL = 'local';
 export const FORMAT = 2;
@@ -29,7 +30,10 @@ export class Engine {
    * mode that wins over the save's (testing). sink(playerId, type, data): where events go. pool:
    * the WorkerPool for generation, if any.
    */
-  constructor({ seed, genSettings, save = null, entry = null, mode = null, sink = () => {}, pool = null }) {
+  constructor({ seed, genSettings, save = null, entry = null, mode = null, sink = () => {}, pool = null, clock = () => Date.now() / 1000 }) {
+    this.clock = clock; // seconds, for checking how long a player took (digging, eating)
+    // Achievements (see track): set by the page until the engine keeps them itself.
+    this.onTrack = null;
     this.seed = seed;
     this.save = save;
     this.newMode = mode || save?.mode || entry?.mode || 'survival';
@@ -46,6 +50,23 @@ export class Engine {
     this.entities = new EntityManager(this.world, null, this.audio);
     this.spawn = save?.spawn ?? this.findSpawn();
   }
+
+  /** An action of a player's (see the actions in act's switch). Returns what the action returns. */
+  act(playerId, a) {
+    const ps = this.players.get(playerId);
+    if (!ps || !a) return undefined;
+    switch (a.t) {
+      case 'select': ps.selected = (((a.slot | 0) % 9) + 9) % 9; ps.mineStart = null; this.send(ps.id, EV.INVENTORY); return true;
+      case 'dig': return blocks.dig(this, ps, a.hit);
+      case 'break': return blocks.playerBreak(this, ps, a.hit);
+      case 'place': return blocks.useOn(this, ps, a.hit);
+      case 'attack': return blocks.attack(this, ps, a.mobId);
+      default: throw new Error(`Unknown action ${a.t}`);
+    }
+  }
+
+  /** Count something a player did toward achievements. */
+  track(ps, type, data) { if (ps && this.onTrack) this.onTrack(ps, type, data); }
 
   /** Send an event to one player. */
   send(playerId, type, data = {}) { this.sink(playerId, type, data); }

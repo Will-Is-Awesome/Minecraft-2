@@ -5,11 +5,9 @@ import { packSection, buildSectionMesh, blockDefsForMesher } from './mesher.js';
 import { packSectionMesh } from './meshpack.js';
 import { SH, NS } from './consts.js';
 import { Renderer, perspective, viewMatrix } from './renderer.js';
-import { BLOCKS, B, T, REPLACEABLE, isFluid, blockDrops, wallTorchFacing, isBlockId, blockBoxes, solidFace, faceOf, hangsFrom } from './blocks.js';
-import { facingFromLook } from './shapes.js';
-import { ITEMS, itemDef, isFood, I, canHarvest as canHarvestWith, pickItem } from './items.js';
-import { tillAt, trample, isFarmland } from './farming.js';
-import { doorPlacement, toggleAt, trapdoorPlacement, ladderPlacement } from './doors.js';
+import { BLOCKS, B, T, blockDrops, isBlockId } from './blocks.js';
+import { ITEMS, itemDef, isFood, I, pickItem } from './items.js';
+import { trample, isFarmland } from './farming.js';
 import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
 import { raycast } from './physics.js';
 import { scoop, pour } from './buckets.js';
@@ -28,9 +26,9 @@ import { liveSettings, onFullscreenChange, applyUiScale as applyUiScaleTo } from
 import { achievementById, UNDER_KEYS } from './achievements.js';
 import { readRecord, noteEarned } from './achievement-record.js';
 import { renderAchievements } from './achievements-ui.js';
-import { CROPS } from './content.js';
 import { Engine, LOCAL, DIFFICULTIES, DAY_LENGTH } from './engine/engine.js';
 import { EV } from './engine/events.js';
+import * as rules from './engine/blocks-rules.js';
 
 const REACH = 5;
 
@@ -99,6 +97,9 @@ const engine = new Engine({
 });
 onEngineEvent = (type, data) => {
   if (type === EV.SOUND) audio.play(data.name, data.opts);
+  else if (type === EV.PARTICLES) entities.spawnParticles(data.block, data.x, data.y, data.z, data.n);
+  else if (type === EV.TOAST) ui.toast(data.text);
+  else if (type === EV.INVENTORY) ui.renderHotbar();
 };
 const ps = engine.addPlayer(LOCAL, save);
 const { world, entities, weather } = engine;
@@ -334,9 +335,7 @@ function noteArmor() {
   wornKey = key;
   emitModEvent('armorChanged', armorOf(inv.armor));
 }
-// The crop key a broken block was harvested as: a field crop's last stage (one with a ripe drop).
-const RIPE_CROPS = new Set(CROPS.filter((c) => c.ripe).map((c) => c.key));
-const harvestKey = (def) => (def.crop && def.crop.next === null && RIPE_CROPS.has(def.crop.key) ? def.crop.key : null);
+engine.onTrack = (_ps, type, data) => track(type, data);
 inv.onHeld = (id) => track('item', id);
 entities.onMobKilled = (type) => track('kill', type);
 // The record heals: what this world's save holds that the record lacks goes in.
@@ -704,15 +703,8 @@ const opensScreen = (b) => Boolean(b && BLOCKS[b.id].use) && !sneaking();
 // Right-clicking a block with `toggle` (a door) opens or closes it, unless sneaking (then the held
 // block is placed against it).
 const toggles = (b) => Boolean(b && BLOCKS[b.id].toggle) && !sneaking();
-// Opens or closes the block hit, unless its new panel would overlap the player or a mob.
-function toggleBlock(b) {
-  const [x, y, z] = b.hit;
-  const blocked = (p, boxes) => player.overlapsBlock(...p, boxes) || entities.mobs.some((m) => m.overlapsBlock(...p, boxes));
-  const r = toggleAt(world, x, y, z, blocked);
-  if (!r) return false;
-  audio.play('door', { mat: BLOCKS[b.id].sound === 'wood' ? 'wood' : 'metal', open: r.open, pos: [x + 0.5, y + 0.5, z + 0.5] });
-  return true;
-}
+// Opens or closes the door hit (see blocks-rules.js).
+const toggleBlock = (b) => rules.toggleBlock(engine, b);
 function openBlock(x, y, z) {
   const use = BLOCKS[world.getBlock(x, y, z)].use;
   return Boolean(use) && openScreen(use, [x, y, z]);
@@ -764,34 +756,8 @@ window.addEventListener('wheel', (e) => {
 }, { passive: true });
 
 // ---------- Interaction ----------
-const heldTool = () => {
-  const s = inv.slots[ps.selected];
-  return s && ITEMS[s.id]?.tool ? { slot: s, ...ITEMS[s.id].tool } : null;
-};
-
-function useTool() {
-  if (!player.survival) return;
-  const t = heldTool();
-  if (!t) return;
-  t.slot.dur--;
-  if (t.slot.dur <= 0) {
-    inv.slots[ps.selected] = null;
-    audio.play('break', { mat: 'wood' });
-    ui.toast('Your tool broke!');
-  }
-  ui.renderHotbar();
-}
-
-function canHarvest(def) {
-  return canHarvestWith(def, heldTool());
-}
-
-function breakTime(def) {
-  if (def.hardness <= 0) return 0.05;
-  const t = heldTool();
-  const speed = t && t.type === def.tool ? t.speed : 1;
-  return (def.hardness * (canHarvest(def) ? 1.5 : 5)) / speed;
-}
+const heldTool = () => rules.heldTool(ps);
+const breakTime = (def) => rules.breakTime(ps, def);
 
 function lookHit() {
   const eye = player.eye(), dir = player.look();
@@ -805,40 +771,12 @@ function tryAttack() {
   const h = lookHit();
   audio.play('swing');
   if (!h || !h.mob || mouse.attackCd > 0) return;
-  const t = heldTool();
-  const dmg = t ? t.dmg : 1;
-  entities.hurtMob(h.mob, dmg, player.pos);
-  audio.play('hit', { pos: h.mob.pos });
-  mouse.attackCd = 0.45;
-  player.exhaustion += 0.1;
-  if (t) useTool();
+  if (engine.act(LOCAL, { t: 'attack', mobId: h.mob.id })) mouse.attackCd = 0.45;
 }
 
 const mining = { key: null, progress: 0, digTimer: 0, creativeCd: 0, hit: null };
-const harvestHints = new Set();
-
-function breakBlock(hit) {
-  const [x, y, z] = hit.hit;
-  const def = BLOCKS[hit.id];
-  if (!world.setBlock(x, y, z, B.AIR)) return;
-  emitModEvent('blockBroken', { x, y, z, id: hit.id, by: null });
-  track('break', { id: hit.id });
-  const crop = harvestKey(def);
-  if (crop) track('harvest', crop);
-  audio.play('break', { mat: def.sound, pos: [x + 0.5, y + 0.5, z + 0.5] });
-  entities.spawnParticles(hit.id, x, y, z);
-  if (player.survival) {
-    if (canHarvest(def)) for (const [id, n] of blockDrops(hit.id)) entities.spawnItem(id, n, x + 0.5, y + 0.3, z + 0.5);
-    else if (def.tool && def.tier) {
-      // Say why nothing dropped, each message once a session: no tool of the kind, or one too weak.
-      const t = heldTool();
-      const msg = t && t.type === def.tool ? `This needs a better ${def.tool}.` : `This needs a ${def.tool}.`;
-      if (!harvestHints.has(msg)) { harvestHints.add(msg); ui.toast(msg); }
-    }
-    player.exhaustion += 0.005;
-    if (def.hardness > 0) useTool();
-  }
-}
+// The player's break of the block hit: the engine checks it and breaks it.
+const breakBlock = (hit) => engine.act(LOCAL, { t: 'break', hit: rules.fromHit(hit) });
 
 function updateMining(dt, hit) {
   mining.creativeCd -= dt;
@@ -846,7 +784,7 @@ function updateMining(dt, hit) {
   const b = hit.block;
   const def = BLOCKS[b.id];
   const key = b.hit.join(',');
-  if (key !== mining.key) { mining.key = key; mining.progress = 0; }
+  if (key !== mining.key) { mining.key = key; mining.progress = 0; engine.act(LOCAL, { t: 'dig', hit: rules.fromHit(b) }); }
   mining.hit = b;
   if (def.hardness < 0) return;
   if (!player.survival) {
@@ -882,36 +820,16 @@ function handLight() {
   const s = inv.slots[ps.selected];
   return s && isBlockId(s.id) ? BLOCKS[s.id]?.emit || 0 : 0;
 }
-/** What a stack places: a block's own id, or the crop stage an item plants (its `plants`), else null. */
-function placeableId(stack) {
-  if (!stack) return null;
-  if (isBlockId(stack.id)) return stack.id;
-  return ITEMS[stack.id]?.plants ?? null;
-}
+const placeableId = rules.placeableId;
 // Would the held stack plant its crop against the block hit (on farmland)?
 function plantsAt(b, s) {
   const id = s && !isBlockId(s.id) ? ITEMS[s.id]?.plants : undefined;
   if (id === undefined || !b) return false;
-  const pl = placement(b, id);
+  const pl = rules.placement(world, b, id, player.look());
   return Boolean(pl) && isFarmland(world.getBlock(pl.p[0], pl.p[1] - 1, pl.p[2]));
 }
-// One right-click action on the block hit (a raycast result): a hoe tills grass or dirt; anything
-// else places the held block or plants the held seed. Returns whether it did something.
-function useOn(b) {
-  if (!b) return false;
-  if (heldTool()?.type === 'hoe') {
-    // Aiming at a plant (tall grass) tills the ground under it; the plant goes.
-    const [x, y, z] = b.hit, under = REPLACEABLE[b.id] && !isFluid(b.id) ? 1 : 0;
-    if (!tillAt(world, x, y - under, z)) return false;
-    useTool();
-    audio.play('dig', { mat: 'dirt', pos: b.hit });
-    return true;
-  }
-  const id = placeableId(inv.slots[ps.selected]);
-  if (id === null || !placeBlock(b, id)) return false;
-  if (player.survival) { inv.takeOne(ps.selected); ui.renderHotbar(); }
-  return true;
-}
+// One right-click action on the block hit: till, place or plant (the engine's useOn).
+const useOn = (b) => engine.act(LOCAL, { t: 'place', hit: rules.fromHit(b) });
 
 // The held stack's item when it is a bucket (empty: `scoops`; full: `pours`), else null.
 function heldBucket() {
@@ -991,117 +909,9 @@ function updateUse(dt, hit) {
   useOn(hit.block);
 }
 
-// Where and as what a held block goes when placed against the block hit (a raycast result):
-// { p, id, def } or null, plus `also: { p, id }` for a second block placed with it (a door's upper
-// half). Slabs go in the top or bottom half, and one slab on the other half of the same kind of
-// slab makes the full block; stairs face away from the player, and blocks with a front (furnace,
-// chest) towards them; doors, trapdoors and ladders as doors.js says (doorPlacement,
-// trapdoorPlacement, ladderPlacement).
-// `look` is the way the placer looks (the player's own unless a mod places: api.world.placeBlock);
-// `exact` (a mod placing) puts it in the cell beside b.hit even where the block hit is replaceable.
-function placement(b, id, look = player.look(), exact = false) {
-  let def = BLOCKS[id];
-  if (def.door) {
-    const d = doorPlacement(world, b, id, look);
-    return d && { p: d.lower.p, id: d.lower.id, def: BLOCKS[d.lower.id], also: d.upper };
-  }
-  if (def.shape === 'trapdoor') {
-    const d = trapdoorPlacement(world, b, id, look);
-    return d && { p: d.p, id: d.id, def: BLOCKS[d.id] };
-  }
-  if (def.shape === 'ladder') {
-    const d = ladderPlacement(world, b, id);
-    return d && { p: d.p, id: d.id, def: BLOCKS[d.id] };
-  }
-  // A slab onto the inner face of the same kind of slab (the same halves, def.slabs) fills that
-  // block, if it has one (def.base): a mod slab whose full block is Stone does not join Stone Slab.
-  // A mod placing exactly (api.world.placeBlock) only ever fills its own cell.
-  const hitDef = BLOCKS[b.id];
-  if (!exact && def.shape === 'slab' && def.base !== undefined && hitDef.slabs === def.slabs && b.normal[1] === (hitDef.half === 'bottom' ? 1 : -1)) {
-    return { p: b.hit, id: def.base, def: BLOCKS[def.base], merge: true };
-  }
-  let p = b.hit.map((v, i) => v + b.normal[i]);
-  if (REPLACEABLE[b.id] && !isFluid(b.id) && !exact) p = b.hit;
-  const cur = world.getBlock(...p);
-  let placeId = id;
-  if (def.shape === 'slab') {
-    // Top half when clicking a block's underside or the upper half of its side.
-    const up = b.normal[1] < 0 || (b.normal[1] === 0 && b.point && b.point[1] - b.hit[1] > 0.5);
-    placeId = def.slabs[up ? 'top' : 'bottom'];
-    const curDef = BLOCKS[cur];
-    if (def.base !== undefined && curDef.slabs === def.slabs && curDef.half !== BLOCKS[placeId].half) {
-      return { p, id: def.base, def: BLOCKS[def.base], merge: true };
-    }
-    def = BLOCKS[placeId];
-  } else if (def.shape === 'stairs') {
-    const [lx, , lz] = look;
-    placeId = def.stairs[facingFromLook(lx, lz)];
-    def = BLOCKS[placeId];
-  } else if (def.pillars) {
-    // A mod pillar (1.4) lies along the axis of the face clicked.
-    placeId = def.pillars[b.normal[0] ? 'x' : b.normal[2] ? 'z' : 'y'];
-    def = BLOCKS[placeId];
-  } else if (def.facings) {
-    // A furnace or chest: its front towards the player (the opposite way to stairs).
-    const [lx, , lz] = look;
-    placeId = def.facings[facingFromLook(-lx, -lz)];
-    def = BLOCKS[placeId];
-  }
-  if (!REPLACEABLE[cur]) return null;
-  // A torch goes on the side of a block too (not on the underside).
-  if (id === B.TORCH && p !== b.hit && b.normal[1] === 0) {
-    if (!solidFace(b.id, faceOf(b.normal))) return null;
-    placeId = wallTorchFacing(-b.normal[0], -b.normal[2]);
-    def = BLOCKS[placeId];
-  } else if (id === B.TORCH && p !== b.hit && b.normal[1] < 0) return null;
-  return { p, id: placeId, def };
-}
-
-/**
- * Places block `id` against the block hit (a raycast result); returns whether it did. `by` is the
- * mod placing it (api.world.placeBlock, with its `look` and an exact cell), null for the player.
- */
-function placeBlock(b, id, look = player.look(), by = null) {
-  const pl = placement(b, id, look, by !== null);
-  if (!pl) return false;
-  const { p, def } = pl;
-  // Every block it places (both halves of a door) must be clear of the player and the mobs.
-  for (const [q, qid] of [[p, pl.id], ...(pl.also ? [[pl.also.p, pl.also.id]] : [])]) {
-    if (!BLOCKS[qid].solid) continue;
-    const boxes = blockBoxes(qid);
-    if (player.overlapsBlock(...q, boxes)) return false;
-    if (entities.mobs.some((m) => m.overlapsBlock(...q, boxes))) return false;
-  }
-  if (def.support) {
-    const below = world.getBlock(p[0], p[1] - 1, p[2]);
-    // It stands on a block whose top is whole (not on a bottom slab or the low side of stairs).
-    if (!solidFace(below, 2)) return false;
-    if (def.shape === 'cross' && ![B.GRASS, B.DIRT, B.SNOW, B.SAND, B.RED_SAND, B.COARSE_DIRT, B.MUD, B.MOSS, B.BLACK_SAND].includes(below)) return false;
-  }
-  if (def.hang && !hangsFrom(world.getBlock(p[0], p[1] + 1, p[2]))) return false;
-  if (def.crop && !isFarmland(world.getBlock(p[0], p[1] - 1, p[2]))) return false; // crops are planted on farmland only
-  const before = world.getBlock(...p);
-  if (!world.setBlock(...p, pl.id)) return false;
-  if (pl.also && !world.setBlock(...pl.also.p, pl.also.id)) { world.setBlock(...p, before); return false; }
-  if (by !== null) emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id, by }, { scripted: true });
-  else {
-    emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id, by: null });
-    track('place', { id: pl.id, y: p[1], top: WH - 1 });
-  }
-  audio.play('place', { mat: def.sound, pos: p });
-  return true;
-}
-
-// api.world.placeBlock (mod API 1.4): what the item places goes into cell x, y, z as the player would
-// place it against the side `face` of that cell ([dx, dy, dz] towards the block it rests on),
-// looking along `look`. Nothing is taken from the inventory.
-function placeAs(by, item, x, y, z, face, look) {
-  const id = placeableId({ id: item });
-  if (id === null || id === undefined) return false;
-  const hit = [x + face[0], y + face[1], z + face[2]];
-  const b = { hit, normal: [-face[0], -face[1], -face[2]], id: world.getBlock(...hit) };
-  return placeBlock(b, id, look, by);
-}
+// Places block id against the block hit as the player, or as mod `by` (see blocks-rules.js).
+const placeBlock = (b, id, look = player.look(), by = null) => rules.placeBlock(engine, by === null ? ps : null, b, id, look, by);
+const placeAs = (by, item, x, y, z, face, look) => rules.placeAs(engine, by, item, x, y, z, face, look);
 
 function pickBlock() {
   const h = lookHit();
@@ -1414,7 +1224,7 @@ connectGame({
     const h = raycast(world, player.eye(), player.look(), Math.max(0, Math.min(64, reach)));
     return h ? { x: h.hit[0], y: h.hit[1], z: h.hit[2], id: h.id, normal: [...h.normal] } : null;
   },
-  wearTool: (n) => { for (let i = 0; i < n; i++) useTool(); },
+  wearTool: (n) => { for (let i = 0; i < n; i++) rules.useTool(engine, ps); },
   heldTool: () => heldTool(),
   placeAs,
   // A mod's HUD panel (api.ui.panel): a canvas and a text line in a corner stack.
@@ -1463,7 +1273,7 @@ window.game = {
   get useBlocked() { return mouse.useBlocked; },
   achievements: { tracker, track, record: () => readRecord() },
   setTime: (t) => { engine.time = t; },
-  breakBlock, placeAtSpawn, spawnAt, placeBlock, pickBlock, lookHit, placeableId,
+  breakBlock: (hit) => rules.breakBlock(engine, ps, rules.toHit(hit)), placeAtSpawn, spawnAt, placeBlock, pickBlock, lookHit, placeableId,
   openBlock: (x, y, z) => openBlock(x, y, z),
   // One right-click press on a look hit (lookHit()'s result, or a raycast result; default: where the
   // player looks): mods' useItem first, then open a block's screen, open or close a door, scoop or
