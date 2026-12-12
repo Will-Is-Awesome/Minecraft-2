@@ -11,6 +11,7 @@ import { Weather } from '../weather.js';
 import { PlayerState } from './player-state.js';
 import { EV } from './events.js';
 import * as blocks from './blocks-rules.js';
+import * as uses from './use-rules.js';
 
 export const LOCAL = 'local';
 export const FORMAT = 2;
@@ -61,6 +62,12 @@ export class Engine {
       case 'break': return blocks.playerBreak(this, ps, a.hit);
       case 'place': return blocks.useOn(this, ps, a.hit);
       case 'attack': return blocks.attack(this, ps, a.mobId);
+      case 'use': return uses.use(this, ps, a.hit, Boolean(a.sneaking));
+      case 'bucket': return uses.useBucket(this, ps, a.hit === undefined ? undefined : blocks.toHit(a.hit));
+      case 'eatStart': return uses.eatStart(this, ps);
+      case 'eat': return uses.eat(this, ps);
+      case 'pick': return uses.pick(this, ps, a.hit);
+      case 'throw': return uses.throwHeld(this, ps, Boolean(a.all));
       default: throw new Error(`Unknown action ${a.t}`);
     }
   }

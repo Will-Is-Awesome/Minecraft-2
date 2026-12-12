@@ -1,16 +1,15 @@
 // Blockhaven — game loop, input, survival/creative rules, saving and UI glue.
-import { World, CS, WH, LIT, BIOME_NAMES, EXTRA_ORES, keepDistance } from './world.js';
+import { CS, LIT, BIOME_NAMES, EXTRA_ORES, keepDistance } from './world.js';
 import { WorkerPool } from './workers.js';
 import { packSection, buildSectionMesh, blockDefsForMesher } from './mesher.js';
 import { packSectionMesh } from './meshpack.js';
 import { SH, NS } from './consts.js';
 import { Renderer, perspective, viewMatrix } from './renderer.js';
-import { BLOCKS, B, T, blockDrops, isBlockId } from './blocks.js';
-import { ITEMS, itemDef, isFood, I, pickItem } from './items.js';
+import { BLOCKS, T, blockDrops, isBlockId } from './blocks.js';
+import { ITEMS, itemDef, isFood } from './items.js';
 import { trample, isFarmland } from './farming.js';
 import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
 import { raycast } from './physics.js';
-import { scoop, pour } from './buckets.js';
 import { fromFrame } from './tilt.js';
 import { precipitationMesh } from './weather.js';
 import { Audio } from './audio.js';
@@ -29,6 +28,8 @@ import { renderAchievements } from './achievements-ui.js';
 import { Engine, LOCAL, DIFFICULTIES, DAY_LENGTH } from './engine/engine.js';
 import { EV } from './engine/events.js';
 import * as rules from './engine/blocks-rules.js';
+import * as uses from './engine/use-rules.js';
+import { EAT_SECONDS } from './engine/use-rules.js';
 
 const REACH = 5;
 
@@ -391,12 +392,7 @@ weather.onThunder = (delay, dist) => setTimeout(() => audio.play('thunder', { vo
 // Drop items where the player stands (things that did not fit back in the inventory).
 function dropAtFeet(id, count, dur) { engine.dropAtFeet(ps, id, count, dur); }
 
-function throwItem(id, count, dur) {
-  const e = player.eye(), d = player.look();
-  entities.spawnItem(id, count, e[0] + d[0] * 0.6, e[1] - 0.3 + d[1] * 0.6, e[2] + d[2] * 0.6, dur);
-  const it = entities.items[entities.items.length - 1];
-  if (it) { it.body.vel = [d[0] * 6, d[1] * 6 + 2, d[2] * 6]; it.age = -0.8; }
-}
+const throwItem = (id, count, dur) => uses.throwItem(engine, ps, id, count, dur);
 
 function updateWorldInfo() {
   const name = worlds.getWorld(worldId)?.name || worldEntry.name;
@@ -628,7 +624,7 @@ let lastSpace = 0;
 let showDebug = false;
 
 function selectSlot(i) {
-  ps.selected = (i + 9) % 9;
+  engine.act(LOCAL, { t: 'select', slot: i });
   ui.renderHotbar();
   const s = inv.slots[ps.selected];
   if (s) ui.toast(itemDef(s.id).name);
@@ -669,13 +665,7 @@ window.addEventListener('keydown', (e) => {
     if (n >= 1 && n <= 9) selectSlot(n - 1);
   }
   if (bound(e.code, 'drop') && !e.repeat) {
-    const s = inv.slots[ps.selected];
-    if (s) {
-      const n = e.ctrlKey ? s.count : 1;
-      throwItem(s.id, n, s.dur);
-      if (player.survival) { s.count -= n; if (s.count <= 0) inv.slots[ps.selected] = null; }
-      ui.renderHotbar();
-    }
+    engine.act(LOCAL, { t: 'throw', all: e.ctrlKey });
   }
   if (bound(e.code, 'inventory')) openScreen('inventory');
   // Opens the pause menu on the Achievements panel (the game pauses as it does for Escape).
@@ -703,8 +693,6 @@ const opensScreen = (b) => Boolean(b && BLOCKS[b.id].use) && !sneaking();
 // Right-clicking a block with `toggle` (a door) opens or closes it, unless sneaking (then the held
 // block is placed against it).
 const toggles = (b) => Boolean(b && BLOCKS[b.id].toggle) && !sneaking();
-// Opens or closes the door hit (see blocks-rules.js).
-const toggleBlock = (b) => rules.toggleBlock(engine, b);
 function openBlock(x, y, z) {
   const use = BLOCKS[world.getBlock(x, y, z)].use;
   return Boolean(use) && openScreen(use, [x, y, z]);
@@ -731,17 +719,13 @@ canvas.addEventListener('mousedown', (e) => {
   if (state !== 'playing') return;
   if (e.button === 0) { mouse.left = true; tryAttack(); }
   if (e.button === 2) {
-    mouse.right = true; mouse.placeCd = 0; mouse.useBlocked = fireUseItem();
-    // After mods have had their say: a crafting table, furnace or chest opens; a door opens or closes.
-    if (!mouse.useBlocked) {
-      const h = lookHit();
-      if (h && opensScreen(h.block)) openBlock(...h.block.hit);
-      // A press on a door is spent on it: holding on does not go on to build (or eat) behind it.
-      else if (h && toggles(h.block)) { toggleBlock(h.block); mouse.useBlocked = true; }
-      // A bucket acts once per press: holding on neither pours what it scooped nor scoops what it
-      // poured. A press with a bucket that did nothing (nothing in reach to scoop or pour on) is not spent.
-      else if (heldBucket()) mouse.useBlocked = useBucket();
-    }
+    mouse.right = true; mouse.placeCd = 0;
+    // One press: mods' useItem, then a crafting table, furnace or chest opens, a door opens or
+    // closes, a bucket scoops or pours (the engine's use). A spent press does not go on to build.
+    const h = lookHit();
+    const r = engine.act(LOCAL, { t: 'use', hit: rules.fromHit(h && h.block), sneaking: sneaking() });
+    mouse.useBlocked = r.spent && !r.screen;
+    if (r.screen) openScreen(r.screen.kind, r.screen.pos);
   }
   if (e.button === 1) { e.preventDefault(); pickBlock(); }
 });
@@ -797,22 +781,6 @@ function updateMining(dt, hit) {
   if (mining.progress >= 1) { breakBlock(b); mining.key = null; mining.progress = 0; }
 }
 
-// Right-click press: mods may react, and may cancel placing/eating for this click.
-function fireUseItem() {
-  const s = inv.slots[ps.selected];
-  const h = lookHit();
-  const b = h && h.block;
-  let prevented = false;
-  emitModEvent('useItem', {
-    item: s ? s.id : null, count: s ? s.count : 0,
-    hit: b ? { x: b.hit[0], y: b.hit[1], z: b.hit[2], id: b.id, normal: [...b.normal] } : null,
-    preventDefault: () => { prevented = true; },
-    // 1.4: has a mod that heard this click before already prevented the game's action?
-    get defaultPrevented() { return prevented; },
-  });
-  return prevented;
-}
-
 // The light level of the held stack: a block that gives off light (a torch, a lamp) lights the
 // player's surroundings while it is held. Items and blocks without light give none.
 function handLight() {
@@ -831,53 +799,6 @@ function plantsAt(b, s) {
 // One right-click action on the block hit: till, place or plant (the engine's useOn).
 const useOn = (b) => engine.act(LOCAL, { t: 'place', hit: rules.fromHit(b) });
 
-// The held stack's item when it is a bucket (empty: `scoops`; full: `pours`), else null.
-function heldBucket() {
-  const s = inv.slots[ps.selected];
-  const it = s && !isBlockId(s.id) ? ITEMS[s.id] : null;
-  return it && (it.scoops || it.pours !== undefined) ? it : null;
-}
-// One right-click press with a bucket. An empty one scoops the first source in reach (flowing
-// fluid is passed over): the stack loses one, and the full bucket goes into that slot if it is now
-// empty, else into the inventory, else to the player's feet. A full one pours a source where a
-// block would be placed and the slot becomes an Iron Bucket. In Creative only the world changes.
-// b: the block to pour against (a raycast result); default: the block in reach where the player
-// looks. Returns whether it did something.
-function useBucket(b = raycast(world, player.eye(), player.look(), REACH)) {
-  const it = heldBucket();
-  if (!it) return false;
-  if (it.scoops) {
-    const got = scoop(world, player.eye(), player.look(), REACH);
-    if (!got) return false;
-    // Mods hear of the scooped source (in any mode): never as blockBroken, no fluid is broken as a block.
-    emitModEvent('bucketFilled', { x: got.x, y: got.y, z: got.z, id: ITEMS[got.filled].pours, item: got.filled });
-    const pos = [got.x + 0.5, got.y + 0.5, got.z + 0.5];
-    if (got.filled === I.LAVA_BUCKET) audio.play('place', { mat: 'stone', pos });
-    else audio.play('splash', { pos });
-    if (player.survival) {
-      inv.takeOne(ps.selected);
-      if (!inv.slots[ps.selected]) { inv.slots[ps.selected] = { id: got.filled, count: 1 }; inv.seen.add(got.filled); track('item', got.filled); }
-      else if (inv.add(got.filled, 1) > 0) dropAtFeet(got.filled, 1);
-    }
-  } else {
-    const p = pour(world, b, it.pours);
-    if (!p) return false;
-    // Mods hear of the poured source as of any placed block (water from the palette sends the same).
-    // Scooping sends bucketFilled instead of blockBroken: no fluid is ever broken as a block.
-    emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: it.pours, by: null });
-    track('place', { id: it.pours, y: p[1], top: WH - 1 });
-    const pos = [p[0] + 0.5, p[1] + 0.5, p[2] + 0.5];
-    if (it.pours === B.LAVA) audio.play('place', { mat: 'stone', pos });
-    else audio.play('splash', { pos });
-    if (player.survival) {
-      const left = inv.useUp(ps.selected);
-      if (left) dropAtFeet(left.id, left.count);
-    }
-  }
-  ui.renderHotbar();
-  return true;
-}
-
 let eatTimer = 0;
 function updateUse(dt, hit) {
   mouse.placeCd -= dt;
@@ -886,21 +807,14 @@ function updateUse(dt, hit) {
   const eating = mouse.right && !mouse.useBlocked && s && isFood(s.id) && player.survival && player.hunger < 20
     && !(hit && plantsAt(hit.block, s));
   if (eating) {
+    if (eatTimer === 0) engine.act(LOCAL, { t: 'eatStart' });
     eatTimer += dt;
     if (Math.floor((eatTimer - dt) / 0.27) !== Math.floor(eatTimer / 0.27)) audio.play('eat');
-    if (eatTimer >= 1.4) {
-      const f = ITEMS[s.id];
-      player.eat(f.food, f.sat);
-      // A bowl that does not fit back in drops at the feet.
-      const left = inv.useUp(ps.selected);
-      if (left) dropAtFeet(left.id, left.count);
-      audio.play('burp');
-      eatTimer = 0;
-      ui.renderHotbar();
-    }
+    // The engine eats it (and burps) once the time is up.
+    if (eatTimer >= EAT_SECONDS) { engine.act(LOCAL, { t: 'eat' }); eatTimer = 0; }
   } else eatTimer = 0;
   $('eat-bar').hidden = !eating;
-  if (eating) $('eat-bar').firstElementChild.style.width = Math.min(100, (eatTimer / 1.4) * 100) + '%';
+  if (eating) $('eat-bar').firstElementChild.style.width = Math.min(100, (eatTimer / EAT_SECONDS) * 100) + '%';
   if (eating || !mouse.right || mouse.useBlocked || mouse.placeCd > 0 || !hit || !hit.block) return;
   // A held right-click does not build onto a table, furnace, chest or door.
   if (opensScreen(hit.block) || toggles(hit.block)) return;
@@ -916,10 +830,8 @@ const placeAs = (by, item, x, y, z, face, look) => rules.placeAs(engine, by, ite
 function pickBlock() {
   const h = lookHit();
   if (!h || !h.block) return;
-  const id = pickItem(h.block.id, player.survival);
-  const at = inv.slots.findIndex((s, i) => i < 9 && s && s.id === id);
+  const at = engine.act(LOCAL, { t: 'pick', hit: rules.fromHit(h.block) });
   if (at >= 0) selectSlot(at);
-  else if (!player.survival) { inv.slots[ps.selected] = { id, count: 64 }; selectSlot(ps.selected); }
 }
 
 // ---------- Sky & weather ----------
@@ -1281,10 +1193,10 @@ window.game = {
   // Returns whether something happened (always a boolean).
   useHeld: (hit = lookHit()) => {
     const b = hit && (hit.block || (Array.isArray(hit.hit) ? hit : null));
-    if (fireUseItem()) return false;
-    if (b && opensScreen(b)) return Boolean(openBlock(...b.hit));
-    if (b && toggles(b)) return Boolean(toggleBlock(b));
-    if (heldBucket()) return Boolean(useBucket(b));
+    const r = engine.act(LOCAL, { t: 'use', hit: rules.fromHit(b), sneaking: sneaking() });
+    if (r.prevented) return false;
+    if (r.screen) return Boolean(openScreen(r.screen.kind, r.screen.pos));
+    if (r.acted !== undefined) return Boolean(r.acted);
     return Boolean(useOn(b));
   },
 };
