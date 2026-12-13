@@ -37,6 +37,7 @@ import { loadIdentity, gameVersion } from './client/identity.js';
 import { readInvite } from './net/invite.js';
 import { OtherPlayers } from './client/players.js';
 import { Chat, renderPlayerList } from './client/chat.js';
+import { rememberServer, playerName } from './client/multiplayer.js';
 
 const REACH = 5;
 
@@ -99,9 +100,11 @@ if (joinInvite || params.has('join')) {
   try {
     remote = await RemoteEngine.connect({
       url: params.get('join'), invite: joinInvite, identity: await loadIdentity(), version: await gameVersion(),
-      mods: loadedMods.filter((m) => m.ok).map((m) => m.id), name: params.get('name') || 'Player',
+      mods: loadedMods.filter((m) => m.ok).map((m) => m.id), name: params.get('name') || playerName(),
       localToken: params.get('token'), fingerprint: params.get('fp'), sink: (id, type, data) => onEngineEvent(type, data),
     });
+    // Listed on the Multiplayer screen from now on (the host's own game joins its own world).
+    if (!params.get('token')) rememberServer({ fingerprint: remote.fingerprint, name: remote.serverName, address: remote.url });
   } catch (err) {
     showClosed('Could not join', err.message);
     await new Promise(() => {}); // the page stays on that screen

@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const VALUE_FLAGS = ['game-version', 'game-dir', 'player-name', 'width', 'height', 'max-memory', 'mods-manifest'];
+const VALUE_FLAGS = ['game-version', 'game-dir', 'player-name', 'width', 'height', 'max-memory', 'mods-manifest', 'launcher-dir'];
 const BOOL_FLAGS = ['fullscreen', 'safe-mode'];
 
 function parseLaunchArgs(argv) {
@@ -27,6 +27,9 @@ function parseLaunchArgs(argv) {
   return {
     gameVersion: out['game-version'] || null,
     gameDir: out['game-dir'] ? path.resolve(out['game-dir']) : null,
+    // The launcher's own data folder (multiplayer: one identity key per launcher). Launchers
+    // before step 5 of multiplayer don't pass it.
+    launcherDir: out['launcher-dir'] ? path.resolve(out['launcher-dir']) : null,
     playerName: out['player-name'] ? String(out['player-name']).slice(0, 32) : null,
     width: int(out.width, 320, 16384),
     height: int(out.height, 240, 16384),

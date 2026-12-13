@@ -18,6 +18,16 @@ contextBridge.exposeInMainWorld('blockhavenHost', {
     folder: (id) => ipcRenderer.sendSync('blockhaven:world-folder', id),
     remove: (id) => ipcRenderer.sendSync('blockhaven:world-delete', id),
   },
+  // Playing on servers: the player's identity key (src/client/identity.js) and the servers they
+  // joined (src/client/multiplayer.js).
+  identity: {
+    read: () => ipcRenderer.sendSync('blockhaven:identity-read'),
+    write: (text) => ipcRenderer.sendSync('blockhaven:identity-write', text),
+  },
+  serversFile: {
+    read: () => ipcRenderer.sendSync('blockhaven:servers-read'),
+    write: (text) => ipcRenderer.sendSync('blockhaven:servers-write', text),
+  },
   // The achievements record for the whole installation (see src/achievement-record.js).
   achievementsFile: {
     read: () => ipcRenderer.sendSync('blockhaven:achievements-read'),

@@ -63,7 +63,7 @@ export async function startGame({ query = '?seed=e2e', host = null, viewport = {
  * Several games in one browser, each in its own context (its own storage, so its own identity),
  * opened at base + each query, and ready. Returns { pages: [{ page, errors }], base, close }.
  */
-export async function startPages(queries, { viewport = { width: 960, height: 600 } } = {}) {
+export async function startPages(queries, { viewport = { width: 960, height: 600 }, ready = true } = {}) {
   const { chromium } = require('playwright');
   const server = await serve(null);
   const base = `http://127.0.0.1:${server.address().port}/`;
@@ -79,7 +79,7 @@ export async function startPages(queries, { viewport = { width: 960, height: 600
       await page.goto(base + q);
       pages.push({ page, errors });
     }
-    for (const { page } of pages) await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
+    if (ready) for (const { page } of pages) await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
     return { pages, base, close };
   } catch (e) { await close(); throw e; }
 }
@@ -92,7 +92,7 @@ export async function startServer({ seed = 5, gen = { type: 'flat' }, view = 4 }
   const os = await import('node:os');
   const { start } = await import('../../src/server/main.mjs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-e2e-server-'));
-  const server = await start({ world: dir, port: 0, seed, gen, view, onLog: () => {} });
+  const server = await start({ world: dir, port: 0, seed, gen, view, onLog: () => {}, addresses: (port) => [`127.0.0.1:${port}`] });
   return { ...server, dir, url: `ws://127.0.0.1:${server.port}`, invite: (name) => server.host.makeInvite({ name }) };
 }
 

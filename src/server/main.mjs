@@ -40,6 +40,7 @@ function localAddresses(port) {
 
 /**
  * Start a server on a world folder (made when it has no world: from `seed` and `gen`).
+ * addresses: where friends can reach it, as a list or (port) => list (default: this computer's).
  * Returns { port, host, stop(reason) }.
  */
 export async function start({
@@ -60,7 +61,7 @@ export async function start({
   const host = new Host({
     engine, folder: world, identity, log: onLog, viewDistance: view, records: parts?.players || {},
     info: { name: name || parts?.world.name || path.basename(path.resolve(world)), version, mods: [] },
-    addresses: () => addresses || localAddresses(actualPort),
+    addresses: () => (typeof addresses === 'function' ? addresses(actualPort) : addresses || localAddresses(actualPort)),
   });
   host.save(); // the folder is a whole world, and the server's key is kept, from the start
 

@@ -168,7 +168,11 @@ export class Host {
         const invite = this.server.invites.find((i) => i.hash === sha(hello.invite));
         if (!invite) return 'This invite is not for this server.';
         if (invite.used) return 'This invite was already used. Ask the host for a new one.';
+        if (invite.expires && this.clock() > invite.expires) return 'This invite has expired. Ask the host for a new one.';
         who = { id: idOfKey(key), name: invite.name || name || 'Player', admin: false, invite };
+        // A name is one player's on a server: another key that has it keeps it.
+        const low = who.name.toLowerCase();
+        if (Object.entries(this.server.players).some(([id, p]) => id !== who.id && p.name.toLowerCase() === low)) return 'That name is taken on this server.';
       } else return 'You need an invite to join this server. Ask the host for one.';
     }
     if (this.sessions.has(who.id)) return 'You are already playing on this server.';
@@ -191,7 +195,7 @@ export class Host {
     this.sessions.set(who.id, session);
     const e = this.engine;
     session.conn.send({
-      m: 'welcome', you: who.id, name: rec.name, seed: e.seed, gen: e.world.settings, spawn: e.spawn,
+      m: 'welcome', server: this.info.name, you: who.id, name: rec.name, seed: e.seed, gen: e.world.settings, spawn: e.spawn,
       time: e.time, weather: e.weather.serialize(), difficulty: e.difficulty, players: this.online(),
       viewDistance: this.viewDistance, pos: [...ps.body.pos], yaw: ps.body.yaw, pitch: ps.body.pitch,
     });

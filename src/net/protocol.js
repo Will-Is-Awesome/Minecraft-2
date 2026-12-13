@@ -7,7 +7,7 @@
 //   chat    { text }                    1-256 characters; '/' starts an admin command
 //   bye     {}
 // server -> client
-//   welcome { you, name, seed, gen, spawn, time, weather, difficulty, players, viewDistance }
+//   welcome { server, you, name, seed, gen, spawn, time, weather, difficulty, players, viewDistance }
 //   refuse  { reason }                  plain words, shown to the player
 //   edits   { cx, cz, list }            a chunk's edits, once when the client comes near it
 //   block   { x, y, z, id }             a block changed

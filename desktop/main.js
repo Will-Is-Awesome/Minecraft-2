@@ -5,6 +5,7 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 const { parseLaunchArgs, readModsManifest } = require('./launch-args');
 const { readAchievements, writeAchievements } = require('./achievements-file');
+const { identityPath, readSmall, writeSmall } = require('./player-files');
 
 const ROOT = path.join(__dirname, '..');
 const pkg = require('../package.json');
@@ -116,6 +117,19 @@ ipcMain.on('blockhaven:achievements-read', (event) => {
 });
 ipcMain.on('blockhaven:achievements-write', (event, text) => {
   event.returnValue = writeAchievements(app.getPath('userData'), text);
+});
+// Playing on servers: the player's identity key and the servers they joined.
+ipcMain.on('blockhaven:identity-read', (event) => {
+  event.returnValue = readSmall(identityPath(launch.launcherDir, app.getPath('userData')));
+});
+ipcMain.on('blockhaven:identity-write', (event, text) => {
+  event.returnValue = writeSmall(identityPath(launch.launcherDir, app.getPath('userData')), text);
+});
+ipcMain.on('blockhaven:servers-read', (event) => {
+  event.returnValue = readSmall(path.join(app.getPath('userData'), 'servers.json'));
+});
+ipcMain.on('blockhaven:servers-write', (event, text) => {
+  event.returnValue = writeSmall(path.join(app.getPath('userData'), 'servers.json'), text);
 });
 ipcMain.on('blockhaven:is-fullscreen', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);

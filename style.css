@@ -327,3 +327,11 @@ button.danger:hover { background: rgba(217, 138, 124, .12); }
 .g-farming { --c: #b5c96a; }
 .g-survival { --c: #d98a7c; }
 .g-mods { --c: #b49ad9; }
+
+/* The title screen's Multiplayer panel. */
+.mp-name { margin-bottom: 10px; }
+.mp-sub { margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .06em; }
+.mp-paste { display: flex; gap: 8px; margin: 14px 0 10px; }
+.mp-paste input { flex: 1; min-width: 0; padding: 9px 11px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(0, 0, 0, .3); color: var(--ink); font: inherit; font-size: 13px; }
+#mp-error { color: #f2a28a; }
+.mp-paste button { width: auto; flex: none; margin: 0; padding: 0 22px; }

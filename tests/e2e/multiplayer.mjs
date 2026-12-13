@@ -28,7 +28,7 @@ try {
   await play(A);
   const seenBefore = await B.evaluate((id) => window.game.remote.others.get(id)?.pos ?? null, idA);
   await A.keyboard.down('KeyW');
-  await A.waitForTimeout(1200);
+  await A.waitForFunction((z) => window.game.player.pos[2] < z - 1.5, seenBefore[2], { timeout: 10000 }).catch(() => {});
   await A.keyboard.up('KeyW');
   const walked = await A.evaluate(() => [...window.game.player.pos]);
   const followed = await until(B, ([id, to]) => {
@@ -130,6 +130,40 @@ try {
   await H.keyboard.press('Enter');
   const bMode = await until(B, () => window.game.player.mode === 'survival');
   check('/mode Bo survival from the host changes B', bMode && engine.players.get(idB).mode === 'survival');
+
+  // ---- The Multiplayer screen: paste an invite, join, and find the server listed after (Task 8) ----
+  await closeH();
+  close = prevClose;
+  const started3 = await startPages([''], { ready: false });
+  const C = started3.pages[0].page;
+  errors.push(started3.pages[0].errors);
+  const closeC = started3.close;
+  close = async () => { await closeC(); await prevClose(); };
+  await C.waitForSelector('#t-multi', { state: 'visible', timeout: 60000 });
+  await C.click('#t-multi');
+  await C.fill('#mp-name', 'Cy');
+  await C.press('#mp-name', 'Tab');
+  await C.fill('#mp-invite', 'not an invite');
+  await C.click('#mp-join');
+  const said = await until(C, () => /not an invite/.test(document.getElementById('mp-error').textContent));
+  check('the Multiplayer screen says when pasted text is not an invite', said);
+  await C.fill('#mp-invite', server.invite('Cy'));
+  await C.click('#mp-join');
+  const cJoined = await until(C, () => window.game?.ready && window.game.remote?.name === 'Cy', null, 120000);
+  check('pasting an invite on the Multiplayer screen joins the server', cJoined && server.host.online().some((p) => p.name === 'Cy'),
+    cJoined ? '' : JSON.stringify(await C.evaluate(() => ({ url: location.search.slice(0, 80), closed: document.getElementById('closed').hidden ? null : document.getElementById('closed-reason').textContent, remote: Boolean(window.game?.remote) }))));
+  await C.evaluate(() => { document.getElementById('menu').hidden = false; });
+  await C.click('#save-quit');
+  await C.waitForSelector('#t-multi', { state: 'visible', timeout: 60000 });
+  await C.click('#t-multi');
+  const listed = await until(C, (name) => [...document.querySelectorAll('#mp-list .world-title')].some((t) => t.textContent === name), server.host.info.name);
+  check('the server is listed on the Multiplayer screen afterwards', listed, await C.evaluate(() => document.getElementById('mp-list').textContent));
+  const left = await (async () => { const end = Date.now() + 10000; while (Date.now() < end) { if (!server.host.online().some((p) => p.name === 'Cy')) return true; await new Promise((r) => setTimeout(r, 100)); } return false; })();
+  await C.click('#mp-list .world-row .primary');
+  const rejoined = await until(C, () => window.game?.ready && window.game.remote?.name === 'Cy', null, 120000);
+  check('Join on a listed server joins again with no invite', left && rejoined);
+  await closeC();
+  close = prevClose;
 
   // ---- The server stops: both see it ----
   await server.stop('The server closed.');

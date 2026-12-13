@@ -49,7 +49,13 @@ export class RemoteEngine {
     const inv = typeof invite === 'string' ? readInvite(invite) : invite;
     const fp = fingerprint || inv?.fingerprint;
     if (!fp) throw new Error('That is not an invite.');
-    const raw = conn || await openSocket(url || `ws://${inv.addresses[0]}`);
+    // The invite's addresses are tried in turn (home wifi, Tailscale, the internet) until one answers.
+    const urls = url ? [url] : (inv?.addresses || []).map((a) => `ws://${a}`);
+    let raw = conn, reachErr = null, reached = url;
+    for (const u of conn ? [] : urls) {
+      try { raw = await openSocket(u, { timeout: urls.length > 1 ? 4000 : 8000 }); reached = u; break; } catch (err) { reachErr = err; }
+    }
+    if (!raw) throw new Error(urls.length > 1 ? 'Could not reach the server at any of its addresses. Is it running, and are you on a way in it offers?' : (reachErr?.message || 'Could not reach the server.'));
     const sc = await clientHandshake(raw, identity, fp);
     const queue = [];
     let engine = null, wake = null, gone = false;
@@ -70,7 +76,9 @@ export class RemoteEngine {
       look();
     });
     wake = null;
-    engine = new RemoteEngine(sc, welcome, { sink, clock, serverName: inv?.server || 'Server' });
+    engine = new RemoteEngine(sc, welcome, { sink, clock, serverName: String(welcome.server || inv?.server || 'Server').slice(0, 100) });
+    engine.url = reached;
+    engine.fingerprint = fp;
     for (const m of queue.splice(0)) engine.receive(m);
     if (gone) engine.dropped();
     const [cx, cz] = engine.playerChunk();

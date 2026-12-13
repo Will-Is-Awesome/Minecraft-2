@@ -4,6 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { B } from '../../src/blocks.js';
 import { setup, join, ticks, until } from './hosthelp.mjs';
+import { makeIdentity } from '../../src/net/secure.js';
+import { readInvite } from '../../src/net/invite.js';
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const send = (c, a) => c.sc.send({ m: 'act', a });
@@ -231,4 +233,63 @@ test('a step into a block the game did not know of yet is refused', async () => 
   send(a, { t: 'move', dt: 0.1, pos: [start[0], start[1] + 0.3, start[2]], vel: [0, 3, 0] });
   await settle();
   assert.equal(a.of('pos').length, n, 'not refused');
+});
+
+// ---------- Invite rules (Task 8) ----------
+
+const helloWith = (secret, extra = {}) => ({ invite: false, hello: { invite: secret, ...extra } });
+
+test('an expired invite is refused', async () => {
+  let now = 1e12;
+  const h = await setup({ clock: () => now });
+  const secret = readInvite(h.host.makeInvite({ name: 'Ada', days: 7 })).secret;
+  now += 8 * 24 * 3600 * 1000;
+  const a = await join(h, 'Ada', helloWith(secret));
+  assert.equal(a.welcome, undefined);
+  assert.match(a.last('refuse').reason, /expired/);
+});
+
+test('a used invite is refused', async () => {
+  const h = await setup();
+  const secret = readInvite(h.host.makeInvite({})).secret;
+  const a = await join(h, 'Ada', helloWith(secret));
+  assert.ok(a.welcome);
+  const b = await join(h, 'Bo', helloWith(secret));
+  assert.match(b.last('refuse').reason, /already used/);
+});
+
+test('a known key joins without an invite; a new key without one is refused', async () => {
+  const h = await setup();
+  const a = await join(h, 'Ada');
+  const id = a.identity;
+  a.sc.send({ m: 'bye' });
+  await until(() => !h.host.sessions.has(a.you));
+  const again = await join(h, 'Whoever', { identity: id, invite: false });
+  assert.equal(again.welcome?.you, a.you);
+  assert.equal(again.welcome.name, 'Ada', 'the name is the one they first joined with');
+  const stranger = await join(h, 'Zed', { identity: await makeIdentity(), invite: false });
+  assert.match(stranger.last('refuse').reason, /need an invite/);
+});
+
+test('a taken name is refused', async () => {
+  const h = await setup();
+  const a = await join(h, 'Ada');
+  assert.ok(a.welcome);
+  const secret = readInvite(h.host.makeInvite({})).secret;
+  const b = await join(h, 'ada', helloWith(secret));
+  assert.equal(b.last('refuse')?.reason, 'That name is taken on this server.');
+  const named = readInvite(h.host.makeInvite({ name: 'ADA' })).secret;
+  const c = await join(h, 'Cy', helloWith(named));
+  assert.equal(c.last('refuse')?.reason, 'That name is taken on this server.');
+  // The refused invite was not spent: the same secret works with a free name.
+  const d = await join(h, 'Dee', helloWith(secret));
+  assert.equal(d.welcome?.name, 'Dee');
+});
+
+test('an invite for a name gives that name', async () => {
+  const h = await setup();
+  const secret = readInvite(h.host.makeInvite({ name: 'Sam' })).secret;
+  const a = await join(h, 'Samuel the Great', helloWith(secret));
+  assert.equal(a.welcome?.name, 'Sam');
+  assert.equal(h.host.server.players[a.you].name, 'Sam');
 });
