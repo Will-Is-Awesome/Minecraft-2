@@ -7,7 +7,7 @@ export const EV = Object.freeze({
   ACHIEVEMENT: 'achievement', // { id }
   INVENTORY: 'inventory',     // {}: the player's inventory, armor, cursor, grids or selection changed
   SCREEN: 'screen',           // { kind, pos } | { kind: null }: a screen the engine opened or closed
-  HURT: 'hurt',               // {}
+  HURT: 'hurt',               // { knock? }: knock, the push of a hit ([x, y, z], times 6 as Player.damage applies it)
   ARMOR_BROKE: 'armorBroke',  // { stacks }
   DEATH: 'death',             // { cause }
   RESPAWN: 'respawn',         // {}

@@ -32,6 +32,9 @@ import * as screens from './engine/screens.js';
 import * as achievements from './engine/achievements.js';
 import { newMining, mineStep } from './client/mining.js';
 import { EAT_SECONDS } from './engine/use-rules.js';
+import { RemoteEngine } from './client/remote.js';
+import { loadIdentity, gameVersion } from './client/identity.js';
+import { readInvite } from './net/invite.js';
 
 const REACH = 5;
 
@@ -69,34 +72,70 @@ const seedFrom = (s) => {
   for (const ch of String(s)) h = (Math.imul(h, 31) + ch.charCodeAt(0)) | 0;
   return h;
 };
-let worldId;
-if (params.has('seed')) {
-  // ?seed=… (for testing) plays a world of its own for that seed.
-  const n = seedFrom(params.get('seed'));
-  worldId = `seed-${String(n).replace('-', 'm')}`;
-  if (!worlds.getWorld(worldId)) worlds.createWorld({ id: worldId, name: `Seed ${n}`, seed: n });
-} else {
-  worldId = worlds.currentWorldId();
-  if (!worldId || !worlds.getWorld(worldId)) worldId = worlds.listWorlds()[0]?.id;
-  if (!worldId) worldId = worlds.createWorld({ name: worlds.uniqueName() }).id;
-}
-worlds.setCurrentWorld(worldId);
-const worldEntry = worlds.getWorld(worldId);
-let save = worlds.readSave(worldId);
-let seed = typeof save?.seed === 'number' ? save.seed : seedFrom(worldEntry.seed);
-if (save && save.seed !== seed) save = null;
-worlds.updateWorld(worldId, { seed, lastPlayed: Date.now() });
-const pending = save ? null : worldEntry; // a new world: its mode and difficulty from Create world
-
-// The world's generation settings, saved with its list entry (snapshot 1 entries hold { type: 'standard' }).
-const genSettings = normalizeGen(worldEntry.gen, SURFACE_BIOME_KEYS);
-const audio = new Audio();
-// The game's rules run in the engine (src/engine/); this page is the player's game. The engine's
-// events (sounds, toasts, screens) for this player arrive in onEngineEvent (below).
 // Events from before the page is ready (an achievement earned while the world loads) wait for it.
 const earlyEvents = [];
 let onEngineEvent = (type, data) => { earlyEvents.push([type, data]); };
-const engine = new Engine({
+
+// ---------- Playing on a server ----------
+// ?invite=<bh-invite text> (and ?join=<ws url> to say where; else the invite's first address) plays
+// on a server: the engine is a RemoteEngine (src/client/remote.js), and nothing is saved here.
+const joinInvite = params.get('invite');
+let remote = null;
+// A join that failed, or a server that went: a screen with the reason and a way back to the title.
+function showClosed(title, reason) {
+  document.exitPointerLock?.();
+  for (const id of ['menu', 'death']) $(id).hidden = true;
+  $('closed-title').textContent = title;
+  $('closed-reason').textContent = reason;
+  $('closed').hidden = false;
+}
+$('closed-back').addEventListener('click', () => { location.href = location.pathname; });
+if (joinInvite || params.has('join')) {
+  $('menu').hidden = false;
+  $('world-name').textContent = readInvite(joinInvite)?.server || 'Server';
+  $('play').textContent = `Joining ${readInvite(joinInvite)?.server || 'the server'}…`;
+  try {
+    remote = await RemoteEngine.connect({
+      url: params.get('join'), invite: joinInvite, identity: await loadIdentity(), version: await gameVersion(),
+      mods: loadedMods.filter((m) => m.ok).map((m) => m.id), name: params.get('name') || 'Player',
+      localToken: params.get('token'), sink: (id, type, data) => onEngineEvent(type, data),
+    });
+  } catch (err) {
+    showClosed('Could not join', err.message);
+    await new Promise(() => {}); // the page stays on that screen
+  }
+}
+
+let worldId = null, worldEntry, save = null, seed, pending = null;
+if (remote) {
+  worldEntry = { name: remote.serverName };
+  seed = remote.seed;
+} else {
+  if (params.has('seed')) {
+    // ?seed=… (for testing) plays a world of its own for that seed.
+    const n = seedFrom(params.get('seed'));
+    worldId = `seed-${String(n).replace('-', 'm')}`;
+    if (!worlds.getWorld(worldId)) worlds.createWorld({ id: worldId, name: `Seed ${n}`, seed: n });
+  } else {
+    worldId = worlds.currentWorldId();
+    if (!worldId || !worlds.getWorld(worldId)) worldId = worlds.listWorlds()[0]?.id;
+    if (!worldId) worldId = worlds.createWorld({ name: worlds.uniqueName() }).id;
+  }
+  worlds.setCurrentWorld(worldId);
+  worldEntry = worlds.getWorld(worldId);
+  save = worlds.readSave(worldId);
+  seed = typeof save?.seed === 'number' ? save.seed : seedFrom(worldEntry.seed);
+  if (save && save.seed !== seed) save = null;
+  worlds.updateWorld(worldId, { seed, lastPlayed: Date.now() });
+  pending = save ? null : worldEntry; // a new world: its mode and difficulty from Create world
+}
+
+// The world's generation settings, saved with its list entry (snapshot 1 entries hold { type: 'standard' }).
+const genSettings = remote ? remote.world.settings : normalizeGen(worldEntry.gen, SURFACE_BIOME_KEYS);
+const audio = new Audio();
+// The game's rules run in the engine (src/engine/); this page is the player's game. The engine's
+// events (sounds, toasts, screens) for this player arrive in onEngineEvent (below).
+const engine = remote || new Engine({
   seed, genSettings, save, entry: pending, mode: params.get('mode'),
   sink: (id, type, data) => onEngineEvent(type, data),
   clock: () => performance.now() / 1000, // steady, unlike the wall clock
@@ -106,19 +145,19 @@ const playEngineEvent = (type, data) => {
   else if (type === EV.SOUND) audio.play(data.name, data.opts);
   else if (type === EV.PARTICLES) entities.spawnParticles(data.block, data.x, data.y, data.z, data.n);
   else if (type === EV.TOAST) ui.toast(data.text);
-  else if (type === EV.INVENTORY) ui.renderHotbar();
+  else if (type === EV.INVENTORY) { ui.renderHotbar(); if (remote && ui.screen) ui.render(); }
   else if (type === EV.HURT) onHurt();
   else if (type === EV.ARMOR_BROKE) onArmorBroke();
   else if (type === EV.DEATH) onDeath(data.cause);
   else if (type === EV.SCREEN && data.kind === null && ui.open) ui.checkScreen();
 };
-const ps = engine.addPlayer(LOCAL, save);
+const ps = remote ? remote.players.get(LOCAL) : engine.addPlayer(LOCAL, save);
 const { world, entities, weather } = engine;
 const player = ps.body, inv = ps.inv, tracker = ps.tracker;
-const placeAtSpawn = () => engine.placeAtSpawn(ps);
-const spawnAt = (x, z) => engine.spawnAt(ps, x, z);
+const placeAtSpawn = () => (remote ? null : engine.placeAtSpawn(ps));
+const spawnAt = (x, z) => (remote ? null : engine.spawnAt(ps, x, z));
 
-let saving = true; // off once this world is deleted
+let saving = !remote; // off once this world is deleted, and on a server (the server saves)
 let saveError = '';
 // An unlock waits for the world save to reach the installation's record (syncRecord).
 let recordPending = false;
@@ -151,7 +190,7 @@ function writeSave() {
 setInterval(writeSave, 15000);
 // Closing the page: what sits in a crafting grid or on the cursor goes back into the inventory
 // where it fits; the rest is saved where it is (save.grid, save.cursor, save.spill).
-window.addEventListener('beforeunload', () => { if (saving) ui.stow(); writeSave(); });
+window.addEventListener('beforeunload', () => { if (remote) remote.close(); if (saving) ui.stow(); writeSave(); });
 
 // ---------- Chunk streaming ----------
 const OFFSETS = [];
@@ -170,7 +209,9 @@ const pool = new WorkerPool({
 });
 world.attachPool(pool);
 const playerChunk = () => [Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4];
-const keepDist = () => keepDistance(settings.renderDist); // chunks further away are unloaded
+// On a server the view goes no further than the server sends edits for.
+const viewDist = () => (remote ? Math.min(settings.renderDist, remote.viewDistance) : settings.renderDist);
+const keepDist = () => keepDistance(viewDist()); // chunks further away are unloaded
 world.wanted = (cx, cz) => {
   const [pcx, pcz] = playerChunk();
   return Math.hypot(cx - pcx, cz - pcz) <= keepDist();
@@ -261,11 +302,13 @@ function updateChunks(budgetMs) {
   const maxJobs = 2 * pool.size;
   let done = !finishedMeshes.length;
   scan: for (const [dx, dz, d] of OFFSETS) {
-    if (d > settings.renderDist) break;
+    if (d > viewDist()) break;
     const cx = pcx + dx, cz = pcz + dz;
     const c = world.getChunk(cx, cz);
     if (c && c.meshed && !c.dirty) continue;
     done = false;
+    // On a server a chunk shows once its edits have come.
+    if (remote && !remote.hasEdits(cx, cz)) continue;
     if (over()) break;
     // A chunk's mesh reads its neighbours' blocks and light: all 9 must be lit.
     let lit = true;
@@ -298,8 +341,9 @@ const ui = new UI(atlas, {
   sound: (n) => audio.play(n),
   // Every change to the inventory, its grids and the open screen is an action for the engine.
   act: (a) => engine.act(LOCAL, a),
-  // Is the open block screen still valid? The engine closes it (and says so) when not.
-  checkScreen: () => screens.check(engine, ps),
+  // Is the open block screen still valid? The engine closes it (and says so) when not; on a
+  // server, the server does.
+  checkScreen: () => (remote ? Boolean(ps.screen) : screens.check(engine, ps)),
 });
 // ---------- Achievements ----------
 // Earned only in Survival (what was earned before stays earned in Creative). Each unlock shows a
@@ -311,6 +355,8 @@ const achievementName = (id) => achievementById(id)?.name ?? id;
 // The engine earned one (ACHIEVEMENT): a toast now; the record once the save it asked for is written.
 function unlocked(id) {
   ui.achievementToast(achievementName(id));
+  // On a server it goes into this installation's record at once, under the server's name.
+  if (remote) { noteEarned([{ id, world: worldEntry.name, at: Date.now() }]); return; }
   recordPending = true;
   saveSoon();
 }
@@ -363,9 +409,9 @@ weather.onThunder = (delay, dist) => setTimeout(() => audio.play('thunder', { vo
 
 // Drop items where the player stands (things that did not fit back in the inventory).
 function updateWorldInfo() {
-  const name = worlds.getWorld(worldId)?.name || worldEntry.name;
+  const name = (worldId && worlds.getWorld(worldId)?.name) || worldEntry.name;
   $('world-name').textContent = name;
-  $('world-info').textContent = `${player.mode === 'creative' ? 'Creative' : 'Survival'} · ${DIFFICULTIES[engine.difficulty].label} · seed ${seed}`;
+  $('world-info').textContent = `${remote ? 'Multiplayer · ' : ''}${player.mode === 'creative' ? 'Creative' : 'Survival'} · ${DIFFICULTIES[engine.difficulty].label}${remote ? '' : ` · seed ${seed}`}`;
   document.querySelectorAll('.mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === player.mode));
 }
 updateWorldInfo();
@@ -440,6 +486,13 @@ function renderControlsHelp() {
 
 // The Game tab: this world's name, game mode and difficulty.
 function renderWorldSettings(el) {
+  if (remote) {
+    const note = document.createElement('p');
+    note.className = 'hint';
+    note.textContent = `This world is on ${worldEntry.name}. Its game mode and difficulty are the server's.`;
+    el.append(note);
+    return;
+  }
   const nameRow = document.createElement('label');
   nameRow.className = 'select';
   const nl = document.createElement('span');
@@ -549,7 +602,17 @@ $('play').addEventListener('click', () => { if (ready) lock(); });
 // Save and quit to the title screen: save, then start the page afresh (boot.js shows the title).
 // Grid and cursor items go back where they fit; the rest is saved where it is (save.grid,
 // save.cursor, save.spill), not dropped: loose items are not saved. The open screen goes with the page.
+if (remote) {
+  $('save-quit').textContent = 'Disconnect';
+  $('save-note').textContent = `Playing on ${worldEntry.name}. The server saves the world.`;
+  remote.onClose = (reason) => {
+    if (ui.screen) ui.closeScreen();
+    state = 'closed';
+    showClosed(remote.serverClosed ? 'The server closed' : 'Disconnected', reason);
+  };
+}
 $('save-quit').addEventListener('click', () => {
+  if (remote) { remote.close(); streaming = false; pool.dispose(); location.href = location.pathname; return; }
   ui.stow();
   writeSave();
   saving = false;
@@ -982,7 +1045,7 @@ function frame(now) {
   // Render
   renderer.resize();
   let sky = sk.sky;
-  const fogFar = Math.max(24, settings.renderDist * 16 - 8) * (1 - 0.35 * weather.amount);
+  const fogFar = Math.max(24, viewDist() * 16 - 8) * (1 - 0.35 * weather.amount);
   let fog = [fogFar * 0.5, fogFar];
   if (player.headInWater) {
     sky = mix(sky, [0.05, 0.18, 0.45], 0.85).map((v) => v * (0.3 + 0.7 * sk.skyMul));
@@ -1048,7 +1111,7 @@ requestAnimationFrame(frame);
 
 // The running game, for the mod API (see modding.js).
 // Mods work on the engine, as this player (LOCAL); what they draw and the keys held stay here.
-connectGame({ engine, playerId: LOCAL, worldId, client: {
+if (!remote) connectGame({ engine, playerId: LOCAL, worldId, client: {
   sneaking: () => sneaking(),
   // A mod's HUD panel (api.ui.panel): a canvas and a text line in a corner stack.
   panel: (modId, corner, width, height) => {
@@ -1082,7 +1145,7 @@ connectGame({ engine, playerId: LOCAL, worldId, client: {
 
 // Exposed for debugging and automated smoke tests.
 window.game = {
-  engine, world, player, inv, entities, weather, ui, settings, renderer, pool, chunkWork, audio,
+  engine, remote, world, player, inv, entities, weather, ui, settings, renderer, pool, chunkWork, audio,
   get state() { return state; }, get ready() { return ready; },
   get difficulty() { return engine.difficulty; },
   // Whether the current right-click press is spent (a door, a bucket that acted, a mod): for tests.

@@ -170,6 +170,7 @@ export class EntityManager {
   get player() { return this.players()[0] || null; }
 
   update(dt, ctx) {
+    if (this.mirror) { this.updateMirror(dt); return; }
     const players = this.players();
     // ---- Spawning ----
     this.spawnTimer -= dt;
@@ -292,7 +293,60 @@ export class EntityManager {
       }
     }
 
-    // ---- Particles ----
+    this.updateParticles(dt);
+  }
+
+  // ---------- Mirror mode (a game playing on a server) ----------
+  // Creatures and items are the server's: each snapshot (`ents`, 20 a second) names where they
+  // are, and they glide there over 100 ms. Nothing spawns, thinks or falls here.
+
+  /** A snapshot: mobs [[id, type, x, y, z, yaw, hurt]], items [[uid, itemId, x, y, z]]. */
+  applySnapshot(mobs, items) {
+    const byId = new Map(this.mobs.map((m) => [m.id, m]));
+    const keep = [];
+    for (const [id, type, x, y, z, yaw, hurt] of mobs) {
+      if (!MOB_TYPES[type]) continue;
+      let m = byId.get(id);
+      if (!m) { m = new Mob(this.world, type, x, y, z); m.id = id; m.yaw = yaw; }
+      m.goal = [x, y, z];
+      m.goalYaw = yaw;
+      if (hurt && m.hurtTime <= 0) m.hurtTime = 0.35;
+      keep.push(m);
+    }
+    this.mobs = keep;
+    const byUid = new Map(this.items.map((it) => [it.uid, it]));
+    this.items = items.map(([uid, id, x, y, z]) => {
+      let it = byUid.get(uid);
+      if (!it) {
+        const body = new Body(this.world, 0.125, 0.25);
+        body.pos = [x, y, z];
+        it = { uid, id, count: 1, body, age: 0, spin: Math.random() * 6 };
+      }
+      it.goal = [x, y, z];
+      return it;
+    });
+  }
+
+  updateMirror(dt) {
+    const k = Math.min(1, dt / 0.1);
+    for (const m of this.mobs) {
+      const before = [...m.pos];
+      for (let a = 0; a < 3; a++) m.pos[a] += (m.goal[a] - m.pos[a]) * k;
+      m.walk += Math.hypot(m.pos[0] - before[0], m.pos[2] - before[2]) * 3.2;
+      let diff = m.goalYaw - m.yaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      m.yaw += diff * k;
+      m.hurtTime = Math.max(0, m.hurtTime - dt);
+    }
+    for (const it of this.items) {
+      it.age += dt;
+      for (let a = 0; a < 3; a++) it.body.pos[a] += (it.goal[a] - it.body.pos[a]) * k;
+    }
+    this.updateParticles(dt);
+  }
+
+  updateParticles(dt) {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const q = this.particles[i];
       q.life -= dt;

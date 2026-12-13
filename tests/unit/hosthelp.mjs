@@ -10,7 +10,8 @@ export const VERSION = '2.6.0-test';
 export function pair() {
   const ends = [0, 1].map(() => ({ cbs: [], closeCbs: [], closed: false }));
   const make = (me, other) => ({
-    send(data) { if (me.closed) return; queueMicrotask(() => { if (!other.closed) other.cbs.forEach((cb) => cb(data)); }); },
+    // What was sent before a close still arrives, as on a real socket.
+    send(data) { if (me.closed) return; queueMicrotask(() => other.cbs.forEach((cb) => cb(data))); },
     onMessage(cb) { me.cbs.push(cb); },
     onClose(cb) { me.closeCbs.push(cb); },
     close() {

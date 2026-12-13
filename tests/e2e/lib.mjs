@@ -59,6 +59,43 @@ export async function startGame({ query = '?seed=e2e', host = null, viewport = {
   } catch (e) { await close(); throw e; }
 }
 
+/**
+ * Several games in one browser, each in its own context (its own storage, so its own identity),
+ * opened at base + each query, and ready. Returns { pages: [{ page, errors }], base, close }.
+ */
+export async function startPages(queries, { viewport = { width: 960, height: 600 } } = {}) {
+  const { chromium } = require('playwright');
+  const server = await serve(null);
+  const base = `http://127.0.0.1:${server.address().port}/`;
+  const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
+  const close = async () => { await browser.close(); server.close(); };
+  try {
+    const pages = [];
+    for (const q of queries) {
+      const page = await (await browser.newContext({ viewport })).newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+      await page.goto(base + q);
+      pages.push({ page, errors });
+    }
+    for (const { page } of pages) await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
+    return { pages, base, close };
+  } catch (e) { await close(); throw e; }
+}
+
+/**
+ * A Blockhaven server in this process on a new world folder (src/server/main.mjs). Returns the
+ * running server ({ port, host, stop }) with its folder, its url and invite(name).
+ */
+export async function startServer({ seed = 5, gen = { type: 'flat' }, view = 4 } = {}) {
+  const os = await import('node:os');
+  const { start } = await import('../../src/server/main.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-e2e-server-'));
+  const server = await start({ world: dir, port: 0, seed, gen, view, onLog: () => {} });
+  return { ...server, dir, url: `ws://127.0.0.1:${server.port}`, invite: (name) => server.host.makeInvite({ name }) };
+}
+
 let pass = 0, fail = 0;
 const failed = [];
 export function check(name, ok, info = '') {

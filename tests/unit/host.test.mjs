@@ -212,3 +212,23 @@ test('an action the network may not send, or one that is not an action, changes 
   assert.equal(h.engine.difficulty, 'normal');
   assert.ok(h.engine.players.has(a.you), 'still playing');
 });
+
+test('a step into a block the game did not know of yet is refused', async () => {
+  const h = await setup();
+  const a = await join(h, 'Ada');
+  const body = h.engine.players.get(a.you).body;
+  const start = [...body.pos];
+  const bx = Math.floor(start[0]) + 1, by = Math.floor(start[1]), bz = Math.floor(start[2]);
+  h.engine.world.setBlock(bx, by, bz, B.STONE);
+  send(a, { t: 'move', dt: 0.1, pos: [bx + 0.5, start[1], start[2]], vel: [4, 0, 0] });
+  await settle();
+  assert.deepEqual(body.pos, start);
+  assert.deepEqual(a.last('pos').pos, start);
+  // A player already stuck in a block (sand fell on them) can still move out.
+  h.engine.world.setBlock(bx, by, bz, B.AIR);
+  h.engine.world.setBlock(Math.floor(start[0]), by, bz, B.SAND);
+  const n = a.of('pos').length;
+  send(a, { t: 'move', dt: 0.1, pos: [start[0], start[1] + 0.3, start[2]], vel: [0, 3, 0] });
+  await settle();
+  assert.equal(a.of('pos').length, n, 'not refused');
+});

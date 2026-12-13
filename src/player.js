@@ -101,7 +101,7 @@ export class Player extends Body {
       this.vel[2] += knock[2] * 6;
       this.vel[1] = Math.max(this.vel[1], 4.5);
     }
-    if (dealt > 0 && this.onHurt) this.onHurt(dealt);
+    if (dealt > 0 && this.onHurt) this.onHurt(dealt, knock);
     if (this.health <= 0) {
       this.dead = true;
       if (this.onDeath) this.onDeath();

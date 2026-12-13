@@ -7,7 +7,9 @@ import { loadMods, MOD_API_VERSION } from './modding.js';
 const host = window.blockhavenHost || null;
 const mods = host && !host.safeMode ? host.mods || [] : [];
 // ?seed=… (for testing) goes straight into a world for that seed.
-const skipTitle = new URLSearchParams(location.search).has('seed');
+// ?invite=… or ?join=… goes straight onto a server.
+const query = new URLSearchParams(location.search);
+const skipTitle = query.has('seed') || query.has('invite') || query.has('join');
 
 if (mods.length) {
   if (!skipTitle) {

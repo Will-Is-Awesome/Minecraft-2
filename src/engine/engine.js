@@ -207,7 +207,8 @@ export class Engine {
   /** What the engine hears from a player's body: hurt, armor breaking, death. */
   hookBody(ps) {
     const body = ps.body;
-    body.onHurt = () => this.send(ps.id, EV.HURT);
+    // knock: the push the hit gave, for a game whose body moves itself (on a server).
+    body.onHurt = (dealt, knock) => this.send(ps.id, EV.HURT, knock ? { knock: [...knock] } : {});
     body.onArmorBreak = (stacks) => {
       for (const s of stacks) this.send(ps.id, EV.TOAST, { text: `Your ${itemDef(s.id).name} broke!` });
       this.send(ps.id, EV.SOUND, { name: 'break', opts: { mat: 'stone' } });

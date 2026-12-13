@@ -112,7 +112,7 @@ export class Host {
   // ---------- Joining ----------
   /** A new connection ({ send, onMessage, close, onClose }). Runs the handshake and the hello. */
   connect(raw) {
-    const session = { id: null, name: null, conn: null, key: null, sent: new Set(), doneAt: null, fields: {}, ach: null, posRef: null, entsShown: false, since: 0, count: 0 };
+    const session = { id: null, name: null, conn: null, key: null, sent: new Set(), doneAt: null, fields: {}, ach: null, posRef: null, entsShown: false, since: 0, count: 0, acts: 0, screenActed: false };
     if (this.stopping || this.pending.size >= MAX_PENDING) { try { raw.close(); } catch { /* gone */ } return session; }
     this.pending.add(session);
     this.admit(raw, session)
@@ -220,7 +220,7 @@ export class Host {
     if (now - session.since >= 1000) { session.since = now; session.count = 0; }
     if (++session.count > MAX_MESSAGES_PER_SECOND) { this.log(`${session.name} sent too much`); this.leave(session, 'kicked'); return; }
     if (!m || typeof m !== 'object') return;
-    if (m.m === 'act') this.act(session, m.a);
+    if (m.m === 'act') { session.acts++; this.act(session, m.a); }
     else if (m.m === 'bye') session.conn.end();
   }
 
@@ -228,6 +228,7 @@ export class Host {
     if (!a || typeof a !== 'object' || !NET_ACTIONS.has(a.t)) return;
     const ps = this.engine.players.get(session.id);
     if (!ps) return;
+    if (a.t.startsWith('screen.')) session.screenActed = true;
     if (a.t === 'move') {
       if (!finite3(a.pos) || (a.vel !== undefined && !finite3(a.vel))) return;
       // The step is measured from where the server has the player, and only Creative flies.
@@ -236,8 +237,18 @@ export class Host {
       if (ps.mode !== 'creative') a.fly = false;
       for (const k of ['yaw', 'pitch', 'dt', 'moved', 'landedFall']) if (a[k] !== undefined && !Number.isFinite(a[k])) delete a[k];
     }
+    const before = a.t === 'move' ? [...ps.body.pos] : null;
+    const stuck = before ? ps.body.collides() : false;
     let r;
     try { r = this.engine.act(session.id, a); } catch (err) { this.log(`${session.name}: ${a.t} failed: ${err.message}`); return; }
+    // A step into a solid block (one another player just put there, before this game heard of it)
+    // is refused, unless the player was already inside one (sand fell on them).
+    if (a.t === 'move' && !(r && r.pos) && !stuck && ps.body.collides()) {
+      for (let i = 0; i < 3; i++) ps.body.pos[i] = before[i];
+      ps.body.vel = [0, 0, 0];
+      ps.lastPos = [...before];
+      r = { pos: before };
+    }
     if (a.t === 'move' && r && r.pos) {
       session.posRef = ps.body.pos;
       session.conn.send({ m: 'pos', pos: [...ps.body.pos], vel: [0, 0, 0] });
@@ -309,7 +320,11 @@ export class Host {
     s.conn.send({ m: 'ents', t: r2(this.ticks * 0.05), mobs, items, players });
   }
 
-  /** The player's own state, only the fields that changed (all of them with `all`). */
+  /**
+   * The player's own state, only the fields that changed (all of them with `all`), with `ack`: the
+   * act messages handled so far. After a screen action the screen goes out even if unchanged, so
+   * the game learns the answer to it.
+   */
   sendSelf(s, ps, all = false) {
     if (all || this.ticks % 20 === 0) s.ach = ps.tracker.serialize();
     const state = { ...stateOf(ps), achievements: s.ach };
@@ -317,12 +332,13 @@ export class Host {
     let any = false;
     for (const [k, v] of Object.entries(state)) {
       const json = JSON.stringify(v);
-      if (!all && s.fields[k] === json) continue;
+      if (!all && s.fields[k] === json && !(k === 'screen' && s.screenActed)) continue;
       s.fields[k] = json;
       out[k] = v;
       any = true;
     }
-    if (any) s.conn.send({ m: 'self', ...out });
+    s.screenActed = false;
+    if (any) s.conn.send({ m: 'self', ...out, ack: s.acts });
   }
 
   // ---------- The simulation ----------
