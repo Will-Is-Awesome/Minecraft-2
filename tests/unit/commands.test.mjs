@@ -79,7 +79,7 @@ test('admin commands work for the host and are refused for others', async () => 
 
   say(host, '/kick Bea Two');
   await until(() => !h.host.sessions.has(b.you));
-  assert.ok(b.of('closing').length === 1);
+  await until(() => b.of('closing').length === 1 && /removed you/.test(b.last('closing').reason));
   await wait(a, /^Bea Two was removed/);
 
   let saved = 0;
