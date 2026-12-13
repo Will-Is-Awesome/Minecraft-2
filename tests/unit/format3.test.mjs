@@ -36,9 +36,10 @@ test('split then join gives back the same save', () => {
   assert.deepStrictEqual(join(JSON.parse(JSON.stringify(parts))), save);
 });
 
-test('serializeParts writes only changed regions', () => {
+test('saveParts writes only changed regions', () => {
   const { e } = engineWithEdits();
-  const first = e.serializeParts();
+  let first;
+  e.saveParts((p) => { first = p; });
   assert.deepEqual(Object.keys(first.regions).sort(), ['0,0', '1,0']);
   assert.deepEqual(Object.keys(e.serializeParts().regions), [], 'nothing changed since');
   e.world.setBlock(4, 200, 4, B.STONE);
@@ -74,4 +75,15 @@ test('two players load and save separately', () => {
   const sam2 = e2.loadPlayer('sam', parts.players.sam);
   assert.deepEqual(sam2.inv.slots[0], { id: B.COBBLE, count: 9 });
   assert.deepEqual(sam2.body.pos, [5.5, 201, 5.5]);
+});
+
+test('a save that fails writes the same regions again next time', () => {
+  const { e } = engineWithEdits();
+  assert.throws(() => e.saveParts(() => { throw new Error('EBUSY'); }), /EBUSY/);
+  let next;
+  e.saveParts((p) => { next = p; });
+  assert.deepEqual(Object.keys(next.regions).sort(), ['0,0', '1,0'], 'nothing lost after the failure');
+  let after;
+  e.saveParts((p) => { after = p; });
+  assert.deepEqual(Object.keys(after.regions), [], 'and cleared once written');
 });

@@ -174,7 +174,7 @@ function writeSave() {
   // synchronous IPC), so a save that returned is on disk.
   let saved = false;
   try {
-    if (worlds.savesToFolders) worlds.writeParts(worldId, engine.serializeParts());
+    if (worlds.savesToFolders) engine.saveParts((parts) => worlds.writeParts(worldId, parts));
     else worlds.writeSave(worldId, engine.serialize());
     saved = true;
     worlds.updateWorld(worldId, { mode: player.mode, difficulty: engine.difficulty, lastPlayed: Date.now() });
@@ -616,6 +616,14 @@ if (remote) {
     if (stoppingHost) return; // the host stopped their own server: the world reopens
     if (ui.screen) ui.closeScreen();
     state = 'closed';
+    // The host's own game lost its server (a drop, or the server ended): the server stops too, so
+    // friends don't play on without their host and the world has one writer when it reopens.
+    if (hostingWorld) {
+      stoppingHost = true;
+      window.blockhavenHost.hosting.stop().catch(() => {});
+      showClosed('Stopped inviting', 'Your game lost its connection to your world\'s server, so the server stopped. Your world is saved; open it again from Singleplayer.');
+      return;
+    }
     showClosed(remote.serverClosed ? 'The server closed' : 'Disconnected', reason);
   };
 }

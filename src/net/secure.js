@@ -19,6 +19,9 @@ const LABEL_SERVER = utf8.encode('blockhaven handshake 1 server');
 const LABEL_CLIENT = utf8.encode('blockhaven handshake 1 client');
 const HANDSHAKE_TIMEOUT = 10000;
 const MAX_FRAME = (1 << 20) + 64;
+// What a server takes from a connection before the handshake is done and handed off: the two
+// handshake messages (under 2000 characters each), and the first few encrypted messages (hello).
+const BEFORE_HANDSHAKE = { frames: 6, bytes: 64 * 1024 };
 
 export function b64(bytes) {
   let s = '';
@@ -81,13 +84,25 @@ function asText(d) {
 }
 
 // Takes every message from a connection: during the handshake one at a time with next(), after it
-// all of them through the function given to handOff().
-function inbox(conn) {
+// all of them through the function given to handOff(). With `limit` (the server's side, where
+// anyone can connect), more than limit.frames messages or limit.bytes in all before handOff()
+// close the connection: a stranger can't make the server hold what they send before proving anything.
+function inbox(conn, limit = null) {
   const queue = [], waiters = [];
-  let sink = null, closed = false, onClosed = null;
+  let sink = null, closed = false, onClosed = null, frames = 0, bytes = 0;
   conn.onMessage((d) => {
-    if (sink) sink(d);
-    else if (waiters.length) waiters.shift().resolve(d);
+    if (sink) { sink(d); return; }
+    if (closed) return;
+    if (limit) {
+      frames += 1;
+      bytes += typeof d === 'string' ? d.length : (d?.byteLength ?? 0);
+      if (frames > limit.frames || bytes > limit.bytes) {
+        try { conn.close(); } catch { /* already gone */ }
+        ended();
+        return;
+      }
+    }
+    if (waiters.length) waiters.shift().resolve(d);
     else queue.push(d);
   });
   const ended = () => {
@@ -241,7 +256,7 @@ export async function clientHandshake(conn, identity, expectFingerprint, { timeo
 // The server's side. verifyClient(publicKeyB64) may refuse a key (return false). Resolves to
 // { conn, clientKey }.
 export async function serverHandshake(conn, identity, verifyClient = null, { timeout = HANDSHAKE_TIMEOUT } = {}) {
-  const box = inbox(conn);
+  const box = inbox(conn, BEFORE_HANDSHAKE);
   try {
     const hello = await readJson(box, timeout);
     if (hello.hs !== 1) throw new Error('The handshake failed');

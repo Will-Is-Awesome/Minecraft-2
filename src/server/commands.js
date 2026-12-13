@@ -2,6 +2,7 @@
 // host and admins may use them; everyone else is told "Only admins can do that." Names are matched
 // without case, and may have spaces: the longest name the words start with wins.
 import { cleanName } from './host.js';
+import { HOST } from '../save/format3.js';
 
 export const HELP = [
   'Commands for admins:',
@@ -103,6 +104,8 @@ export function runCommand(host, by, text) {
       if (typeof p === 'string') return [p];
       const [s] = p;
       if (s.id === by.id) return ['You can\'t remove yourself.'];
+      // The host's own game ends their server if it leaves; nobody else decides that.
+      if (s.id === HOST) return ['You can\'t remove the host.'];
       host.kick(s, by.name);
       return [];
     }

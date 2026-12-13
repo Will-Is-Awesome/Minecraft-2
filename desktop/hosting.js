@@ -87,6 +87,9 @@ function createHosting({ fork, serverPath, gameVersion, onExit = () => {} }) {
     },
 
     get running() { return Boolean(run); },
+
+    /** True while a server runs on this world: then only that server writes its folder. */
+    serves(worldId) { return Boolean(run) && run.worldId === worldId; },
   };
 }
 

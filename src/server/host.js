@@ -27,6 +27,7 @@ const SIM_MAX = 6;               // the server keeps chunks this near a player l
 const FORGET_MARGIN = 6;         // a chunk this far past the view distance is no longer followed
 const HELLO_TIMEOUT = 10000;
 const MAX_PENDING = 32;
+const MAX_PENDING_FROM_ONE = 4; // unfinished connections from one address
 const MAX_MESSAGES_PER_SECOND = 400;
 const DAY_MS = 24 * 3600 * 1000;
 const CHAT_LINES = 8;            // chat lines a player may send in CHAT_WINDOW_MS
@@ -120,10 +121,14 @@ export class Host {
   }
 
   // ---------- Joining ----------
-  /** A new connection ({ send, onMessage, close, onClose }). Runs the handshake and the hello. */
-  connect(raw) {
-    const session = { id: null, name: null, conn: null, key: null, sent: new Set(), doneAt: null, fields: {}, ach: null, posRef: null, entsShown: false, since: 0, count: 0, acts: 0, screenActed: false };
-    if (this.stopping || this.pending.size >= MAX_PENDING) { try { raw.close(); } catch { /* gone */ } return session; }
+  /**
+   * A new connection ({ send, onMessage, close, onClose }) from address `from` (if known). Runs the
+   * handshake and the hello.
+   */
+  connect(raw, from = null) {
+    const session = { from, id: null, name: null, conn: null, key: null, sent: new Set(), doneAt: null, fields: {}, ach: null, posRef: null, entsShown: false, since: 0, count: 0, acts: 0, screenActed: false };
+    const fromHere = from == null ? 0 : [...this.pending].filter((p) => p.from === from).length;
+    if (this.stopping || this.pending.size >= MAX_PENDING || fromHere >= MAX_PENDING_FROM_ONE) { try { raw.close(); } catch { /* gone */ } return session; }
     this.pending.add(session);
     this.admit(raw, session)
       .catch((err) => { this.log(`A connection failed: ${err.message}`); try { raw.close(); } catch { /* gone */ } })
@@ -513,7 +518,7 @@ export class Host {
   /** Write the world (what changed), the players playing now and server.json. */
   save() {
     if (!this.folder) return;
-    writeFolder(this.folder, this.engine.serializeParts());
+    this.engine.saveParts((parts) => writeFolder(this.folder, parts));
     writeServerFile(this.folder, this.serverFile());
   }
 

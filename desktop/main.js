@@ -85,6 +85,8 @@ ipcMain.on('blockhaven:world-folder', (event, id) => {
 });
 const writeParts = (id, parts) => {
   if (!okId(id) || !parts || typeof parts !== 'object') return 'Bad world save';
+  // Two writers on one folder lose progress: while friends play on it, the server saves it.
+  if (hosting.serves(id)) return 'This world is open to friends; its server saves it.';
   try {
     writeFolder(worldDir(id), parts);
     return null;

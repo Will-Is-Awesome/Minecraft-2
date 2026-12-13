@@ -395,13 +395,15 @@ export class Engine {
 
   /**
    * Take a player out of the world (they left): an open screen closes and what the cursor and
-   * grids held goes back to the inventory (what does not fit drops at their feet). Returns their record.
+   * grids held goes back to the inventory as far as it fits. The rest stays in their record
+   * (cursor, grid, spill) and settle() gives it back when they return: nothing drops, since a
+   * player who left cannot pick it up. Returns their record.
    */
   removePlayer(id) {
     const ps = this.players.get(id);
     if (!ps) return null;
     ps.screen = null;
-    ps.returnAll((sid, count, dur) => this.dropAtFeet(ps, sid, count, dur));
+    ps.stow();
     const record = ps.serializeInto({});
     this.players.delete(id);
     this.bodies.splice(this.bodies.indexOf(ps.body), 1);
@@ -411,7 +413,8 @@ export class Engine {
   // ---------- Saving ----------
   /**
    * The world in parts (format 3): world info, every player's record ('host' for LOCAL), and the
-   * regions whose chunks' edits changed since the last call (every region with `all`).
+   * regions whose chunks' edits changed since the last save (every region with `all`). Changes
+   * nothing: saveParts marks them saved once written.
    */
   serializeParts({ all = false } = {}) {
     const world = {
@@ -427,12 +430,22 @@ export class Engine {
     for (const k of Object.keys(mods)) if (!changed || changed.has(k)) picked[k] = mods[k];
     // A chunk whose edits are all gone still rewrites its region (as an empty list).
     if (changed) for (const k of changed) if (!picked[k]) picked[k] = [];
-    this.world.editedSince = new Set();
     const regions = {};
     for (const k of Object.keys(picked)) (regions[regionOf(k)] ||= {})[k] = picked[k];
     // A changed region is written whole: add its unchanged chunks.
     if (changed) for (const k of Object.keys(mods)) { const r = regions[regionOf(k)]; if (r && !r[k]) r[k] = mods[k]; }
     return { world, players, regions };
+  }
+  /**
+   * Save in parts: write(parts) puts them on disk and throws if it cannot. Only once it returned
+   * do the regions it wrote count as saved; after a failure the next save writes them again.
+   */
+  saveParts(write, opts) {
+    const taken = [...this.world.editedSince];
+    const parts = this.serializeParts(opts);
+    write(parts);
+    for (const k of taken) this.world.editedSince.delete(k);
+    return parts;
   }
   /** The world as a format 2 save, with the LOCAL player's fields. */
   serialize() {

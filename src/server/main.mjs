@@ -71,10 +71,10 @@ export async function start({
   const wss = new WebSocketServer({ port, maxPayload: MAX_MESSAGE + 64 });
   await new Promise((resolve, reject) => { wss.once('listening', resolve); wss.once('error', reject); });
   actualPort = wss.address().port;
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     ws.alive = true;
     ws.on('pong', () => { ws.alive = true; });
-    host.connect(socketConn(ws));
+    host.connect(socketConn(ws), req?.socket?.remoteAddress || null);
   });
   // A player whose connection died without closing is let go after 30 seconds.
   const heartbeat = setInterval(() => {

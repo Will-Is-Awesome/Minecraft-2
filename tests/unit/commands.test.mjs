@@ -115,3 +115,13 @@ test('a player sending many lines at once is told to slow down', async () => {
   await wait(b, /^<Ada> line 7$/);
   assert.ok(!heard(b, /^<Ada> line 8$/));
 });
+
+test('an admin cannot remove the host', async () => {
+  const { h, host, a } = await three();
+  say(host, '/admin Ada');
+  await wait(a, /admin/i);
+  say(a, '/kick Hana');
+  await wait(a, /^You can't remove the host\.$/);
+  await ticks(h, 3);
+  assert.ok(h.engine.players.has(host.you), 'the host is still playing');
+});

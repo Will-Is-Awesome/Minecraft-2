@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { B } from '../../src/blocks.js';
-import { setup, join, ticks, until } from './hosthelp.mjs';
+import { setup, join, ticks, until, pair } from './hosthelp.mjs';
 import { makeIdentity } from '../../src/net/secure.js';
 import { readInvite } from '../../src/net/invite.js';
 
@@ -113,6 +113,27 @@ test('a player leaving with a chest open, a cursor stack and grid items gets the
   assert.ok(again.grid.isEmpty());
   assert.equal(again.screen, null);
   assert.deepEqual(h.engine.world.dataAt(x + 2, y + 1, z).slots[3], { id: B.GLASS, count: 2 }, 'the chest keeps its own');
+});
+
+test('a player leaving with a full inventory keeps the cursor and grid items (none drop)', async () => {
+  const h = await setup();
+  const a = await join(h, 'Ada');
+  const identity = a.identity, id = a.you;
+  const ps = h.engine.players.get(id);
+  ps.inv.slots.fill(null);
+  for (let i = 0; i < ps.inv.slots.length; i++) ps.inv.slots[i] = { id: B.COBBLE, count: 64 };
+  ps.cursor = { id: B.DIRT, count: 3 };
+  ps.grid.cells[0] = { id: B.PLANKS, count: 2 };
+  const before = h.engine.entities.items.length;
+  a.raw.close();
+  await until(() => !h.engine.players.has(id));
+  assert.equal(h.engine.entities.items.length, before, 'nothing dropped on the ground');
+  const back = await join(h, 'Ada', { identity, invite: false });
+  const again = h.engine.players.get(back.you);
+  const held = [again.cursor, ...again.grid.cells, ...again.inv.slots].filter(Boolean);
+  const count = (bid) => held.reduce((n, s) => n + (s.id === bid ? s.count : 0), 0);
+  assert.equal(count(B.DIRT), 3);
+  assert.equal(count(B.PLANKS), 2);
 });
 
 test('a far player does not hear a near player\'s block breaking', async () => {
@@ -292,4 +313,21 @@ test('an invite for a name gives that name', async () => {
   const a = await join(h, 'Samuel the Great', helloWith(secret));
   assert.equal(a.welcome?.name, 'Sam');
   assert.equal(h.host.server.players[a.you].name, 'Sam');
+});
+
+test('one address cannot hold many unfinished connections; others still get in', async () => {
+  const h = await setup();
+  const held = [];
+  for (let i = 0; i < 10; i++) {
+    const [c, s] = pair();
+    let closed = false;
+    c.onClose(() => { closed = true; });
+    h.host.connect(s, '203.0.113.9');
+    held.push(() => closed);
+  }
+  await settle();
+  const open = held.filter((closed) => !closed()).length;
+  assert.ok(open <= 4, `at most 4 left waiting from one address (${open})`);
+  const a = await join(h, 'Ada');
+  assert.ok(a.you, 'a friend from elsewhere still joins');
 });

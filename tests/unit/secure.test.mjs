@@ -141,3 +141,23 @@ test('protocol messages encode and decode; anything else is refused', () => {
   assert.equal(decode('"x"'.padEnd(MAX_MESSAGE + 10, ' ')), null);
   assert.throws(() => encode({ m: 'chat', text: 'x'.repeat(MAX_MESSAGE) }));
 });
+
+test('a flood before the handshake is cut off at once', async () => {
+  const server = await makeIdentity();
+  const [, s] = pair();
+  const hs = serverHandshake(s, server, null, { timeout: 60000 });
+  const failed = hs.then(() => false, () => true);
+  for (let i = 0; i < 50; i++) s.inject('x'.repeat(100));
+  assert.ok(s.closed, 'many frames close the connection');
+  assert.ok(await failed);
+});
+
+test('a large frame before the handshake is cut off at once', async () => {
+  const server = await makeIdentity();
+  const [, s] = pair();
+  const hs = serverHandshake(s, server, null, { timeout: 60000 });
+  const failed = hs.then(() => false, () => true);
+  s.inject('x'.repeat(100000));
+  assert.ok(s.closed, 'a 100 KB frame closes the connection');
+  assert.ok(await failed);
+});

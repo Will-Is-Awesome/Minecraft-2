@@ -83,6 +83,16 @@ try {
   check('the world kept the friend\'s change', kept);
   const told = await until(F, () => !document.getElementById('closed').hidden && /host stopped/.test(document.getElementById('closed-reason').textContent));
   check('the friend is told "The host stopped the server"', told);
+
+  // The host's own game loses its connection (a drop, not Stop inviting): the server stops with it,
+  // so nobody plays on a world without its host and the world is never written by two at once.
+  await page.click('#invite-friends');
+  const again = await until(page, () => window.game?.ready && window.game.remote && window.blockhavenHost.hosting.status().running, null, 120000);
+  check('Invite friends works a second time', again);
+  await page.evaluate(() => window.game.remote.conn.close());
+  const stopped = await until(page, () => !window.blockhavenHost.hosting.status().running && !document.getElementById('closed').hidden, null, 20000);
+  check('when the host\'s game drops, its server stops too', stopped,
+    JSON.stringify(await page.evaluate(() => window.blockhavenHost.hosting.status())));
   check('no page errors in the desktop app', errors.length === 0, JSON.stringify(errors).slice(0, 300));
 } finally {
   await closeFriend().catch(() => {});

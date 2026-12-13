@@ -273,6 +273,7 @@ export class RemoteEngine {
   observe() {}
   serialize() { return null; }
   serializeParts() { return null; }
+  saveParts() { return null; }
 
   // ---------- What the server says ----------
   receive(m) {
