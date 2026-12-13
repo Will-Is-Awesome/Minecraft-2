@@ -84,7 +84,14 @@ Design approved by the owner on 2026-12-12: `docs/superpowers/specs/2026-12-12-m
 Servers section). Built in steps, one plan each. Step 1, the engine split, is built and tested on branch
 `claude/project-thread-0kpgr7` (plan `docs/superpowers/plans/2026-12-12-multiplayer-1-engine-split.md`):
 the rules live in `src/engine/` and single-player plays through them, with nothing a player sees
-changed. Step 2 (network play) needs its own plan. New content moves to 2.7.
+changed. Step 2, network play, is built on the same branch (plan
+`docs/superpowers/plans/2026-12-13-multiplayer-2-network-play.md`): desktop worlds are folders (format
+3), a hosted world runs in its own Node process (`src/server/main.mjs`), games join with one-time
+invites over an encrypted WebSocket, with chat, a player list, names over heads, admin commands, the
+Multiplayer screen, the ways in (home wifi, Tailscale, the router via UPnP) and Invite friends in the
+pause menu. Online play needs the same game version and, until step 3, no mods. Step 3 is mod API
+2.0 (mods on both sides, mod data in the world folder); the launcher passing `--launcher-dir` (one
+identity key per launcher) and the Server app come in step 5. New content moves to 2.7.
 
 ## Parked
 

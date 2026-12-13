@@ -721,7 +721,9 @@ const T = await startGame({ query: '', title: true, init: `try { if (!sessionSto
   const page = T.page;
   const titleOrder = await page.evaluate(() => [...document.querySelectorAll('#t-main .title-buttons button')].map((b) => b.id));
   check('the title has Achievements between Singleplayer and Settings',
-    titleOrder.indexOf('t-achievements') === titleOrder.indexOf('t-single') + 1 && titleOrder.indexOf('t-open-settings') === titleOrder.indexOf('t-achievements') + 1, titleOrder.join());
+    // Multiplayer (2.6) sits beside Singleplayer.
+    titleOrder.indexOf('t-multi') === titleOrder.indexOf('t-single') + 1
+    && titleOrder.indexOf('t-achievements') === titleOrder.indexOf('t-multi') + 1 && titleOrder.indexOf('t-open-settings') === titleOrder.indexOf('t-achievements') + 1, titleOrder.join());
   const readT = () => page.evaluate(() => {
     const root = document.getElementById('t-ach-screen');
     const row = (id) => { const r = root.querySelector(`.ach-row[data-id="${id}"]`); return r && { cls: r.className, name: r.querySelector('.ach-name').firstChild.textContent, text: r.querySelector('.ach-text').textContent, tag: r.querySelector('.ach-tag')?.textContent || '' }; };

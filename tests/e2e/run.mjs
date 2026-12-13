@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const skip = new Set(['lib.mjs', 'run.mjs', 'mods.mjs']);
-const files = fs.readdirSync(dir).filter((f) => f.endsWith('.mjs') && !skip.has(f)).sort();
+// *.electron.mjs files drive the desktop app and are run by hand (under xvfb-run on Linux).
+const files = fs.readdirSync(dir).filter((f) => f.endsWith('.mjs') && !f.endsWith('.electron.mjs') && !skip.has(f)).sort();
 const failed = [];
 for (const f of files) {
   console.log(`== ${f}`);

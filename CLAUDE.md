@@ -18,6 +18,10 @@ npm start                     # the game in Electron
   checks; `MODS2_ONLY=brassworks,base` runs only those sections).
 - Lighting: `tests/unit/light.test.mjs` (how sky light spreads) and `tests/e2e/light.mjs` (held light, block
   sounds rendered offline).
+- Multiplayer: `tests/e2e/multiplayer.mjs` (three games in one browser on a server in the test
+  process) and, by hand, `xvfb-run -a node tests/e2e/invite-friends.electron.mjs` (the desktop app's
+  Invite friends; `run.mjs` skips `*.electron.mjs`). Run a server by hand:
+  `node src/server/main.mjs --world <folder> [--port 47474] [--flat] [--no-upnp] [--no-announce]`.
 - `tests/e2e/modapi.mjs` covers the mod API up to 1.3 and `modapi14.mjs` what 1.4 added (test mods in
   `tests/mods/`). Unit tests for 1.4 are in `tests/unit/modding14.test.mjs`.
 
@@ -32,6 +36,9 @@ npm start                     # the game in Electron
 - Under a headless Linux container Electron needs `xvfb-run` and `--no-sandbox`.
 - Client code (`main.js`, `ui.js`, `src/client/`) must not write game state; send an engine action instead.
   `tests/unit/boundary.test.mjs` checks (a deliberate exception carries `// boundary: <why>`).
+- On a server the game's world is a mirror: it never ticks the rules (no fluids, growth, spawning or
+  item physics in the page). Everything arrives from the server; only the player's own walking is
+  done locally and checked by the server.
 - On the owner's Windows machine, e2e screenshots show the 3D view black (Chromium 159 with
   SwiftShader); checks that read pixels only mean something in a Linux cloud container.
 
@@ -42,6 +49,13 @@ npm start                     # the game in Electron
   `engine.act(playerId, action)` and `engine.tick(dt)`, and reports to each player as events
   (`events.js`). It uses no window and runs in Node. `main.js`, `ui.js` and `src/client/` are the
   player's game: they read state, send actions and play events.
+- `src/net/` (Node and page): the protocol, the encrypted channel and keys (`secure.js`), invites.
+  `src/server/` (Node only): `main.mjs` (the server process), `host.js` (players, what each is sent,
+  invites, `server.json`), `commands.js` (admin commands), `folder.js` (world folders), `ways.js`
+  (addresses, UPnP, wifi announcements). `src/client/`: `remote.js` (`RemoteEngine`, the engine's
+  surface over a connection), `players.js`, `chat.js`, `multiplayer.js` (the title's Multiplayer
+  screen), `invite-friends.js`. `src/save/format3.js`: a world as a folder. `desktop/hosting.js` runs
+  Invite friends' server in a utility process.
 - `src/modding.js`: the mod API (currently 1.4). A mod's `modApi` decides what it gets: one written
   before 1.4 sees exactly what game 2.5.0 gave it (`writtenBefore14`). Its public docs live in Minecraft-2-Modding-Support
   (`docs/api.md`); change both together, and add the feature to that repository's examples.
