@@ -17,6 +17,7 @@
 //   ev      { type, data }              an engine event for this player
 //   world   { time, weather, difficulty }
 //   joined  { id, name, admin } / left { id, name, why }
+//   player  { id, name, admin }         a player's name or admin mark changed
 //   chat    { from, text }              from null: a server message
 //   closing { reason }
 
@@ -27,7 +28,7 @@ export const MAX_CHAT = 256;
 
 export const TO_SERVER = ['hello', 'act', 'chat', 'bye'];
 export const TO_CLIENT = ['welcome', 'refuse', 'edits', 'block', 'ents', 'self', 'pos', 'ev', 'world',
-  'joined', 'left', 'chat', 'closing'];
+  'joined', 'left', 'player', 'chat', 'closing'];
 
 // Text of a message. Throws when it is too big to send.
 export function encode(msg) {

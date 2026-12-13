@@ -45,6 +45,21 @@ const MODELS = {
   ],
 };
 
+// Another player on a server: a tunic in their colour, darker trousers, bare arms and a brimmed cap
+// in their colour. `tint`: 'cloth' (their colour) or 'dark' (their colour, darker). `look`: turns
+// with where they look up or down. Their held item is drawn in the right hand (HAND).
+const FIGURE = [
+  { box: [-4, 0, -2, -0.5, 11, 2], t: { all: T.FIGURE_CLOTH }, tint: 'dark', pivot: [-2.25, 11, 0], swing: 1 },
+  { box: [0.5, 0, -2, 4, 11, 2], t: { all: T.FIGURE_CLOTH }, tint: 'dark', pivot: [2.25, 11, 0], swing: -1 },
+  { box: [-4.5, 11, -2.5, 4.5, 21, 2.5], t: { all: T.FIGURE_CLOTH }, tint: 'cloth' },
+  { box: [-7, 10, -1.5, -4.5, 21, 1.5], t: { all: T.FIGURE_SKIN }, pivot: [-5.75, 20, 0], swing: -0.8 },
+  { box: [4.5, 10, -1.5, 7, 21, 1.5], t: { all: T.FIGURE_SKIN }, pivot: [5.75, 20, 0], swing: 0.8, hand: true },
+  { box: [-3.5, 21, -3.5, 3.5, 28, 3.5], t: { front: T.FIGURE_FACE, all: T.FIGURE_SKIN }, pivot: [0, 21, 0], look: true },
+  { box: [-4, 27, -4, 4, 29.5, 4], t: { all: T.FIGURE_CLOTH }, tint: 'cloth', pivot: [0, 21, 0], look: true },
+  { box: [-4, 27, -6.5, 4, 27.75, -4], t: { all: T.FIGURE_CLOTH }, tint: 'dark', pivot: [0, 21, 0], look: true },
+];
+const HAND = [5.75, 10.5, -1.5]; // where the held item sits, in the right arm
+
 export const MOB_TYPES = {
   buck: { name: 'Bramblebuck', half: 0.45, height: 1.4, health: 10, speed: 2.2, hostile: false, model: 'buck' },
   hollow: { name: 'Hollow', half: 0.3, height: 1.95, health: 20, speed: 3.0, hostile: true, model: 'hollow' },
@@ -88,6 +103,7 @@ export class EntityManager {
     this.audio = audio;
     this.mobs = [];
     this.items = [];
+    this.figures = []; // other players on a server (src/client/players.js fills it)
     this.particles = [];
     this.spawnTimer = 0;
     this.onPickup = null;   // (body, id, count, dur) -> leftover: the player whose body touched the item
@@ -403,6 +419,35 @@ export class EntityManager {
   }
 
   // ---------- Geometry (world vertex format) ----------
+  /** A model part's transform: local 1/16 units, turned by `ang` about its pivot, to the world. */
+  partXf(pos, cy, sy, pivot, ang) {
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    return (lp) => {
+      let [x, y, z] = lp;
+      if (pivot) {
+        const py = pivot[1], pz = pivot[2];
+        const yy = y - py, zz = z - pz;
+        y = py + yy * ca - zz * sa;
+        z = pz + yy * sa + zz * ca;
+      }
+      x *= U; y *= U; z *= U;
+      return [pos[0] + x * cy + z * sy, pos[1] + y, pos[2] - x * sy + z * cy];
+    };
+  }
+
+  /** What a figure holds, in its hand: a small cube for a block, else its sprite edge-on. */
+  heldBox(id, xf, box, sk, bl) {
+    const [hx, hy, hz] = HAND;
+    if (isBlockId(id) && BLOCKS[id].shape === 'cube') {
+      const d = BLOCKS[id];
+      box([hx - 2, hy - 2, hz - 4], [hx + 2, hy + 2, hz], { top: d.top, bottom: d.bottom, side: d.side, front: d.front }, xf, sk, bl, 0, false, itemTint(id));
+    } else {
+      const tile = isBlockId(id) ? BLOCKS[id].icon ?? BLOCKS[id].side : ITEMS[id]?.tile;
+      if (tile === undefined) return;
+      box([hx - 0.25, hy - 2, hz - 7], [hx + 0.25, hy + 6, hz + 1], { all: tile }, xf, sk, bl, 0, false, itemTint(id));
+    }
+  }
+
   buildMesh(camYaw) {
     const out = [];
     const v = (x, y, z, u, vv, s, sk, bl, an, t = WHITE) => out.push(x, y, z, u, vv, s, sk, bl, an, t[0], t[1], t[2]);
@@ -451,6 +496,22 @@ export class EntityManager {
           return [m.pos[0] + x * cy + z * sy, m.pos[1] + y, m.pos[2] - x * sy + z * cy];
         };
         box([x0, y0, z0], [x1, y1, z1], part.t, xf, sk, bl, anim, part.glowFront);
+      }
+    }
+
+    // Other players (on a server).
+    for (const f of this.figures) {
+      const [sk, bl] = lightAt(f.pos[0], f.pos[1] + 1, f.pos[2]);
+      const cy = Math.cos(f.yaw), sy = Math.sin(f.yaw);
+      const swingAmt = Math.min(1, (f.speed || 0) / 3);
+      const cloth = f.color.map((c) => c * 1.15), dark = f.color.map((c) => c * 0.5);
+      const tints = { cloth: [cloth, cloth], dark: [dark, dark] };
+      for (const part of FIGURE) {
+        const [x0, y0, z0, x1, y1, z1] = part.box;
+        const ang = part.look ? Math.max(-1.2, Math.min(1.2, f.pitch)) : Math.sin(f.walk) * 0.7 * swingAmt * (part.swing || 0);
+        const xf = this.partXf(f.pos, cy, sy, part.pivot, ang);
+        box([x0, y0, z0], [x1, y1, z1], part.t, xf, sk, bl, 0, false, part.tint ? tints[part.tint] : null);
+        if (part.hand && f.held) this.heldBox(f.held, xf, box, sk, bl);
       }
     }
 

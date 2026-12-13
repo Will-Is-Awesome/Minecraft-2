@@ -2528,6 +2528,31 @@ export function buildAtlas() {
     }
   });
 
+  // Other players' figures (multiplayer). Drawn last, so the random stream of every tile above
+  // stays as it was. Cloth is a light woven grey the game tints with each player's colour.
+  tile(T.FIGURE_CLOTH, (s) => {
+    each((x, y, px, py) => {
+      const weave = ((x + y) % 4 < 2 ? 0.04 : -0.04) + (y % 2 ? 0.02 : -0.02);
+      const v = 0.78 + (fbm(px, py, 4, 2, s) - 0.5) * 0.12 + weave + (rnd() - 0.5) * 0.05;
+      set(x, y, grain([232 * v, 232 * v, 232 * v], 3));
+    });
+    for (let x = 0; x < N; x++) { scale(x, 0, 0.82); scale(x, N - 1, 0.86); }
+  });
+  const skin = (s) => each((x, y, px, py) => set(x, y, grain(mix3([206, 158, 118], [186, 136, 98], fbm(px, py, 3, 2, s) * 0.6 + rnd() * 0.15), 3)));
+  tile(T.FIGURE_SKIN, (s) => skin(s));
+  tile(T.FIGURE_FACE, (s) => {
+    skin(s);
+    // Round eyes with a light catch, soft cheeks and a small smile.
+    for (const ex of [9, 21]) {
+      for (let y = 12; y < 18; y++) for (let x = ex - 3; x < ex + 3; x++) {
+        if (Math.hypot(x + 0.5 - ex, y + 0.5 - 15) < 2.8) set(x, y, [44, 34, 40]);
+      }
+      set(ex - 1, 13, [236, 232, 226]);
+      for (let x = ex - 3; x < ex + 3; x++) tint(x, 20, [214, 120, 104], 0.35);
+    }
+    for (let x = 12; x < 20; x++) set(x, 23 + (x === 12 || x === 19 ? -1 : 0), [116, 62, 58]);
+  });
+
   // Tiles supplied by mods: 32x32 RGBA pixel arrays keyed by tile index.
   for (const [i, px] of EXTRA_TILES) {
     const tx = tileX(i), ty = tileY(i);

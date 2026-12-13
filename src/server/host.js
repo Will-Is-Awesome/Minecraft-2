@@ -10,7 +10,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { serverHandshake, fingerprintOf, unb64 } from '../net/secure.js';
 import { makeInvite } from '../net/invite.js';
-import { PORT } from '../net/protocol.js';
+import { PORT, MAX_CHAT } from '../net/protocol.js';
+import { achievementById } from '../achievements.js';
+import { runCommand } from './commands.js';
 import { EV } from '../engine/events.js';
 import { LIT } from '../world.js';
 import { HOST } from '../save/format3.js';
@@ -27,6 +29,14 @@ const HELLO_TIMEOUT = 10000;
 const MAX_PENDING = 32;
 const MAX_MESSAGES_PER_SECOND = 400;
 const DAY_MS = 24 * 3600 * 1000;
+const CHAT_LINES = 8;            // chat lines a player may send in CHAT_WINDOW_MS
+const CHAT_WINDOW_MS = 4000;
+
+// How a death is told to everyone: "<name> <words>".
+const DEATH_WORDS = {
+  fall: 'fell too far', lava: 'burned in lava', mob: 'was struck down by a Hollow', cactus: 'was pricked by a cactus',
+  drown: 'drowned', starve: 'starved', void: 'fell out of the world',
+};
 
 // What a player's game may ask of the engine. Game mode and difficulty are admin commands.
 const NET_ACTIONS = new Set(['select', 'dig', 'break', 'place', 'attack', 'use', 'bucket', 'eatStart', 'eat',
@@ -190,7 +200,7 @@ export class Host {
     for (const s of this.sessions.values()) if (s !== session) s.conn.send(joined);
     session.handle = (m) => this.message(session, m);
     session.conn.onClose(() => this.leave(session, 'left'));
-    this.log(`${rec.name} joined`);
+    this.say(`${rec.name} joined`);
   }
 
   /** A player stopped playing: their record is kept (and written), everyone else is told. */
@@ -209,9 +219,9 @@ export class Host {
     if (!this.stopping) {
       const left = { m: 'left', id: session.id, name: session.name, why };
       for (const s of this.sessions.values()) s.conn.send(left);
-    }
+      this.say(why === 'kicked' ? `${session.name} was removed${session.kickedBy ? ` by ${session.kickedBy}` : ''}` : `${session.name} left`);
+    } else this.log(`${session.name} left`);
     if (close) session.conn.close();
-    this.log(`${session.name} left`);
   }
 
   // ---------- Messages ----------
@@ -221,7 +231,80 @@ export class Host {
     if (++session.count > MAX_MESSAGES_PER_SECOND) { this.log(`${session.name} sent too much`); this.leave(session, 'kicked'); return; }
     if (!m || typeof m !== 'object') return;
     if (m.m === 'act') { session.acts++; this.act(session, m.a); }
+    else if (m.m === 'chat') this.chat(session, m.text);
     else if (m.m === 'bye') session.conn.end();
+  }
+
+  // ---------- Chat and commands ----------
+  /** A line a player typed: a command when it starts with '/', else said to everyone. */
+  chat(session, text) {
+    if (typeof text !== 'string') return;
+    const line = text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, MAX_CHAT);
+    if (!line) return;
+    if (line.startsWith('/')) {
+      this.log(`${session.name}: ${line}`);
+      const by = { id: session.id, name: session.name, admin: this.isAdmin(session.id) };
+      for (const l of runCommand(this, by, line)) this.tell(session, l);
+      return;
+    }
+    // Lines said to everyone are limited, so one player can't flood the others' screens.
+    const now = this.clock();
+    session.chatTimes = (session.chatTimes || []).filter((t) => now - t < CHAT_WINDOW_MS);
+    if (session.chatTimes.length >= CHAT_LINES) { this.tell(session, 'Slow down: you are sending too many lines.'); return; }
+    session.chatTimes.push(now);
+    this.log(`<${session.name}> ${line}`);
+    const msg = { m: 'chat', from: session.name, text: line };
+    for (const s of this.sessions.values()) s.conn.send(msg);
+  }
+
+  /** A command typed at the server itself (the Server app's console): its answer lines. */
+  command(text) {
+    return runCommand(this, { id: null, name: 'The server', admin: true }, text.startsWith('/') ? text : `/${text}`);
+  }
+
+  isAdmin(id) { return id === HOST || Boolean(this.server.players[id]?.admin); }
+
+  /** A server message to everyone (and the log). */
+  say(text) {
+    this.log(text);
+    const msg = { m: 'chat', from: null, text };
+    for (const s of this.sessions.values()) s.conn.send(msg);
+  }
+
+  /** A server message to one player. */
+  tell(session, text) { session.conn.send({ m: 'chat', from: null, text }); }
+
+  /** A player's name or admin mark changed: everyone playing hears it. */
+  playerChanged(id) {
+    const rec = this.server.players[id];
+    if (!rec) return;
+    const msg = { m: 'player', id, name: rec.name, admin: this.isAdmin(id) };
+    for (const s of this.sessions.values()) s.conn.send(msg);
+  }
+
+  /** Time, weather and difficulty to everyone now (they go out every second anyway). */
+  sendWorld() {
+    const e = this.engine;
+    const w = { m: 'world', time: e.time, weather: e.weather.serialize(), difficulty: e.difficulty };
+    for (const s of this.sessions.values()) s.conn.send(w);
+  }
+
+  /** Put a player at pos (their game is told on the next tick). */
+  teleport(id, pos) {
+    const ps = this.engine.players.get(id);
+    if (!ps) return;
+    ps.body.pos = [...pos];
+    ps.body.vel = [0, 0, 0];
+    ps.body.fallDist = 0;
+    ps.lastPos = [...pos];
+  }
+
+  /** Remove a player until they join again (`by`: who did it, for the messages). */
+  kick(session, by) {
+    session.kickedBy = by;
+    session.conn.send({ m: 'closing', reason: `${by} removed you from the server.` });
+    this.leave(session, 'kicked', false);
+    session.conn.end();
   }
 
   act(session, a) {
@@ -261,6 +344,8 @@ export class Host {
     const s = this.sessions.get(id);
     if (!s) return;
     if (type === EV.INVENTORY) return; // their state goes out as `self`
+    if (type === EV.DEATH) this.say(`${s.name} ${DEATH_WORDS[data?.cause] || 'died'}`);
+    if (type === EV.ACHIEVEMENT) this.say(`${s.name} earned ${achievementById(data?.id)?.name || data?.id}`);
     const at = type === EV.PARTICLES ? [data.x + 0.5, data.y + 0.5, data.z + 0.5] : type === EV.SOUND ? data.opts?.pos : null;
     if (at) {
       const p = this.engine.players.get(id)?.body.pos;
@@ -357,9 +442,7 @@ export class Host {
       if (this.ticks % 2 === 0) this.sendSelf(s, ps);
     }
     if (this.ticks % 20 === 0) {
-      const e = this.engine;
-      const w = { m: 'world', time: e.time, weather: e.weather.serialize(), difficulty: e.difficulty };
-      for (const s of this.sessions.values()) s.conn.send(w);
+      this.sendWorld();
       this.unloadChunks();
     }
   }

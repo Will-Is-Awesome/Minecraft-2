@@ -35,6 +35,8 @@ import { EAT_SECONDS } from './engine/use-rules.js';
 import { RemoteEngine } from './client/remote.js';
 import { loadIdentity, gameVersion } from './client/identity.js';
 import { readInvite } from './net/invite.js';
+import { OtherPlayers } from './client/players.js';
+import { Chat, renderPlayerList } from './client/chat.js';
 
 const REACH = 5;
 
@@ -98,7 +100,7 @@ if (joinInvite || params.has('join')) {
     remote = await RemoteEngine.connect({
       url: params.get('join'), invite: joinInvite, identity: await loadIdentity(), version: await gameVersion(),
       mods: loadedMods.filter((m) => m.ok).map((m) => m.id), name: params.get('name') || 'Player',
-      localToken: params.get('token'), sink: (id, type, data) => onEngineEvent(type, data),
+      localToken: params.get('token'), fingerprint: params.get('fp'), sink: (id, type, data) => onEngineEvent(type, data),
     });
   } catch (err) {
     showClosed('Could not join', err.message);
@@ -587,7 +589,7 @@ $('respawn').addEventListener('click', () => {
 });
 
 // ---------- State / pointer lock ----------
-let state = 'menu'; // menu | playing | inventory | dead
+let state = 'menu'; // menu | playing | inventory | dead | chat (on a server) | closed
 let ready = false;
 const menu = $('menu');
 menu.hidden = false; // hidden behind the title screen until a world is opened
@@ -610,6 +612,41 @@ if (remote) {
     state = 'closed';
     showClosed(remote.serverClosed ? 'The server closed' : 'Disconnected', reason);
   };
+}
+
+// On a server: other players, chat (its key opens it) and the player list (its key, held).
+const others = remote ? new OtherPlayers({ remote, world, entities, audio, labels: $('name-labels') }) : null;
+const chat = remote ? new Chat({ root: $('chat'), send: (text) => remote.chat(text) }) : null;
+if (remote) {
+  $('chat').hidden = false;
+  remote.onChat = (from, text) => chat.add(from, text);
+  // Back to play; the pause menu shows only if the pointer can't be locked without a click.
+  chat.onClose = () => {
+    if (state !== 'chat') return;
+    state = 'menu';
+    $('play').textContent = 'Resume';
+    audio.init();
+    const p = canvas.requestPointerLock?.();
+    const fail = () => { if (state === 'menu' && document.pointerLockElement !== canvas) menu.hidden = false; };
+    if (p && p.catch) p.catch(fail); else setTimeout(fail, 300);
+  };
+}
+function openChat() {
+  state = 'chat';
+  keys.clear();
+  mouse.left = mouse.right = false;
+  showPlayerList(false);
+  document.exitPointerLock();
+  chat.open();
+}
+function showPlayerList(on) {
+  const el = $('player-list');
+  if (on) {
+    const mine = { name: remote.name, admin: remote.roster.get(remote.you)?.admin };
+    const rest = [...remote.roster.values()].filter((p) => p.id !== remote.you).sort((a, b) => a.name.localeCompare(b.name));
+    renderPlayerList(el, [mine, ...rest]);
+  }
+  el.hidden = !on;
 }
 $('save-quit').addEventListener('click', () => {
   if (remote) { remote.close(); streaming = false; pool.dispose(); location.href = location.pathname; return; }
@@ -687,6 +724,8 @@ window.addEventListener('keydown', (e) => {
   if (bound(e.code, 'fly') && !e.repeat && player.mode === 'creative') player.fly = !player.fly;
   if (bound(e.code, 'debug')) { showDebug = !showDebug; $('debug').hidden = !showDebug; }
   if (bound(e.code, 'hideHud') && !e.repeat) document.body.classList.toggle('hud-hidden');
+  if (remote && bound(e.code, 'playerList') && !e.repeat) showPlayerList(true);
+  if (remote && bound(e.code, 'chat') && !e.repeat) { e.preventDefault(); openChat(); return; }
   // Mods' keys (mod API 1.4), once per press.
   if (!e.repeat) for (const k of MOD_KEYS) if (settings.modKeys[k.id] && sameKey(e.code, settings.modKeys[k.id])) { e.preventDefault(); pressModKey(k); }
   if (e.code.startsWith('Digit')) {
@@ -735,8 +774,11 @@ ui.onAutoClose = () => {
   $('play').textContent = 'Resume';
   lock();
 };
-window.addEventListener('keyup', (e) => keys.delete(e.code));
-window.addEventListener('blur', () => keys.clear());
+window.addEventListener('keyup', (e) => {
+  keys.delete(e.code);
+  if (remote && bound(e.code, 'playerList')) showPlayerList(false);
+});
+window.addEventListener('blur', () => { keys.clear(); if (remote) showPlayerList(false); });
 
 document.addEventListener('mousemove', (e) => {
   if (state !== 'playing') return;
@@ -993,7 +1035,8 @@ function frame(now) {
   }
 
   const sk = skyState();
-  const simulating = ready && (state === 'playing' || state === 'inventory');
+  // On a server the world goes on behind the menu and the chat (the player stands still).
+  const simulating = ready && (state === 'playing' || state === 'inventory' || (remote && (state === 'menu' || state === 'chat')));
   let hit = null;
   if (simulating) {
     const pc = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
@@ -1059,9 +1102,15 @@ function frame(now) {
   const fovTarget = settings.fov + (settings.fovEffects ? (player.sprinting ? 8 : 0) + (player.fly && sprinting() ? 6 : 0) : 0);
   fovNow += (fovTarget - fovNow) * Math.min(1, dt * 10);
   const target = hit && hit.block ? hit.block.hit : null;
+  const proj = perspective(fovNow * Math.PI / 180, canvas.width / canvas.height, 0.05, 1200);
+  const view = viewMatrix(player.yaw, player.pitch, eye);
+  if (others) {
+    if (ready) others.update(dt, eye);
+    others.place(proj, view, innerWidth, innerHeight);
+    chat.update();
+  }
   renderer.render({
-    proj: perspective(fovNow * Math.PI / 180, canvas.width / canvas.height, 0.05, 1200),
-    view: viewMatrix(player.yaw, player.pitch, eye),
+    proj, view,
     eye, sky, fog, skyMul: sk.skyMul, time: elapsed,
     handLight: handLight(),
     chunks: world.chunks.values(),
@@ -1145,7 +1194,7 @@ if (!remote) connectGame({ engine, playerId: LOCAL, worldId, client: {
 
 // Exposed for debugging and automated smoke tests.
 window.game = {
-  engine, remote, world, player, inv, entities, weather, ui, settings, renderer, pool, chunkWork, audio,
+  engine, remote, others, chat, world, player, inv, entities, weather, ui, settings, renderer, pool, chunkWork, audio,
   get state() { return state; }, get ready() { return ready; },
   get difficulty() { return engine.difficulty; },
   // Whether the current right-click press is spent (a door, a bucket that acted, a mod): for tests.

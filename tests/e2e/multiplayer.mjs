@@ -1,8 +1,10 @@
 // Multiplayer (step 2): two games in one browser play on a server running in this process.
-import { startPages, startServer, check, summary } from './lib.mjs';
+import { startPages, startServer, check, summary, shot } from './lib.mjs';
 
 const server = await startServer();
 const q = (name) => `?join=${encodeURIComponent(server.url)}&invite=${encodeURIComponent(server.invite(name))}&name=${name}`;
+// The host's own game: a one-time local token and the server's fingerprint, no invite.
+const qHost = (name) => `?join=${encodeURIComponent(server.url)}&token=${server.host.localToken()}&fp=${server.host.fingerprint}&name=${name}`;
 let close = async () => {};
 try {
   const started = await startPages([q('Ada'), q('Bo')]);
@@ -15,6 +17,7 @@ try {
   check('both games joined the server', ids.every(Boolean) && idA !== idB && server.host.online().length === 2, JSON.stringify(server.host.online()));
 
   const play = async (page) => {
+    if (await page.evaluate(() => window.game.state === 'playing')) return;
     await page.evaluate(() => { document.getElementById('menu').hidden = false; });
     await page.click('#play');
     await page.waitForFunction(() => window.game.state === 'playing', null, { timeout: 10000 });
@@ -45,8 +48,7 @@ try {
   const placed = await A.evaluate(() => {
     const { player, world } = window.game;
     const x = Math.floor(player.pos[0]) + 2, z = Math.floor(player.pos[2]);
-    let y = Math.floor(player.pos[1]);
-    while (y > 0 && world.getBlock(x, y, z) === 0) y--;
+    const y = Math.floor(player.pos[1] - 0.01); // the ground under the player (the world is flat)
     window.game.engine.act('local', { t: 'select', slot: 0 });
     window.game.engine.act('local', { t: 'place', hit: { x, y, z, id: world.getBlock(x, y, z), normal: [0, 1, 0] } });
     return [x, y + 1, z];
@@ -74,6 +76,60 @@ try {
   check('A takes the stack; B\'s open chest shows it gone', bSeesTaken && aHolds);
   const bothScreens = await Promise.all([A, B].map((p) => p.evaluate(() => window.game.state)));
   check('both still have the chest open', bothScreens.every((s) => s === 'inventory'), JSON.stringify(bothScreens));
+
+  // ---- Seeing each other: names, chat, the player list, admin commands (Task 7) ----
+  for (const p of [A, B]) await p.keyboard.press('Escape'); // close the chest
+  const chatHas = (page, re) => until(page, (src) => [...document.querySelectorAll('#chat .chat-line')].some((l) => new RegExp(src).test(l.textContent)), re.source);
+  const started2 = await startPages([qHost('Hana')]);
+  const H = started2.pages[0].page;
+  errors.push(started2.pages[0].errors);
+  const closeH = started2.close;
+  const prevClose = close;
+  close = async () => { await closeH(); await prevClose(); };
+  check('B is told "Hana joined"', await chatHas(B, /^Hana joined$/));
+  await play(B);
+  await B.keyboard.press('KeyT');
+  const chatOpen = await until(B, () => window.game.state === 'chat' && document.activeElement === document.querySelector('#chat input'));
+  await B.keyboard.type('hello from Bo');
+  await B.keyboard.press('Enter');
+  const aGot = await chatHas(A, /^Bo: hello from Bo$/);
+  check('T opens chat; B\'s line reaches A', chatOpen && aGot);
+  const backToPlay = await until(B, () => window.game.state !== 'chat' && !document.querySelector('#chat').classList.contains('open'));
+  check('Enter closes the chat', backToPlay);
+
+  await play(H);
+  await H.keyboard.down('Tab');
+  const list = await until(H, () => {
+    const el = document.getElementById('player-list');
+    const rows = [...el.querySelectorAll('.player-row')].map((r) => r.textContent);
+    return !el.hidden && rows.length === 3 && rows[0].startsWith('Hana') && rows[0].includes('admin') && rows.some((r) => r === 'Ada') && rows.some((r) => r === 'Bo');
+  });
+  await H.keyboard.up('Tab');
+  const listGone = await until(H, () => document.getElementById('player-list').hidden);
+  check('Tab held lists everyone, with the host marked admin', list && listGone);
+
+  // A's name over A's figure on B's screen.
+  engine.players.get(idA).body.pos = [...engine.players.get(idB).body.pos].map((v, i) => v + (i === 2 ? -4 : 0));
+  const bAt = engine.players.get(idB).body.pos;
+  engine.players.get('host').body.pos = [bAt[0] + 2.5, bAt[1], bAt[2] - 5]; // out of B's head (they started on one spot)
+  await A.evaluate(() => { window.game.player.yaw = Math.PI; window.game.player.pitch = 0; }); // A faces B
+  await B.evaluate(() => { window.game.player.yaw = 0; window.game.player.pitch = 0; });
+  const label = await until(B, (id) => {
+    const f = window.game.others?.figures.get(id);
+    if (!f || f.label.hidden || f.label.textContent !== 'Ada') return false;
+    const r = f.label.getBoundingClientRect();
+    return Math.abs(r.left + r.width / 2 - innerWidth / 2) < 60 && r.bottom < innerHeight / 2 && r.bottom > 0;
+  }, idA);
+  const figureDrawn = await B.evaluate((id) => window.game.entities.figures.some((f) => f.id === id), idA);
+  check('A\'s name shows over A\'s figure on B\'s screen', label && figureDrawn);
+  await shot(B, 'multiplayer-figure.png', ' (A as B sees them)');
+
+  await H.keyboard.press('KeyT');
+  await until(H, () => window.game.state === 'chat');
+  await H.keyboard.type('/mode Bo survival');
+  await H.keyboard.press('Enter');
+  const bMode = await until(B, () => window.game.player.mode === 'survival');
+  check('/mode Bo survival from the host changes B', bMode && engine.players.get(idB).mode === 'survival');
 
   // ---- The server stops: both see it ----
   await server.stop('The server closed.');

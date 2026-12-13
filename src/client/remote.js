@@ -116,6 +116,21 @@ export class RemoteEngine {
     this.closeHandler = null;
     this.onSaveSoon = null;
     this.onDataGone = null;
+    this.chatWaiting = []; // chat lines that came before anyone listened
+    this.chatHandler = null;
+  }
+
+  /** Called with (from, text) for each chat line; from null for the server's own messages. */
+  get onChat() { return this.chatHandler; }
+  set onChat(fn) {
+    this.chatHandler = fn;
+    if (fn) for (const [from, text] of this.chatWaiting.splice(0)) fn(from, text);
+  }
+
+  /** Say something (or a /command) to the server. */
+  chat(text) {
+    if (this.closed) return;
+    this.conn.send({ m: 'chat', text: String(text) });
   }
 
   /** Called once with the reason when the server closes or the connection drops. */
@@ -277,6 +292,16 @@ export class RemoteEngine {
         break;
       case 'joined': this.roster.set(m.id, { id: m.id, name: m.name, admin: m.admin }); break;
       case 'left': this.roster.delete(m.id); this.others.delete(m.id); break;
+      case 'player':
+        this.roster.set(m.id, { id: m.id, name: m.name, admin: m.admin });
+        if (m.id === this.you) this.name = m.name;
+        break;
+      case 'chat': {
+        const line = [m.from == null ? null : String(m.from), String(m.text ?? '')];
+        if (this.chatHandler) this.chatHandler(...line);
+        else if (this.chatWaiting.push(line) > 100) this.chatWaiting.shift();
+        break;
+      }
       case 'closing': this.closeReason = String(m.reason || 'The server closed.'); this.serverClosed = true; break;
       default: break;
     }
