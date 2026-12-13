@@ -43,3 +43,14 @@ test('the engine uses no window', () => {
   }
   assert.deepEqual(found, []);
 });
+
+test('the network and server code uses no window (it runs in Node)', () => {
+  const found = [];
+  for (const f of [...files('src/net'), ...files('src/server')]) {
+    readFileSync(join(root, f), 'utf8').split('\n').forEach((line, i) => {
+      if (/^\s*(\/\/|\*)/.test(line)) return;
+      if (/\b(document|window|localStorage|requestAnimationFrame)\b/.test(line.replace(/'[^']*'|"[^"]*"|`[^`]*`/g, ''))) found.push(`${f}:${i + 1}: ${line.trim()}`);
+    });
+  }
+  assert.deepEqual(found, []);
+});

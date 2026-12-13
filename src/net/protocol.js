@@ -1,0 +1,46 @@
+// What a game and a server say to each other (multiplayer step 2). Every message is a JSON object
+// { m: '<name>', ...fields } of at most MAX_MESSAGE bytes. Runs in Node and in the page.
+//
+// client -> server
+//   hello   { version, mods: [], key, name, invite?, localToken? }
+//   act     { a }                       an engine action, as in step 1
+//   chat    { text }                    1-256 characters; '/' starts an admin command
+//   bye     {}
+// server -> client
+//   welcome { you, name, seed, gen, spawn, time, weather, difficulty, players, viewDistance }
+//   refuse  { reason }                  plain words, shown to the player
+//   edits   { cx, cz, list }            a chunk's edits, once when the client comes near it
+//   block   { x, y, z, id }             a block changed
+//   ents    { t, mobs, items, players } positions, 20 times a second
+//   self    { ...PlayerState fields }   the player's own state, when it changes
+//   pos     { pos, vel }                the server moved this player
+//   ev      { type, data }              an engine event for this player
+//   world   { time, weather, difficulty }
+//   joined  { id, name, admin } / left { id, name, why }
+//   chat    { from, text }              from null: a server message
+//   closing { reason }
+
+export const PORT = 47474;
+export const PROTOCOL = 1;
+export const MAX_MESSAGE = 1 << 20;
+export const MAX_CHAT = 256;
+
+export const TO_SERVER = ['hello', 'act', 'chat', 'bye'];
+export const TO_CLIENT = ['welcome', 'refuse', 'edits', 'block', 'ents', 'self', 'pos', 'ev', 'world',
+  'joined', 'left', 'chat', 'closing'];
+
+// Text of a message. Throws when it is too big to send.
+export function encode(msg) {
+  const text = JSON.stringify(msg);
+  if (text.length > MAX_MESSAGE) throw new Error(`message ${msg && msg.m} is too big`);
+  return text;
+}
+
+// A message from text, or null when the text is not one.
+export function decode(text) {
+  if (typeof text !== 'string' || text.length > MAX_MESSAGE) return null;
+  let msg;
+  try { msg = JSON.parse(text); } catch { return null; }
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg) || typeof msg.m !== 'string') return null;
+  return msg;
+}
