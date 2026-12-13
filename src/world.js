@@ -129,6 +129,7 @@ export class World {
     this.onWork = null;        // (t0, t1): main-thread time spent on chunk loading work
     this.editing = false;      // inside setBlock: dirtied sections count as edits
     this.editedSince = new Set(); // chunk keys whose edits changed since the last save in parts
+    this.onSet = null;         // (x, y, z, id): a block changed (a server tells its players)
   }
 
   attachPool(pool) { this.pool = pool; }
@@ -255,6 +256,7 @@ export class World {
     } finally { this.editing = false; }
     this.scheduleAround(x, y, z);
     this.data.forgetKept(x, y, z);
+    if (this.onSet) this.onSet(x, y, z, id);
     // A mod's memory for a block (mod API 1.4) stays only while it changes between its own forms
     // (facings, lit and unlit, pillar axes: one `family`).
     const held = this.data.get(x, y, z);

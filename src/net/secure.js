@@ -52,7 +52,11 @@ export async function makeIdentity() {
 const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
 
 export async function fingerprint(publicKeyB64) {
-  const hash = new Uint8Array(await subtle.digest('SHA-256', unb64(publicKeyB64)));
+  return fingerprintOf(new Uint8Array(await subtle.digest('SHA-256', unb64(publicKeyB64))));
+}
+
+// The fingerprint text of a key's SHA-256 (for Node code that hashes without waiting).
+export function fingerprintOf(hash) {
   let out = '', bits = 0, value = 0;
   for (const byte of hash) {
     value = (value << 8) | byte; bits += 8;
@@ -203,6 +207,8 @@ function secureConn(conn, box, sendKey, recvKey) {
     },
     onClose(cb) { if (closed) cb(); else closeListeners.push(cb); },
     close,
+    // Close once what was sent has gone out (a refusal, a goodbye).
+    end() { sending = sending.then(close, close); return sending; },
     get closed() { return closed; },
   };
 }

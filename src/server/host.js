@@ -1,0 +1,428 @@
+// The host (multiplayer step 2): players' sessions over one engine. It runs the handshake and the
+// hello for each connection, admits or refuses the player, applies their actions to the engine in
+// the order they arrive, and sends each player what they need: the edits of the chunks near them,
+// every block change there, the creatures, items and players near them 20 times a second, their
+// own state when it changes, and their events. Node only (src/server/).
+//
+// server.json in the world folder holds the server's players ({ name, key, admin, first, last } by
+// id), its invites ({ hash of the secret, name, expires, used }) and its key pair. A player's id is
+// 16 characters of their key's fingerprint; the host's own game plays as 'host'.
+import { createHash, randomBytes } from 'node:crypto';
+import { serverHandshake, fingerprintOf, unb64 } from '../net/secure.js';
+import { makeInvite } from '../net/invite.js';
+import { PORT } from '../net/protocol.js';
+import { EV } from '../engine/events.js';
+import { LIT } from '../world.js';
+import { HOST } from '../save/format3.js';
+import { writeFolder, readPlayer, writePlayer, readServerFile, writeServerFile } from './folder.js';
+
+export const MAX_PLAYERS = 10;
+const HEAR = 32;                 // sounds and particles with a place reach players this near
+const EDITS_PER_TICK = 8;        // chunks' edits sent to a player per tick
+const GEN_PER_TICK = 4;          // chunks the server makes ready per tick (all players)
+const GEN_BUDGET_MS = 25;
+const SIM_MAX = 6;               // the server keeps chunks this near a player loaded (at most)
+const FORGET_MARGIN = 6;         // a chunk this far past the view distance is no longer followed
+const HELLO_TIMEOUT = 10000;
+const MAX_PENDING = 32;
+const MAX_MESSAGES_PER_SECOND = 400;
+const DAY_MS = 24 * 3600 * 1000;
+
+// What a player's game may ask of the engine. Game mode and difficulty are admin commands.
+const NET_ACTIONS = new Set(['select', 'dig', 'break', 'place', 'attack', 'use', 'bucket', 'eatStart', 'eat',
+  'pick', 'throw', 'move', 'respawn', 'screen.open', 'screen.close', 'slot', 'book', 'creative.take']);
+
+const sha = (text) => createHash('sha256').update(text).digest('hex');
+const secret = () => randomBytes(18).toString('base64url');
+const r2 = (v) => Math.round(v * 100) / 100;
+const finite3 = (v) => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
+const chunkOf = (pos) => [Math.floor(pos[0]) >> 4, Math.floor(pos[2]) >> 4];
+
+/** A player's name as the server keeps it: no control characters, at most 20 characters. */
+export function cleanName(name) {
+  return String(name ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 20);
+}
+
+/** The id a key plays as: 16 characters of its fingerprint. */
+export const idOfKey = (key) => fingerprintOf(createHash('sha256').update(unb64(key)).digest()).slice(3, 19);
+
+// What a player's game draws of their own state (sent as `self`, field by field when it changes).
+function stateOf(ps) {
+  const b = ps.body, o = ps.screen;
+  return {
+    inv: ps.inv.serialize(), armor: ps.inv.serializeArmor(), selected: ps.selected,
+    cursor: ps.cursor ? { ...ps.cursor } : null, grid: ps.grid.serialize(), tableGrid: ps.tableGrid.serialize(),
+    screen: o ? { kind: o.kind, pos: o.pos, data: o.data ? JSON.parse(JSON.stringify(o.data)) : null } : null,
+    health: b.health, hunger: b.hunger, saturation: r2(b.saturation), air: r2(b.air),
+    mode: ps.mode, dead: b.dead, fly: b.fly, seen: [...ps.inv.seen],
+  };
+}
+
+export class Host {
+  /**
+   * engine: the world's Engine (its sink and the world's onSet are the host's from now on).
+   * folder: the world folder (saves, server.json), or null to keep everything in memory.
+   * info: { name, version, mods }. identity: the server's key pair (secure.js makeIdentity).
+   * clock: milliseconds. log(line). viewDistance: chunks. addresses(): where friends can reach the
+   * server (for invites). records: saved player records by id, for players not playing now.
+   */
+  constructor({
+    engine, folder = null, info, identity, clock = () => Date.now(), log = () => {}, viewDistance = 8,
+    addresses = () => [`localhost:${PORT}`], records = {}, server = null,
+  }) {
+    this.engine = engine;
+    this.folder = folder;
+    this.info = { name: 'Blockhaven world', mods: [], ...info };
+    this.identity = identity;
+    this.clock = clock;
+    this.log = log;
+    this.viewDistance = Math.max(2, Math.min(16, viewDistance | 0));
+    this.simDistance = Math.min(this.viewDistance, SIM_MAX);
+    this.addresses = addresses;
+    this.fingerprint = fingerprintOf(createHash('sha256').update(unb64(identity.publicKey)).digest());
+    const saved = server || (folder ? readServerFile(folder) : null) || {};
+    this.server = { players: { ...(saved.players || {}) }, invites: [...(saved.invites || [])] };
+    this.records = new Map(Object.entries(records || {}));
+    this.sessions = new Map(); // id -> session of a player playing now
+    this.pending = new Set();  // connections still in the handshake or hello
+    this.localTokens = new Set();
+    this.ticks = 0;
+    this.stopping = false;
+    engine.sink = (id, type, data) => this.event(id, type, data);
+    engine.world.onSet = (x, y, z, id) => this.blockSet(x, y, z, id);
+  }
+
+  /** Everyone the server knows: id -> { name, key, admin, session } (session null when away). */
+  get players() {
+    const out = new Map();
+    for (const [id, p] of Object.entries(this.server.players)) out.set(id, { ...p, session: this.sessions.get(id) || null });
+    return out;
+  }
+
+  /** The players playing now: [{ id, name, admin }]. */
+  online() {
+    return [...this.sessions.values()].map((s) => ({ id: s.id, name: s.name, admin: Boolean(this.server.players[s.id]?.admin) }));
+  }
+
+  /** server.json as it should be written. */
+  serverFile() {
+    return { players: this.server.players, invites: this.server.invites, identity: this.identity };
+  }
+
+  // ---------- Joining ----------
+  /** A new connection ({ send, onMessage, close, onClose }). Runs the handshake and the hello. */
+  connect(raw) {
+    const session = { id: null, name: null, conn: null, key: null, sent: new Set(), doneAt: null, fields: {}, ach: null, posRef: null, entsShown: false, since: 0, count: 0 };
+    if (this.stopping || this.pending.size >= MAX_PENDING) { try { raw.close(); } catch { /* gone */ } return session; }
+    this.pending.add(session);
+    this.admit(raw, session)
+      .catch((err) => { this.log(`A connection failed: ${err.message}`); try { raw.close(); } catch { /* gone */ } })
+      .finally(() => this.pending.delete(session));
+    return session;
+  }
+
+  async admit(raw, session) {
+    const { conn, clientKey } = await serverHandshake(raw, this.identity);
+    session.conn = conn;
+    session.key = clientKey;
+    const hello = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('no hello')), HELLO_TIMEOUT);
+      session.handle = (m) => { clearTimeout(timer); session.handle = null; resolve(m); };
+      conn.onMessage((m) => { if (session.handle) session.handle(m); });
+      conn.onClose(() => { clearTimeout(timer); reject(new Error('closed before hello')); });
+    });
+    const verdict = this.check(hello, clientKey);
+    if (typeof verdict === 'string') {
+      this.log(`Refused ${cleanName(hello?.name) || 'a player'}: ${verdict}`);
+      conn.send({ m: 'refuse', reason: verdict });
+      await conn.end();
+      return;
+    }
+    this.enter(session, verdict);
+  }
+
+  /** Whether a hello gets in: a reason (refused) or { id, name, admin, invite }. */
+  check(hello, key) {
+    if (!hello || hello.m !== 'hello') return 'The game did not say hello.';
+    if (this.stopping) return 'The server is closing.';
+    if (hello.version !== this.info.version) return `This server plays Blockhaven ${this.info.version}; you have ${String(hello.version).slice(0, 40)}.`;
+    if (!Array.isArray(hello.mods) || hello.mods.length) return 'Mods can\'t be used online yet (they come online in a later update). Start Blockhaven without mods to join.';
+    const name = cleanName(hello.name);
+    let who = null;
+    if (typeof hello.localToken === 'string' && this.localTokens.delete(hello.localToken)) {
+      who = { id: HOST, name: name || this.server.players[HOST]?.name || 'Host', admin: true };
+    } else {
+      const known = Object.entries(this.server.players).find(([, p]) => p.key === key);
+      if (known) who = { id: known[0], name: known[1].name, admin: Boolean(known[1].admin) };
+      else if (typeof hello.invite === 'string') {
+        const invite = this.server.invites.find((i) => i.hash === sha(hello.invite));
+        if (!invite) return 'This invite is not for this server.';
+        if (invite.used) return 'This invite was already used. Ask the host for a new one.';
+        who = { id: idOfKey(key), name: invite.name || name || 'Player', admin: false, invite };
+      } else return 'You need an invite to join this server. Ask the host for one.';
+    }
+    if (this.sessions.has(who.id)) return 'You are already playing on this server.';
+    if (this.sessions.size >= MAX_PLAYERS) return `The server is full (${MAX_PLAYERS} players).`;
+    return who;
+  }
+
+  enter(session, who) {
+    const now = this.clock();
+    if (who.invite) who.invite.used = now;
+    const rec = this.server.players[who.id] ||= { name: who.name, key: session.key, admin: who.admin, first: now };
+    if (who.id === HOST) { rec.key = session.key; rec.admin = true; rec.name = who.name; }
+    rec.last = now;
+    session.id = who.id;
+    session.name = rec.name;
+    const record = this.records.has(who.id) ? this.records.get(who.id) : (this.folder ? readPlayer(this.folder, who.id) : undefined);
+    this.records.delete(who.id);
+    const ps = this.engine.loadPlayer(who.id, record ?? null);
+    session.posRef = ps.body.pos;
+    this.sessions.set(who.id, session);
+    const e = this.engine;
+    session.conn.send({
+      m: 'welcome', you: who.id, name: rec.name, seed: e.seed, gen: e.world.settings, spawn: e.spawn,
+      time: e.time, weather: e.weather.serialize(), difficulty: e.difficulty, players: this.online(),
+      viewDistance: this.viewDistance, pos: [...ps.body.pos], yaw: ps.body.yaw, pitch: ps.body.pitch,
+    });
+    this.sendSelf(session, ps, true);
+    const joined = { m: 'joined', id: who.id, name: rec.name, admin: Boolean(rec.admin) };
+    for (const s of this.sessions.values()) if (s !== session) s.conn.send(joined);
+    session.handle = (m) => this.message(session, m);
+    session.conn.onClose(() => this.leave(session, 'left'));
+    this.log(`${rec.name} joined`);
+  }
+
+  /** A player stopped playing: their record is kept (and written), everyone else is told. */
+  leave(session, why, close = true) {
+    if (this.sessions.get(session.id) !== session) return;
+    this.sessions.delete(session.id);
+    const record = this.engine.removePlayer(session.id);
+    if (record) {
+      this.records.set(session.id, record);
+      if (this.folder) {
+        try { writePlayer(this.folder, session.id, record); } catch (err) { this.log(`Could not save ${session.name}: ${err.message}`); }
+      }
+    }
+    const rec = this.server.players[session.id];
+    if (rec) rec.last = this.clock();
+    if (!this.stopping) {
+      const left = { m: 'left', id: session.id, name: session.name, why };
+      for (const s of this.sessions.values()) s.conn.send(left);
+    }
+    if (close) session.conn.close();
+    this.log(`${session.name} left`);
+  }
+
+  // ---------- Messages ----------
+  message(session, m) {
+    const now = this.clock();
+    if (now - session.since >= 1000) { session.since = now; session.count = 0; }
+    if (++session.count > MAX_MESSAGES_PER_SECOND) { this.log(`${session.name} sent too much`); this.leave(session, 'kicked'); return; }
+    if (!m || typeof m !== 'object') return;
+    if (m.m === 'act') this.act(session, m.a);
+    else if (m.m === 'bye') session.conn.end();
+  }
+
+  act(session, a) {
+    if (!a || typeof a !== 'object' || !NET_ACTIONS.has(a.t)) return;
+    const ps = this.engine.players.get(session.id);
+    if (!ps) return;
+    if (a.t === 'move') {
+      if (!finite3(a.pos) || (a.vel !== undefined && !finite3(a.vel))) return;
+      // The step is measured from where the server has the player, and only Creative flies.
+      a = { ...a };
+      delete a.from;
+      if (ps.mode !== 'creative') a.fly = false;
+      for (const k of ['yaw', 'pitch', 'dt', 'moved', 'landedFall']) if (a[k] !== undefined && !Number.isFinite(a[k])) delete a[k];
+    }
+    let r;
+    try { r = this.engine.act(session.id, a); } catch (err) { this.log(`${session.name}: ${a.t} failed: ${err.message}`); return; }
+    if (a.t === 'move' && r && r.pos) {
+      session.posRef = ps.body.pos;
+      session.conn.send({ m: 'pos', pos: [...ps.body.pos], vel: [0, 0, 0] });
+    }
+  }
+
+  // ---------- What players are sent ----------
+  /** An engine event for one player. Sounds and particles with a place reach only players near it. */
+  event(id, type, data) {
+    const s = this.sessions.get(id);
+    if (!s) return;
+    if (type === EV.INVENTORY) return; // their state goes out as `self`
+    const at = type === EV.PARTICLES ? [data.x + 0.5, data.y + 0.5, data.z + 0.5] : type === EV.SOUND ? data.opts?.pos : null;
+    if (at) {
+      const p = this.engine.players.get(id)?.body.pos;
+      if (p && Math.hypot(at[0] - p[0], at[1] - p[1], at[2] - p[2]) > HEAR) return;
+    }
+    s.conn.send({ m: 'ev', type, data });
+  }
+
+  /** A block changed: players who have its chunk's edits hear of it. */
+  blockSet(x, y, z, id) {
+    const key = `${x >> 4},${z >> 4}`;
+    for (const s of this.sessions.values()) if (s.sent.has(key)) s.conn.send({ m: 'block', x, y, z, id });
+  }
+
+  sendEdits(s, ps) {
+    const [pcx, pcz] = chunkOf(ps.body.pos);
+    const here = `${pcx},${pcz}`;
+    if (s.doneAt === here) return;
+    const vd = this.viewDistance, want = [];
+    for (let dz = -vd; dz <= vd; dz++) for (let dx = -vd; dx <= vd; dx++) {
+      const d2 = dx * dx + dz * dz;
+      if (d2 > vd * vd) continue;
+      const key = `${pcx + dx},${pcz + dz}`;
+      if (!s.sent.has(key)) want.push([d2, pcx + dx, pcz + dz, key]);
+    }
+    want.sort((a, b) => a[0] - b[0]);
+    for (const [, cx, cz, key] of want.slice(0, EDITS_PER_TICK)) {
+      s.sent.add(key);
+      const m = this.engine.world.mods.get(key);
+      s.conn.send({ m: 'edits', cx, cz, list: m ? [...m] : [] });
+    }
+    if (want.length <= EDITS_PER_TICK) s.doneAt = here;
+  }
+
+  sendEnts(s, ps) {
+    const R2 = (this.viewDistance * 16) ** 2;
+    const [px, , pz] = ps.body.pos;
+    const near = (p) => (p[0] - px) ** 2 + (p[2] - pz) ** 2 <= R2;
+    const mobs = [], items = [], players = [];
+    for (const m of this.engine.entities.mobs) {
+      if (near(m.pos)) mobs.push([m.id, m.type, r2(m.pos[0]), r2(m.pos[1]), r2(m.pos[2]), r2(m.yaw), m.hurtTime > 0 ? 1 : 0]);
+    }
+    for (const it of this.engine.entities.items) {
+      const p = it.body.pos;
+      if (near(p)) items.push([it.uid, it.id, r2(p[0]), r2(p[1]), r2(p[2])]);
+    }
+    for (const o of this.sessions.values()) {
+      if (o === s) continue;
+      const ops = this.engine.players.get(o.id);
+      if (!ops || !near(ops.body.pos)) continue;
+      const b = ops.body, held = ops.inv.slots[ops.selected];
+      players.push([o.id, r2(b.pos[0]), r2(b.pos[1]), r2(b.pos[2]), r2(b.yaw), r2(b.pitch), held ? held.id : 0, (b.dead ? 1 : 0) | (b.fly ? 2 : 0)]);
+    }
+    const any = mobs.length || items.length || players.length;
+    if (!any && !s.entsShown) return;
+    s.entsShown = Boolean(any);
+    s.conn.send({ m: 'ents', t: r2(this.ticks * 0.05), mobs, items, players });
+  }
+
+  /** The player's own state, only the fields that changed (all of them with `all`). */
+  sendSelf(s, ps, all = false) {
+    if (all || this.ticks % 20 === 0) s.ach = ps.tracker.serialize();
+    const state = { ...stateOf(ps), achievements: s.ach };
+    const out = {};
+    let any = false;
+    for (const [k, v] of Object.entries(state)) {
+      const json = JSON.stringify(v);
+      if (!all && s.fields[k] === json) continue;
+      s.fields[k] = json;
+      out[k] = v;
+      any = true;
+    }
+    if (any) s.conn.send({ m: 'self', ...out });
+  }
+
+  // ---------- The simulation ----------
+  /** One step: the engine, then what changed goes to each player. */
+  tick(dt) {
+    this.engine.tick(dt);
+    this.ticks++;
+    this.loadChunks();
+    for (const s of this.sessions.values()) {
+      const ps = this.engine.players.get(s.id);
+      if (!ps) continue;
+      // The server put the player somewhere new (respawn, teleport).
+      if (ps.body.pos !== s.posRef) { s.posRef = ps.body.pos; s.conn.send({ m: 'pos', pos: [...ps.body.pos], vel: [...ps.body.vel] }); }
+      this.sendEdits(s, ps);
+      this.sendEnts(s, ps);
+      if (this.ticks % 2 === 0) this.sendSelf(s, ps);
+    }
+    if (this.ticks % 20 === 0) {
+      const e = this.engine;
+      const w = { m: 'world', time: e.time, weather: e.weather.serialize(), difficulty: e.difficulty };
+      for (const s of this.sessions.values()) s.conn.send(w);
+      this.unloadChunks();
+    }
+  }
+
+  /** Make the chunks near players ready (generated, populated, lit), nearest first. */
+  loadChunks() {
+    const world = this.engine.world, sd = this.simDistance, want = [];
+    for (const s of this.sessions.values()) {
+      const ps = this.engine.players.get(s.id);
+      if (!ps) continue;
+      const [pcx, pcz] = chunkOf(ps.body.pos);
+      for (let dz = -sd; dz <= sd; dz++) for (let dx = -sd; dx <= sd; dx++) {
+        const c = world.getChunk(pcx + dx, pcz + dz);
+        if (!c || c.state < LIT) want.push([dx * dx + dz * dz, pcx + dx, pcz + dz]);
+      }
+    }
+    if (!want.length) return;
+    want.sort((a, b) => a[0] - b[0]);
+    const t0 = performance.now();
+    for (const [, cx, cz] of want.slice(0, GEN_PER_TICK)) {
+      world.ensure(cx, cz, LIT);
+      if (performance.now() - t0 > GEN_BUDGET_MS) break;
+    }
+  }
+
+  /** Let go of chunks no player is near, and stop following far chunks for each player. */
+  unloadChunks() {
+    const world = this.engine.world;
+    const centers = [...this.sessions.values()].map((s) => this.engine.players.get(s.id)).filter(Boolean).map((ps) => chunkOf(ps.body.pos));
+    const keep = this.simDistance + 3;
+    for (const [k, c] of world.chunks) {
+      if (!centers.some(([cx, cz]) => Math.max(Math.abs(c.cx - cx), Math.abs(c.cz - cz)) <= keep)) world.chunks.delete(k);
+    }
+    world.compactEdited(performance.now());
+    const forget = this.viewDistance + FORGET_MARGIN;
+    for (const s of this.sessions.values()) {
+      const ps = this.engine.players.get(s.id);
+      if (!ps) continue;
+      const [pcx, pcz] = chunkOf(ps.body.pos);
+      for (const key of s.sent) {
+        const [cx, cz] = key.split(',').map(Number);
+        if (Math.max(Math.abs(cx - pcx), Math.abs(cz - pcz)) > forget) s.sent.delete(key);
+      }
+    }
+  }
+
+  // ---------- Invites ----------
+  /** A one-time invite, for a name if given, good for `days`. Returns the bh-invite text. */
+  makeInvite({ name = null, days = 7 } = {}) {
+    const text = secret();
+    const expires = this.clock() + days * DAY_MS;
+    this.server.invites.push({ hash: sha(text), name: name ? cleanName(name) || null : null, expires, used: null });
+    return makeInvite({ server: this.info.name, addresses: this.addresses(), fingerprint: this.fingerprint, secret: text, expires });
+  }
+
+  /** A one-time token for the host's own game (it joins as 'host', an admin, with no invite). */
+  localToken() {
+    const t = secret();
+    this.localTokens.add(t);
+    return t;
+  }
+
+  // ---------- Saving and stopping ----------
+  /** Write the world (what changed), the players playing now and server.json. */
+  save() {
+    if (!this.folder) return;
+    writeFolder(this.folder, this.engine.serializeParts());
+    writeServerFile(this.folder, this.serverFile());
+  }
+
+  /** Tell everyone the server is closing, save, and close every connection. */
+  async stop(reason = 'The server closed.') {
+    if (this.stopping) return;
+    this.stopping = true;
+    const sessions = [...this.sessions.values()];
+    for (const s of sessions) s.conn.send({ m: 'closing', reason });
+    for (const s of sessions) this.leave(s, 'closed', false);
+    try { this.save(); } catch (err) { this.log(`Saving failed: ${err.message}`); }
+    await Promise.all(sessions.map((s) => s.conn.end()));
+    for (const p of this.pending) if (p.conn) p.conn.close();
+  }
+}

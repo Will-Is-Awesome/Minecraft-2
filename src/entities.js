@@ -51,6 +51,7 @@ export const MOB_TYPES = {
 };
 
 let nextId = 1;
+let nextItemId = 1; // items on the ground, so a server can name them to its players
 
 export class Mob extends Body {
   constructor(world, type, x, y, z) {
@@ -99,7 +100,7 @@ export class EntityManager {
     const body = new Body(this.world, 0.125, 0.25);
     body.pos = [x, y, z];
     body.vel = [(Math.random() - 0.5) * 3, 4, (Math.random() - 0.5) * 3];
-    this.items.push({ id, count, dur, body, age: 0, spin: Math.random() * 6 });
+    this.items.push({ uid: nextItemId++, id, count, dur, body, age: 0, spin: Math.random() * 6 });
   }
 
   spawnParticles(blockId, x, y, z, n = 14) {
@@ -285,7 +286,7 @@ export class EntityManager {
       const p = it.age > 0.6 && this.onPickup ? players.find((q) => !q.dead && Math.hypot(q.pos[0] - b.pos[0], q.pos[1] + 0.8 - b.pos[1], q.pos[2] - b.pos[2]) < 1.7) : null;
       if (p) {
         const left = this.onPickup(p, it.id, it.count, it.dur);
-        if (left < it.count) this.audio.play('pop');
+        if (left < it.count) this.audio.play('pop', { to: p }); // heard by the player who picked it up
         if (left <= 0) this.items.splice(i, 1);
         else it.count = left;
       }

@@ -1,0 +1,214 @@
+// The host (multiplayer step 2): sessions over the engine. Each test runs a Host over an engine and
+// joins players through an in-memory connection with the real handshake and messages.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { B } from '../../src/blocks.js';
+import { setup, join, ticks, until } from './hosthelp.mjs';
+
+const settle = () => new Promise((r) => setTimeout(r, 20));
+const send = (c, a) => c.sc.send({ m: 'act', a });
+
+function underFeet(engine, id) {
+  const p = engine.players.get(id).body.pos;
+  const x = Math.floor(p[0]), z = Math.floor(p[2]);
+  let y = Math.floor(p[1]) - 1;
+  while (y > 0 && engine.world.getBlock(x, y, z) === B.AIR) y--;
+  return [x, y, z];
+}
+
+test('two players see each other\'s block changes', async () => {
+  const h = await setup();
+  const a = await join(h, 'Ada'), b = await join(h, 'Bo');
+  assert.ok(a.you && b.you && a.you !== b.you);
+  await ticks(h, 30);
+  h.engine.act(a.you, { t: 'mode', mode: 'creative' });
+  const [x, y, z] = underFeet(h.engine, a.you);
+  const id = h.engine.world.getBlock(x, y, z);
+  assert.notEqual(id, B.AIR);
+  send(a, { t: 'break', hit: { hit: [x, y, z], id, normal: [0, 1, 0] } });
+  await settle();
+  assert.equal(h.engine.world.getBlock(x, y, z), B.AIR);
+  for (const c of [a, b]) assert.ok(c.of('block').some((m) => m.x === x && m.y === y && m.z === z && m.id === B.AIR), 'both hear the change');
+});
+
+test('a chunk\'s edits are sent once, before its block changes', async () => {
+  const h = await setup();
+  const a = await join(h, 'Ada');
+  const [x, y, z] = underFeet(h.engine, a.you);
+  h.engine.world.setBlock(x, y, z, B.GLASS); // an edit before the chunk is sent
+  await ticks(h, 30);
+  const counts = new Map();
+  for (const m of a.of('edits')) counts.set(`${m.cx},${m.cz}`, (counts.get(`${m.cx},${m.cz}`) || 0) + 1);
+  assert.ok(counts.size >= 9, `edits for ${counts.size} chunks`);
+  assert.ok([...counts.values()].every((n) => n === 1), 'each chunk once');
+  const key = `${x >> 4},${z >> 4}`;
+  const edits = a.of('edits').find((m) => `${m.cx},${m.cz}` === key);
+  assert.ok(edits.list.some(([, bid]) => bid === B.GLASS), 'the earlier edit is in the chunk\'s edits');
+  assert.equal(a.of('block').length, 0, 'no block message for a change the edits carry');
+  h.engine.world.setBlock(x, y, z, B.STONE);
+  await settle();
+  const iEdits = a.msgs.indexOf(edits), iBlock = a.msgs.findIndex((m) => m.m === 'block' && m.id === B.STONE);
+  assert.ok(iEdits >= 0 && iBlock > iEdits);
+  // A change far away is not sent; the edits carry it once the player comes near.
+  h.engine.world.ensure(40, 40, 3);
+  h.engine.world.setBlock(40 * 16 + 1, y, 40 * 16 + 1, B.GLASS);
+  await settle();
+  assert.ok(!a.of('block').some((m) => m.x === 40 * 16 + 1));
+  h.engine.players.get(a.you).body.pos = [40 * 16 + 2, y + 1, 40 * 16 + 2];
+  await ticks(h, 30);
+  const far = a.of('edits').find((m) => m.cx === 40 && m.cz === 40);
+  assert.ok(far && far.list.some(([, bid]) => bid === B.GLASS));
+});
+
+test('the last chest stack taken by two players at once goes to one', async () => {
+  const h = await setup();
+  const a = await join(h, 'Ada'), b = await join(h, 'Bo');
+  const pa = h.engine.players.get(a.you), pb = h.engine.players.get(b.you);
+  const [x, y, z] = underFeet(h.engine, a.you);
+  const cy = y + 1, cx = x + 2;
+  h.engine.world.setBlock(cx, cy, z, B.CHEST);
+  h.engine.world.dataAt(cx, cy, z).slots[0] = { id: B.DIRT, count: 5 };
+  pb.body.pos = [...pa.body.pos];
+  send(a, { t: 'screen.open', kind: 'chest', pos: [cx, cy, z] });
+  send(b, { t: 'screen.open', kind: 'chest', pos: [cx, cy, z] });
+  await settle();
+  assert.equal(pa.screen?.kind, 'chest');
+  assert.equal(pb.screen?.kind, 'chest');
+  send(a, { t: 'slot', ref: { area: 'block', i: 0 } });
+  send(b, { t: 'slot', ref: { area: 'block', i: 0 } });
+  await settle();
+  const held = [pa.cursor, pb.cursor].filter(Boolean);
+  assert.equal(held.length, 1, 'one player holds it');
+  assert.equal(held[0].count, 5);
+  assert.equal(h.engine.world.dataAt(cx, cy, z).slots[0], null);
+});
+
+test('a player leaving with a chest open, a cursor stack and grid items gets them back on rejoin', async () => {
+  const h = await setup();
+  const a = await join(h, 'Ada');
+  const identity = a.identity, id = a.you;
+  const ps = h.engine.players.get(id);
+  ps.inv.slots.fill(null);
+  const [x, y, z] = underFeet(h.engine, id);
+  h.engine.world.setBlock(x + 2, y + 1, z, B.CHEST);
+  h.engine.world.dataAt(x + 2, y + 1, z).slots[3] = { id: B.GLASS, count: 2 };
+  send(a, { t: 'screen.open', kind: 'chest', pos: [x + 2, y + 1, z] });
+  await settle();
+  assert.equal(ps.screen?.kind, 'chest');
+  ps.cursor = { id: B.DIRT, count: 3 };
+  ps.grid.cells[0] = { id: B.PLANKS, count: 2 };
+  ps.tableGrid.cells[4] = { id: B.COBBLE, count: 1 };
+  a.raw.close();
+  await until(() => !h.engine.players.has(id));
+  const back = await join(h, 'Ada', { identity, invite: false });
+  assert.equal(back.you, id, 'the same player');
+  const again = h.engine.players.get(id);
+  const count = (bid) => again.inv.slots.reduce((n, s) => n + (s && s.id === bid ? s.count : 0), 0);
+  assert.equal(count(B.DIRT), 3);
+  assert.equal(count(B.PLANKS), 2);
+  assert.equal(count(B.COBBLE), 1);
+  assert.equal(again.cursor, null);
+  assert.ok(again.grid.isEmpty());
+  assert.equal(again.screen, null);
+  assert.deepEqual(h.engine.world.dataAt(x + 2, y + 1, z).slots[3], { id: B.GLASS, count: 2 }, 'the chest keeps its own');
+});
+
+test('a far player does not hear a near player\'s block breaking', async () => {
+  const h = await setup();
+  const a = await join(h, 'Ada'), b = await join(h, 'Bo'), c = await join(h, 'Cy');
+  const p = h.engine.players.get(a.you).body.pos;
+  h.engine.players.get(b.you).body.pos = [p[0] + 3, p[1], p[2]];
+  h.engine.players.get(c.you).body.pos = [p[0] + 100, p[1], p[2]];
+  await ticks(h, 5);
+  h.engine.act(a.you, { t: 'mode', mode: 'creative' });
+  const [x, y, z] = underFeet(h.engine, a.you);
+  send(a, { t: 'break', hit: { hit: [x, y, z], id: h.engine.world.getBlock(x, y, z), normal: [0, 1, 0] } });
+  await settle();
+  const heard = (cl) => cl.of('ev').some((m) => m.type === 'sound' && m.data.name === 'break');
+  assert.ok(heard(a), 'the player who broke it');
+  assert.ok(heard(b), 'a player 3 blocks away');
+  assert.ok(!heard(c), 'not a player 100 blocks away');
+  assert.ok(c.of('ev').every((m) => m.type !== 'particles'));
+});
+
+test('entities near a player are in their ents, far ones are not', async () => {
+  const h = await setup();
+  const a = await join(h, 'Ada'), b = await join(h, 'Bo');
+  const p = h.engine.players.get(a.you).body.pos;
+  h.engine.players.get(b.you).body.pos = [p[0] + 200, p[1], p[2]];
+  h.engine.world.ensure(Math.floor(p[0] + 200) >> 4, Math.floor(p[2]) >> 4, 3);
+  const mob = h.engine.entities.spawnMob('buck', p[0] + 3, p[1] + 1, p[2]);
+  assert.ok(mob);
+  h.engine.entities.spawnItem(B.DIRT, 1, p[0] - 3, p[1] + 1, p[2]);
+  await ticks(h, 3);
+  const ents = a.last('ents');
+  assert.ok(ents.mobs.some((m) => m[0] === mob.id && m[1] === 'buck'));
+  assert.ok(ents.items.some((it) => it[1] === B.DIRT));
+  assert.ok(ents.players.some((pl) => pl[0] === b.you) === false, 'a player 200 blocks away is not near');
+  const far = b.last('ents');
+  assert.ok(!far || !far.mobs.some((m) => m[0] === mob.id));
+  // Near each other, players see each other (never themselves).
+  h.engine.players.get(b.you).body.pos = [p[0] + 2, p[1], p[2]];
+  await ticks(h, 2);
+  assert.ok(a.last('ents').players.some((pl) => pl[0] === b.you));
+  assert.ok(!a.last('ents').players.some((pl) => pl[0] === a.you));
+});
+
+test('a joined player stays in the player list until they leave', async () => {
+  const h = await setup();
+  const a = await join(h, 'Ada');
+  const b = await join(h, 'Bo');
+  assert.deepEqual(b.welcome.players.map((p) => p.name).sort(), ['Ada', 'Bo']);
+  assert.ok(a.of('joined').some((m) => m.id === b.you && m.name === 'Bo'));
+  await ticks(h, 40);
+  assert.deepEqual(h.host.online().map((p) => p.name).sort(), ['Ada', 'Bo']);
+  b.sc.send({ m: 'bye' });
+  await until(() => a.of('left').length > 0);
+  assert.equal(a.last('left').id, b.you);
+  assert.deepEqual(h.host.online().map((p) => p.name), ['Ada']);
+  assert.equal(h.engine.players.has(b.you), false);
+});
+
+test('a player\'s own state reaches them when it changes; a refused move is corrected', async () => {
+  const h = await setup();
+  const a = await join(h, 'Ada');
+  await ticks(h, 4);
+  const before = a.of('self').length;
+  assert.ok(before >= 1);
+  h.engine.players.get(a.you).inv.slots[5] = { id: B.GLASS, count: 9 };
+  await ticks(h, 4);
+  assert.ok(a.of('self').length > before);
+  assert.deepEqual(a.last('self').inv[5], { id: B.GLASS, count: 9 });
+  await ticks(h, 4);
+  const n = a.of('self').length;
+  await ticks(h, 6);
+  assert.equal(a.of('self').length, n, 'nothing changed, nothing sent');
+  const p = [...h.engine.players.get(a.you).body.pos];
+  send(a, { t: 'move', dt: 0.05, pos: [p[0] + 50, p[1], p[2]], vel: [0, 0, 0], yaw: 0, pitch: 0 });
+  await settle();
+  assert.deepEqual(a.last('pos').pos, p);
+});
+
+test('a move cannot start a flight in Survival or name where it started', async () => {
+  const h = await setup();
+  const a = await join(h, 'Ada');
+  const ps = h.engine.players.get(a.you);
+  const p = [...ps.body.pos];
+  send(a, { t: 'move', dt: 0.05, from: [p[0] + 40, p[1], p[2]], pos: [p[0] + 40.2, p[1], p[2]], vel: [0, 0, 0], fly: true });
+  await settle();
+  assert.equal(ps.body.fly, false);
+  assert.deepEqual(ps.body.pos, p, 'the step is measured from where the server has the player');
+});
+
+test('an action the network may not send, or one that is not an action, changes nothing', async () => {
+  const h = await setup();
+  const a = await join(h, 'Ada');
+  send(a, { t: 'mode', mode: 'creative' });
+  send(a, { t: 'difficulty', difficulty: 'peaceful' });
+  send(a, { t: 'no such thing' });
+  a.sc.send({ m: 'act', a: 'nonsense' });
+  await settle();
+  assert.equal(h.engine.players.get(a.you).mode, 'survival');
+  assert.equal(h.engine.difficulty, 'normal');
+  assert.ok(h.engine.players.has(a.you), 'still playing');
+});

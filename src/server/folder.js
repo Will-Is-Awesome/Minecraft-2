@@ -53,3 +53,23 @@ export function writeFolder(dir, parts) {
 export function convertFile(file, dir) {
   writeFolder(dir, split(JSON.parse(fs.readFileSync(file, 'utf8'))));
 }
+
+/** One player's record in a folder, or undefined. */
+export function readPlayer(dir, id) {
+  if (!PLAYER_FILE.test(`${id}.json`)) return undefined;
+  return readJson(path.join(dir, 'players', `${id}.json`));
+}
+
+/** Write one player's record (a player who left). */
+export function writePlayer(dir, id, record) {
+  if (!PLAYER_FILE.test(`${id}.json`)) throw new Error(`Bad player id ${id}`);
+  fs.mkdirSync(path.join(dir, 'players'), { recursive: true });
+  writeJson(path.join(dir, 'players', `${id}.json`), record);
+}
+
+/** server.json: the server's players, invites and key pair (see src/server/host.js), or undefined. */
+export const readServerFile = (dir) => readJson(path.join(dir, 'server.json'));
+export function writeServerFile(dir, value) {
+  fs.mkdirSync(dir, { recursive: true });
+  writeJson(path.join(dir, 'server.json'), value);
+}

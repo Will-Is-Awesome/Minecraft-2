@@ -54,8 +54,15 @@ export class Engine {
     this.time = save?.time ?? 0.03;
     this.weather = new Weather(save?.weather, this.world.sea);
     this.players = new Map();
-    // Creatures make sounds for everyone near them.
-    this.audio = { play: (name, opts) => this.broadcast(EV.SOUND, { name, opts }) };
+    // Creatures make sounds for everyone near them; `to` (a body): only that player hears it.
+    this.audio = {
+      play: (name, opts = {}) => {
+        if (!opts.to) { this.broadcast(EV.SOUND, { name, opts }); return; }
+        const { to, ...rest } = opts;
+        const ps = this.playerOf(to);
+        if (ps) this.send(ps.id, EV.SOUND, { name, opts: rest });
+      },
+    };
     this.bodies = []; // the players' bodies, in the order they joined (creatures look at these)
     this.entities = new EntityManager(this.world, () => this.bodies, this.audio);
     // An item goes to the player who touches it.
