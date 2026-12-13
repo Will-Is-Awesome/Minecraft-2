@@ -90,6 +90,9 @@ export function buildMultiplayer({ go }) {
   $('mp-join').addEventListener('click', join);
   $('mp-invite').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); join(); } });
 
+  // The wifi list follows the announcements while the panel is open.
+  setInterval(() => { if (!$('t-multi-panel')?.hidden) renderFound(); }, 2000);
+
   function refresh() {
     error('');
     $('mp-invite').value = '';
@@ -111,15 +114,22 @@ export function buildMultiplayer({ go }) {
       row.append(info, actions);
       list.append(row);
     }
-    // Servers found on the home wifi (desktop; they announce themselves).
-    const found = host()?.lan?.found?.() || [];
+    renderFound();
+  }
+
+  // Servers found on the home wifi (desktop; they announce themselves).
+  function renderFound() {
+    let found = [];
+    try { found = host()?.lan?.found?.() || []; } catch { /* none */ }
+    const mine = host()?.gameVersion;
     $('mp-found').hidden = found.length === 0;
     const fl = $('mp-found-list');
     fl.replaceChildren();
     for (const f of found) {
       const row = el('div', 'world-row');
       const info = el('div', 'world-text');
-      info.append(el('b', 'world-title', f.name), el('span', 'world-meta', `On your wifi · ${f.address}`));
+      const other = mine && f.version && f.version !== mine ? ` · plays Blockhaven ${f.version} (you have ${mine})` : '';
+      info.append(el('b', 'world-title', f.name), el('span', 'world-meta', `On your wifi · ${f.address}${other}`));
       const btn = el('button', 'small primary', 'Join');
       btn.addEventListener('click', () => {
         if (!savedServers().some((s) => s.fingerprint === f.fingerprint)) { error(`To join ${f.name}, ask the host for an invite and paste it below.`); return; }

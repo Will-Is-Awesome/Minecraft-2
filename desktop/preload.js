@@ -24,6 +24,8 @@ contextBridge.exposeInMainWorld('blockhavenHost', {
     read: () => ipcRenderer.sendSync('blockhaven:identity-read'),
     write: (text) => ipcRenderer.sendSync('blockhaven:identity-write', text),
   },
+  // Servers announcing themselves on the home wifi: [{ name, address, fingerprint, version }].
+  lan: { found: () => ipcRenderer.sendSync('blockhaven:lan-found') },
   serversFile: {
     read: () => ipcRenderer.sendSync('blockhaven:servers-read'),
     write: (text) => ipcRenderer.sendSync('blockhaven:servers-write', text),

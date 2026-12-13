@@ -118,6 +118,16 @@ ipcMain.on('blockhaven:achievements-read', (event) => {
 ipcMain.on('blockhaven:achievements-write', (event, text) => {
   event.returnValue = writeAchievements(app.getPath('userData'), text);
 });
+// Servers on the home wifi announce themselves (src/server/ways.js); the Multiplayer screen lists
+// the ones heard in the last 6 seconds.
+const lanFound = new Map();
+import(pathToFileURL(path.join(ROOT, 'src', 'server', 'ways.js')).href)
+  .then((ways) => ways.listen((s) => lanFound.set(s.fingerprint, { ...s, seen: Date.now() })))
+  .catch(() => { /* no wifi list on this computer */ });
+ipcMain.on('blockhaven:lan-found', (event) => {
+  const now = Date.now();
+  event.returnValue = [...lanFound.values()].filter((s) => now - s.seen < 6000).map(({ seen, ...s }) => s);
+});
 // Playing on servers: the player's identity key and the servers they joined.
 ipcMain.on('blockhaven:identity-read', (event) => {
   event.returnValue = readSmall(identityPath(launch.launcherDir, app.getPath('userData')));

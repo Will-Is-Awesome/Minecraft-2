@@ -2,13 +2,13 @@
 // WebSocket server. The game starts it for Invite friends; the Server app will start the same file.
 //
 //   node src/server/main.mjs --world <folder> [--port 47474] [--name <text>] [--view 8] [--seed N] [--flat]
+//                            [--no-upnp] [--no-announce]
 //
 // It ticks at 20 a second, saves every 30 seconds and when it stops. SIGINT, SIGTERM, a `stop`
 // message from the game, or the game going away send `closing` to every player, save, and exit 0.
 // An uncaught error is logged, a save is tried, and it exits 1. Lines go to stdout; under the game
 // (an Electron utility process) they also go to the game as { type: 'log' | 'ready' | 'invite' | ... }.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
@@ -19,6 +19,7 @@ import { PORT, MAX_MESSAGE } from '../net/protocol.js';
 import { socketConn } from '../net/socket.js';
 import { Host } from './host.js';
 import { readFolder, readServerFile } from './folder.js';
+import * as ways from './ways.js';
 
 const TICK = 0.05;
 const MAX_CATCH_UP = 4;
@@ -29,23 +30,16 @@ export function gameVersion() {
   return JSON.parse(fs.readFileSync(path.join(here, '..', '..', 'package.json'), 'utf8')).version;
 }
 
-/** This computer's own network addresses (the ways in come in a later part). */
-function localAddresses(port) {
-  const out = [];
-  for (const list of Object.values(os.networkInterfaces())) {
-    for (const a of list || []) if (a.family === 'IPv4' && !a.internal) out.push(`${a.address}:${port}`);
-  }
-  return out.length ? out.slice(0, 4) : [`localhost:${port}`];
-}
 
 /**
  * Start a server on a world folder (made when it has no world: from `seed` and `gen`).
- * addresses: where friends can reach it, as a list or (port) => list (default: this computer's).
+ * addresses: where friends can reach it, as a list or (port) => list (default: the ways in, see
+ * ways.js). upnp: ask the router to open the port. announce: say so on the home wifi. onWays(status).
  * Returns { port, host, stop(reason) }.
  */
 export async function start({
   world, port = PORT, name = null, view = 8, version = gameVersion(), onLog = (line) => console.log(line),
-  seed = null, gen = null, addresses = null, saveEvery = 30,
+  seed = null, gen = null, addresses = null, saveEvery = 30, upnp = false, announce = false, onWays = null,
 } = {}) {
   if (!world) throw new Error('A world folder is needed (--world <folder>)');
   const parts = readFolder(world);
@@ -58,11 +52,20 @@ export async function start({
     engine = new Engine({ seed: seed ?? Math.floor(Math.random() * 2 ** 31), genSettings: gen, save: null });
   }
   let actualPort = port;
+  // The ways in: this computer's wifi and Tailscale addresses, and the router's port mapping.
+  const found = ways.addresses();
+  const list = found.some((a) => a.kind === 'tailscale') ? ways.addresses({ tailscaleName: await ways.tailscaleName() }) : found;
+  const status = { list, internet: { state: upnp ? 'checking' : 'off', external: null } };
+  const own = () => {
+    const out = ways.inviteAddresses(status.list, actualPort, status.internet.external);
+    return out.length ? out : [`localhost:${actualPort}`];
+  };
   const host = new Host({
     engine, folder: world, identity, log: onLog, viewDistance: view, records: parts?.players || {},
     info: { name: name || parts?.world.name || path.basename(path.resolve(world)), version, mods: [] },
-    addresses: () => (typeof addresses === 'function' ? addresses(actualPort) : addresses || localAddresses(actualPort)),
+    addresses: () => (typeof addresses === 'function' ? addresses(actualPort) : addresses || own()),
   });
+  host.ways = status;
   host.save(); // the folder is a whole world, and the server's key is kept, from the start
 
   const wss = new WebSocketServer({ port, maxPayload: MAX_MESSAGE + 64 });
@@ -95,6 +98,17 @@ export async function start({
     try { host.save(); } catch (err) { onLog(`Saving failed: ${err.message}`); }
   }, saveEvery * 1000);
   onLog(`${host.info.name}: listening on port ${actualPort}`);
+  for (const a of list) onLog(`${a.kind === 'wifi' ? 'Home wifi' : 'Tailscale'}: ${a.label}:${actualPort}`);
+
+  // Friends outside the home: ask the router (in the background; invites made after include it).
+  let mapping = null;
+  const mapped = upnp ? ways.openPort(actualPort).then((m) => {
+    mapping = m;
+    status.internet = { state: m.ok ? 'open' : 'closed', external: m.external };
+    onLog(m.ok ? `Internet: ${m.external ? `${m.external}:${actualPort}` : 'the router opened the port (public address unknown)'}` : `Internet: the router did not open the port. ${ways.OUTSIDE_NOTE}`);
+    if (onWays) onWays(status);
+  }) : Promise.resolve();
+  const announcer = announce ? ways.announce({ name: host.info.name, port: actualPort, fingerprint: host.fingerprint, version }) : null;
 
   let stopped = null;
   return {
@@ -104,7 +118,10 @@ export async function start({
       if (!stopped) {
         stopped = (async () => {
           clearInterval(ticker); clearInterval(saver); clearInterval(heartbeat);
+          if (announcer) announcer.stop();
           await host.stop(reason);
+          await mapped;
+          if (mapping) await mapping.close();
           // Connections close by themselves once `closing` is out; a second at most.
           const until = Date.now() + 1000;
           while (wss.clients.size && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
@@ -128,6 +145,8 @@ function parseArgs(argv) {
     else if (a === '--view') o.view = Number(argv[++i]);
     else if (a === '--seed') o.seed = Number(argv[++i]);
     else if (a === '--flat') o.gen = { type: 'flat' };
+    else if (a === '--no-upnp') o.upnp = false;
+    else if (a === '--no-announce') o.announce = false;
   }
   return o;
 }
@@ -161,8 +180,9 @@ async function main() {
     });
   }
   const args = parseArgs(process.argv.slice(2));
-  server = await start({ ...args, onLog });
-  tell({ type: 'ready', port: server.port, fingerprint: server.host.fingerprint });
+  // As a program the server opens the router's port and announces itself on the wifi, unless told not to.
+  server = await start({ upnp: true, announce: true, ...args, onLog, onWays: (w) => tell({ type: 'ways', ways: w }) });
+  tell({ type: 'ready', port: server.port, fingerprint: server.host.fingerprint, ways: server.host.ways });
 }
 
 const runAsProgram = process.parentPort || (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url));
