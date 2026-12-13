@@ -38,6 +38,7 @@ import { readInvite } from './net/invite.js';
 import { OtherPlayers } from './client/players.js';
 import { Chat, renderPlayerList } from './client/chat.js';
 import { rememberServer, playerName } from './client/multiplayer.js';
+import { setupInviteFriends } from './client/invite-friends.js';
 
 const REACH = 5;
 
@@ -84,6 +85,7 @@ let onEngineEvent = (type, data) => { earlyEvents.push([type, data]); };
 // on a server: the engine is a RemoteEngine (src/client/remote.js), and nothing is saved here.
 const joinInvite = params.get('invite');
 let remote = null;
+let stoppingHost = false; // the host is stopping their own server (Invite friends)
 // A join that failed, or a server that went: a screen with the reason and a way back to the title.
 function showClosed(title, reason) {
   document.exitPointerLock?.();
@@ -122,7 +124,7 @@ if (remote) {
     worldId = `seed-${String(n).replace('-', 'm')}`;
     if (!worlds.getWorld(worldId)) worlds.createWorld({ id: worldId, name: `Seed ${n}`, seed: n });
   } else {
-    worldId = worlds.currentWorldId();
+    worldId = params.get('world') || worlds.currentWorldId(); // ?world=<id>: back from Invite friends
     if (!worldId || !worlds.getWorld(worldId)) worldId = worlds.listWorlds()[0]?.id;
     if (!worldId) worldId = worlds.createWorld({ name: worlds.uniqueName() }).id;
   }
@@ -573,7 +575,7 @@ const settingsScreen = buildSettingsScreen($('settings-screen'), {
 onFullscreenChange(() => { if (!$('settings-panel').hidden) settingsScreen.refresh(); });
 
 const showPanel = (id) => {
-  for (const p of ['main-panel', 'settings-panel', 'ach-panel']) $(p).hidden = p !== id;
+  for (const p of ['main-panel', 'settings-panel', 'ach-panel', 'invite-panel']) $(p).hidden = p !== id;
 };
 $('open-settings').addEventListener('click', () => { settingsScreen.refresh(); showPanel('settings-panel'); });
 // This world's achievements, with what was earned in other worlds tagged.
@@ -611,6 +613,7 @@ if (remote) {
   $('save-quit').textContent = 'Disconnect';
   $('save-note').textContent = `Playing on ${worldEntry.name}. The server saves the world.`;
   remote.onClose = (reason) => {
+    if (stoppingHost) return; // the host stopped their own server: the world reopens
     if (ui.screen) ui.closeScreen();
     state = 'closed';
     showClosed(remote.serverClosed ? 'The server closed' : 'Disconnected', reason);
@@ -651,7 +654,30 @@ function showPlayerList(on) {
   }
   el.hidden = !on;
 }
+// Invite friends (desktop single-player), and on the host's own game its panel.
+const hostingWorld = remote ? params.get('hosting') : null;
+async function stopHosting(then) {
+  stoppingHost = true;
+  streaming = false;
+  await window.blockhavenHost.hosting.stop();
+  pool.dispose();
+  location.href = then === 'world' ? `${location.pathname}?world=${encodeURIComponent(hostingWorld)}` : location.pathname;
+}
+const invite = setupInviteFriends({
+  $, remote, worldId, worldName: worldEntry.name, hostingWorld, showPanel, playerName: playerName(),
+  mods: loadedMods.filter((m) => m.ok).length,
+  // The server takes the world folder over: everything is saved, and this page writes no more.
+  beforeStart: () => { ui.stow(); writeSave(); if (saveError) throw new Error(saveError); saving = false; },
+  onFailed: () => { saving = true; },
+  stop: () => stopHosting('world'),
+});
+if (hostingWorld) {
+  $('save-quit').textContent = 'Stop inviting and quit to title';
+  $('save-note').textContent = 'Your world is open to friends. It saves automatically.';
+  invite.open();
+}
 $('save-quit').addEventListener('click', () => {
+  if (hostingWorld) { stopHosting('title'); return; }
   if (remote) { remote.close(); streaming = false; pool.dispose(); location.href = location.pathname; return; }
   ui.stow();
   writeSave();

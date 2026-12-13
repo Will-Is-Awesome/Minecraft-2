@@ -41,6 +41,8 @@
       <button id="play" class="primary" disabled>Generating world…</button>
       <button id="open-settings" class="secondary">Settings</button>
       <button id="open-achievements" class="secondary">Achievements</button>
+      <button id="invite-friends" class="secondary" hidden>Invite friends</button>
+      <p class="note" id="invite-why" hidden></p>
       <button id="save-quit" class="secondary">Save and quit to title</button>
       <p class="seed" id="mods-info" hidden></p>
       <div class="controls" id="controls-help"></div>
@@ -51,6 +53,25 @@
       <h2>Settings</h2>
       <div id="settings-screen"></div>
       <button class="secondary back">Done</button>
+    </div>
+
+    <div class="panel invite" id="invite-panel" hidden>
+      <h2>Invite friends</h2>
+      <p class="note">Your world is open to friends you invite. It keeps running while you are in menus.</p>
+      <div id="if-ways" class="if-ways"></div>
+      <div class="if-make">
+        <input id="if-name" type="text" maxlength="20" spellcheck="false" autocomplete="off" placeholder="Friend's name (optional)">
+        <button id="if-invite" class="primary">Make an invite</button>
+      </div>
+      <div id="if-result" hidden>
+        <div class="if-text"><input id="if-text" type="text" readonly><button id="if-copy" class="secondary">Copy</button></div>
+        <p class="note">Send this to your friend. It works once, for 7 days.</p>
+      </div>
+      <p class="note warn" id="if-error" hidden></p>
+      <h3 class="mp-sub">Playing now</h3>
+      <div id="if-online" class="if-online"></div>
+      <button id="if-stop" class="secondary">Stop inviting</button>
+      <button class="secondary back">Back</button>
     </div>
 
     <div class="panel achievements" id="ach-panel" hidden>

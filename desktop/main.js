@@ -1,11 +1,12 @@
 // Electron entry point: runs the browser game in its own desktop window.
-const { app, BrowserWindow, protocol, net, Menu, shell, ipcMain } = require('electron');
+const { app, BrowserWindow, protocol, net, Menu, shell, ipcMain, utilityProcess } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const { parseLaunchArgs, readModsManifest } = require('./launch-args');
 const { readAchievements, writeAchievements } = require('./achievements-file');
 const { identityPath, readSmall, writeSmall } = require('./player-files');
+const { createHosting } = require('./hosting');
 
 const ROOT = path.join(__dirname, '..');
 const pkg = require('../package.json');
@@ -128,6 +129,31 @@ ipcMain.on('blockhaven:lan-found', (event) => {
   const now = Date.now();
   event.returnValue = [...lanFound.values()].filter((s) => now - s.seen < 6000).map(({ seen, ...s }) => s);
 });
+// Invite friends: the open world's server in its own process (desktop/hosting.js).
+const hosting = createHosting({
+  fork: (file, args) => utilityProcess.fork(file, args, { serviceName: 'Blockhaven server', stdio: 'inherit' }),
+  serverPath: path.join(ROOT, 'src', 'server', 'main.mjs'),
+  gameVersion: launch.gameVersion || pkg.version,
+  onExit: (code) => { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('blockhaven:host-exit', code); },
+});
+const okOrError = (p) => p.then((value) => ({ ok: true, value }), (err) => ({ ok: false, error: err.message }));
+ipcMain.handle('blockhaven:host-start', (event, id, name) => {
+  if (!okId(id) || !fs.existsSync(path.join(worldDir(id), 'world.json'))) return { ok: false, error: 'This world has not been saved yet.' };
+  const shown = typeof name === 'string' && name.trim() ? name.trim().slice(0, 60) : 'Blockhaven world';
+  return okOrError(hosting.start({ worldId: id, worldDir: worldDir(id), name: shown }));
+});
+ipcMain.handle('blockhaven:host-invite', (event, name) => okOrError(hosting.invite({ name: name || null })));
+ipcMain.handle('blockhaven:host-stop', () => okOrError(hosting.stop()));
+ipcMain.on('blockhaven:host-status', (event) => { event.returnValue = hosting.status(); });
+// Quitting the game while hosting stops the server first (everyone is told, the world is saved).
+let quitting = false;
+app.on('before-quit', (event) => {
+  if (!hosting.running || quitting) return;
+  event.preventDefault();
+  quitting = true;
+  hosting.stop().finally(() => app.quit());
+});
+
 // Playing on servers: the player's identity key and the servers they joined.
 ipcMain.on('blockhaven:identity-read', (event) => {
   event.returnValue = readSmall(identityPath(launch.launcherDir, app.getPath('userData')));

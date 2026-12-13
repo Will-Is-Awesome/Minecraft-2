@@ -24,6 +24,15 @@ contextBridge.exposeInMainWorld('blockhavenHost', {
     read: () => ipcRenderer.sendSync('blockhaven:identity-read'),
     write: (text) => ipcRenderer.sendSync('blockhaven:identity-write', text),
   },
+  // Invite friends: the open world's server (desktop/hosting.js). start, invite and stop resolve to
+  // { ok, value | error }.
+  hosting: {
+    start: (worldId, name) => ipcRenderer.invoke('blockhaven:host-start', worldId, name),
+    invite: (name) => ipcRenderer.invoke('blockhaven:host-invite', name),
+    stop: () => ipcRenderer.invoke('blockhaven:host-stop'),
+    status: () => ipcRenderer.sendSync('blockhaven:host-status'),
+    onExit: (cb) => ipcRenderer.on('blockhaven:host-exit', (_e, code) => cb(code)),
+  },
   // Servers announcing themselves on the home wifi: [{ name, address, fingerprint, version }].
   lan: { found: () => ipcRenderer.sendSync('blockhaven:lan-found') },
   serversFile: {

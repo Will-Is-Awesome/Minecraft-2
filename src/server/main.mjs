@@ -145,6 +145,7 @@ function parseArgs(argv) {
     else if (a === '--view') o.view = Number(argv[++i]);
     else if (a === '--seed') o.seed = Number(argv[++i]);
     else if (a === '--flat') o.gen = { type: 'flat' };
+    else if (a === '--game-version') o.version = argv[++i];
     else if (a === '--no-upnp') o.upnp = false;
     else if (a === '--no-announce') o.announce = false;
   }

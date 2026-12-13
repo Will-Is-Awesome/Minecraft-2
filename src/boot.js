@@ -7,9 +7,9 @@ import { loadMods, MOD_API_VERSION } from './modding.js';
 const host = window.blockhavenHost || null;
 const mods = host && !host.safeMode ? host.mods || [] : [];
 // ?seed=… (for testing) goes straight into a world for that seed.
-// ?invite=… or ?join=… goes straight onto a server.
+// ?invite=… or ?join=… goes straight onto a server; ?world=<id> into that world (after Invite friends).
 const query = new URLSearchParams(location.search);
-const skipTitle = query.has('seed') || query.has('invite') || query.has('join');
+const skipTitle = query.has('seed') || query.has('invite') || query.has('join') || query.has('world');
 
 if (mods.length) {
   if (!skipTitle) {
