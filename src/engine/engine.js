@@ -414,7 +414,7 @@ export class Engine {
    */
   serializeParts({ all = false } = {}) {
     const world = {
-      format: FORMAT3, seed: this.seed, spawn: this.spawn, mode: this.players.get(LOCAL)?.mode ?? this.newMode,
+      format: FORMAT3, seed: this.seed, gen: this.world.settings, spawn: this.spawn, mode: this.players.get(LOCAL)?.mode ?? this.newMode,
       difficulty: this.difficulty, time: this.time, weather: this.weather.serialize(),
       tiles: this.world.data.serialize(), growth: this.world.serializeGrowth(),
     };

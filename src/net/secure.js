@@ -187,7 +187,8 @@ function secureConn(conn, box, sendKey, recvKey) {
     deliver(obj);
   };
   box.handOff((d) => { receiving = receiving.then(() => receive(d)); });
-  box.whenClosed(close);
+  // The connection went: what already arrived is still read before this side closes.
+  box.whenClosed(() => { receiving = receiving.then(close, close); });
   return {
     send(obj) {
       if (closed) return;

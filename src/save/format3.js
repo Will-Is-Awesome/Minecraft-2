@@ -1,5 +1,7 @@
 // The world in parts (format 3): what a world folder holds (see src/server/folder.js).
-//   world:   { format: 3, seed, spawn, mode, difficulty, time, weather, tiles, growth }
+//   world:   { format: 3, seed, gen, spawn, mode, difficulty, time, weather, tiles, growth } (gen: the
+//            generation settings, so a server can open the folder alone; a converted 2.5 file has
+//            none until the game saves it)
 //   players: { <id>: record }, a record being what PlayerState.serializeInto writes; the
 //            single-player (and a host's own) player is 'host'
 //   regions: { 'rx,rz': { 'cx,cz': [[index, blockId], ...] } }, the edits of 32 x 32 chunks

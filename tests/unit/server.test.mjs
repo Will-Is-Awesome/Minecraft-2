@@ -1,0 +1,111 @@
+// The server process (multiplayer step 2): started in this process on a free port, joined with
+// Node's own WebSocket through the real handshake.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { start } from '../../src/server/main.mjs';
+import { readFolder } from '../../src/server/folder.js';
+import { makeIdentity, clientHandshake } from '../../src/net/secure.js';
+import { readInvite } from '../../src/net/invite.js';
+import { openSocket } from '../../src/net/socket.js';
+import { until } from './hosthelp.mjs';
+
+const VERSION = '2.6.0-test';
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bh-server-'));
+const quiet = () => {};
+
+async function connect(server, inviteText, hello = {}, identity = null) {
+  const invite = readInvite(inviteText);
+  const conn = await openSocket(`ws://127.0.0.1:${server.port}`);
+  const id = identity || await makeIdentity();
+  const sc = await clientHandshake(conn, id, invite.fingerprint);
+  const msgs = [];
+  sc.onMessage((m) => msgs.push(m));
+  sc.send({ m: 'hello', version: VERSION, mods: [], key: id.publicKey, name: 'Ada', invite: invite.secret, ...hello });
+  await until(() => msgs.some((m) => m.m === 'welcome' || m.m === 'refuse'));
+  return { sc, msgs, identity: id, welcome: msgs.find((m) => m.m === 'welcome'), refuse: msgs.find((m) => m.m === 'refuse') };
+}
+
+test('a client joins with an invite and gets welcome', async () => {
+  const server = await start({ world: tmp(), port: 0, version: VERSION, onLog: quiet, seed: 11, gen: { type: 'flat' } });
+  try {
+    assert.ok(server.port > 0);
+    const c = await connect(server, server.host.makeInvite({ name: 'Ada' }));
+    assert.ok(c.welcome, c.refuse?.reason);
+    assert.equal(c.welcome.name, 'Ada');
+    assert.equal(c.welcome.seed, 11);
+    // The tick loop runs: the chunks around the player arrive.
+    await until(() => c.msgs.some((m) => m.m === 'edits'));
+  } finally { await server.stop(); }
+});
+
+test('a second use of the invite is refused', async () => {
+  const server = await start({ world: tmp(), port: 0, version: VERSION, onLog: quiet, seed: 11, gen: { type: 'flat' } });
+  try {
+    const invite = server.host.makeInvite({});
+    assert.ok((await connect(server, invite)).welcome);
+    const again = await connect(server, invite, { name: 'Bo' });
+    assert.match(again.refuse.reason, /already used/);
+  } finally { await server.stop(); }
+});
+
+test('stop sends closing, saves, and the world folder reopens with the player\'s record', async () => {
+  const dir = tmp();
+  const server = await start({ world: dir, port: 0, version: VERSION, onLog: quiet, seed: 11, gen: { type: 'flat' } });
+  const c = await connect(server, server.host.makeInvite({ name: 'Ada' }));
+  const you = c.welcome.you;
+  await new Promise((r) => setTimeout(r, 200));
+  server.host.engine.players.get(you).inv.slots[8] = { id: 3, count: 17 };
+  await server.stop('Closing for the night');
+  await until(() => c.msgs.some((m) => m.m === 'closing'));
+  assert.equal(c.msgs.find((m) => m.m === 'closing').reason, 'Closing for the night');
+  const parts = readFolder(dir);
+  assert.ok(parts, 'the folder has a world');
+  assert.equal(parts.world.seed, 11);
+  assert.deepEqual(parts.players[you].inv[8], { id: 3, count: 17 });
+  // Started again, the same server (same fingerprint) knows the player without an invite.
+  const again = await start({ world: dir, port: 0, version: VERSION, onLog: quiet });
+  try {
+    assert.equal(again.host.fingerprint, server.host.fingerprint);
+    const back = await connect(again, again.host.makeInvite({}), { invite: undefined }, c.identity);
+    assert.equal(back.welcome.you, you);
+    assert.deepEqual(again.host.engine.players.get(you).inv.slots[8], { id: 3, count: 17 });
+    assert.equal(again.host.engine.seed, 11);
+  } finally { await again.stop(); }
+});
+
+test('a client with mods is refused', async () => {
+  const server = await start({ world: tmp(), port: 0, version: VERSION, onLog: quiet, seed: 11, gen: { type: 'flat' } });
+  try {
+    const c = await connect(server, server.host.makeInvite({}), { mods: [{ id: 'brassworks', version: '2.1.1' }] });
+    assert.ok(!c.welcome);
+    assert.match(c.refuse.reason, /[Mm]ods/);
+  } finally { await server.stop(); }
+});
+
+test('a client with another game version is refused', async () => {
+  const server = await start({ world: tmp(), port: 0, version: VERSION, onLog: quiet, seed: 11, gen: { type: 'flat' } });
+  try {
+    const c = await connect(server, server.host.makeInvite({}), { version: '2.5.3' });
+    assert.ok(!c.welcome);
+    assert.match(c.refuse.reason, /2\.6\.0-test/);
+    assert.match(c.refuse.reason, /2\.5\.3/);
+  } finally { await server.stop(); }
+});
+
+test('the command line starts a server that stops cleanly on SIGTERM', async () => {
+  const { spawn } = await import('node:child_process');
+  const dir = tmp();
+  const child = spawn(process.execPath, [new URL('../../src/server/main.mjs', import.meta.url).pathname, '--world', dir, '--port', '0', '--seed', '5', '--flat'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  child.stderr.on('data', (d) => { out += d; });
+  await until(() => /listening on port \d+/i.test(out), 20000);
+  child.kill('SIGTERM');
+  const code = await new Promise((r) => child.on('exit', r));
+  assert.equal(code, 0, out);
+  assert.equal(readFolder(dir).world.seed, 5);
+  assert.ok(fs.existsSync(path.join(dir, 'server.json')));
+});
