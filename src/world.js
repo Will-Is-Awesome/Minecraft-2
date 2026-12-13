@@ -128,6 +128,7 @@ export class World {
     this.wanted = () => true;  // (cx, cz): is a column still worth keeping when it arrives?
     this.onWork = null;        // (t0, t1): main-thread time spent on chunk loading work
     this.editing = false;      // inside setBlock: dirtied sections count as edits
+    this.editedSince = new Set(); // chunk keys whose edits changed since the last save in parts
   }
 
   attachPool(pool) { this.pool = pool; }
@@ -246,6 +247,7 @@ export class World {
     let m = this.mods.get(mk);
     if (!m) { m = new Map(); this.mods.set(mk, m); }
     m.set(i, id);
+    this.editedSince.add(mk);
     this.editing = true;
     try {
       this.light.onBlockChanged(x, y, z, old, id);
@@ -308,6 +310,7 @@ export class World {
     let m = this.mods.get(mk);
     if (!m) { m = new Map(); this.mods.set(mk, m); }
     m.set(i, id);
+    this.editedSince.add(mk);
   }
 
   // Steps the furnaces in loaded chunks (every frame the game is not paused).

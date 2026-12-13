@@ -17,6 +17,7 @@ import * as uses from './use-rules.js';
 import * as screens from './screens.js';
 import * as achievements from './achievements.js';
 import { raycast } from '../physics.js';
+import { FORMAT3, HOST, regionOf } from '../save/format3.js';
 
 export const LOCAL = 'local';
 export const FORMAT = 2;
@@ -381,7 +382,50 @@ export class Engine {
     this.entities.spawnItem(id, count, p[0], p[1] + 0.3, p[2], dur);
   }
 
+  /** Add a player from their record (format 3; see src/save/format3.js), or a new one. */
+  loadPlayer(id, record) { return this.addPlayer(id, record || null); }
+
+  /**
+   * Take a player out of the world (they left): an open screen closes and what the cursor and
+   * grids held goes back to the inventory (what does not fit drops at their feet). Returns their record.
+   */
+  removePlayer(id) {
+    const ps = this.players.get(id);
+    if (!ps) return null;
+    ps.screen = null;
+    ps.returnAll((sid, count, dur) => this.dropAtFeet(ps, sid, count, dur));
+    const record = ps.serializeInto({});
+    this.players.delete(id);
+    this.bodies.splice(this.bodies.indexOf(ps.body), 1);
+    return record;
+  }
+
   // ---------- Saving ----------
+  /**
+   * The world in parts (format 3): world info, every player's record ('host' for LOCAL), and the
+   * regions whose chunks' edits changed since the last call (every region with `all`).
+   */
+  serializeParts({ all = false } = {}) {
+    const world = {
+      format: FORMAT3, seed: this.seed, spawn: this.spawn, mode: this.players.get(LOCAL)?.mode ?? this.newMode,
+      difficulty: this.difficulty, time: this.time, weather: this.weather.serialize(),
+      tiles: this.world.data.serialize(), growth: this.world.serializeGrowth(),
+    };
+    const players = {};
+    for (const [id, ps] of this.players) players[id === LOCAL ? HOST : id] = ps.serializeInto({});
+    const mods = this.world.serializeMods();
+    const changed = all ? null : this.world.editedSince;
+    const picked = {};
+    for (const k of Object.keys(mods)) if (!changed || changed.has(k)) picked[k] = mods[k];
+    // A chunk whose edits are all gone still rewrites its region (as an empty list).
+    if (changed) for (const k of changed) if (!picked[k]) picked[k] = [];
+    this.world.editedSince = new Set();
+    const regions = {};
+    for (const k of Object.keys(picked)) (regions[regionOf(k)] ||= {})[k] = picked[k];
+    // A changed region is written whole: add its unchanged chunks.
+    if (changed) for (const k of Object.keys(mods)) { const r = regions[regionOf(k)]; if (r && !r[k]) r[k] = mods[k]; }
+    return { world, players, regions };
+  }
   /** The world as a format 2 save, with the LOCAL player's fields. */
   serialize() {
     const save = { format: FORMAT, seed: this.seed, spawn: this.spawn };
