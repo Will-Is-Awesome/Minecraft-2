@@ -92,6 +92,10 @@ Multiplayer screen, the ways in (home wifi, Tailscale, the router via UPnP) and 
 pause menu. Online play needs the same game version and, until step 3, no mods. Step 3 is mod API
 2.0 (mods on both sides, mod data in the world folder); the launcher passing `--launcher-dir` (one
 identity key per launcher) and the Server app come in step 5. New content moves to 2.7.
+Known after step 2: the server makes new chunks on its main thread, so when many players explore new
+ground at once about 1 tick in 20 takes ~50 ms (`tests/perf/server-load.mjs`); moving generation off
+that thread is open. The server trusts players' movement more than a public server should (height,
+walls between steps, fall damage); fine for friends-only servers.
 
 ## Parked
 
