@@ -25,6 +25,8 @@ const ID_RE = /^[a-z0-9-]{1,40}$/;
 const files = (typeof window !== 'undefined' && window.blockhavenHost?.worldFiles) || null;
 /** True when saves go to files (the desktop app), false for browser storage. */
 export const savesToFiles = Boolean(files);
+// The desktop app keeps each world as a folder of parts (format 3, src/save/format3.js).
+export const savesToFolders = Boolean(files && files.writeParts);
 
 function readJSON(key, fallback) {
   try {
@@ -146,6 +148,12 @@ export function readSave(id) {
     console.warn(`Could not read the save of world ${id}`, e);
     return null;
   }
+}
+
+/** Writes the world in parts (format 3; desktop only). Throws if it couldn't be saved. */
+export function writeParts(id, parts) {
+  const err = files.writeParts(id, JSON.stringify(parts));
+  if (err) throw new Error(err);
 }
 
 /** Writes the world's save. Throws if it couldn't be saved (disk or browser storage full). */

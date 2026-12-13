@@ -128,7 +128,8 @@ function writeSave() {
   // synchronous IPC), so a save that returned is on disk.
   let saved = false;
   try {
-    worlds.writeSave(worldId, engine.serialize());
+    if (worlds.savesToFolders) worlds.writeParts(worldId, engine.serializeParts());
+    else worlds.writeSave(worldId, engine.serialize());
     saved = true;
     worlds.updateWorld(worldId, { mode: player.mode, difficulty: engine.difficulty, lastPlayed: Date.now() });
     saveError = '';

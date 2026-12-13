@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld('blockhavenHost', {
   worldFiles: {
     read: (id) => ipcRenderer.sendSync('blockhaven:world-read', id),
     write: (id, text) => ipcRenderer.sendSync('blockhaven:world-write', id, text),
+    // A world in parts (format 3): only the regions given are rewritten.
+    writeParts: (id, text) => ipcRenderer.sendSync('blockhaven:world-write-parts', id, text),
+    folder: (id) => ipcRenderer.sendSync('blockhaven:world-folder', id),
     remove: (id) => ipcRenderer.sendSync('blockhaven:world-delete', id),
   },
   // The achievements record for the whole installation (see src/achievement-record.js).
