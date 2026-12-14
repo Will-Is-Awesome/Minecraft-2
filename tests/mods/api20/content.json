@@ -1,0 +1,5 @@
+{
+  "blocks": {
+    "beacon": { "name": "Test Beacon", "texture": "#40a0c0", "hardness": 1 }
+  }
+}

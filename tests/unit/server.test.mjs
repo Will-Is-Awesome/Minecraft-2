@@ -109,3 +109,29 @@ test('the command line starts a server that stops cleanly on SIGTERM', async () 
   assert.equal(readFolder(dir).world.seed, 5);
   assert.ok(fs.existsSync(path.join(dir, 'server.json')));
 });
+
+test('a server runs the mods of a launcher manifest and its players need them', async () => {
+  const MODS = path.resolve('tests/mods');
+  const manifest = path.join(tmp(), 'mods.json');
+  fs.writeFileSync(manifest, JSON.stringify({ schemaVersion: 1, mods: [
+    { id: 'api20', name: 'API 2.0 test', version: '1.0.0', path: path.join(MODS, 'api20'), entrypoints: { content: 'content.json', main: 'main.js' } },
+    { id: 'api20_client', name: 'API 2.0 client test', version: '1.0.0', path: path.join(MODS, 'api20_client'), entrypoints: { main: 'main.js' } },
+  ] }));
+  const dir = tmp();
+  const server = await start({ world: dir, port: 0, version: VERSION, onLog: quiet, seed: 11, gen: { type: 'flat' }, mods: manifest });
+  try {
+    assert.deepEqual(server.host.info.mods, [
+      { id: 'api20', name: 'API 2.0 test', version: '1.0.0', environment: 'both' },
+      { id: 'api20_client', name: 'API 2.0 client test', version: '1.0.0', environment: 'client' },
+    ]);
+    const beacon = server.host.engine.ids.blocks['api20:beacon'];
+    assert.ok(beacon > 0, 'the mod\'s block has an id in the world\'s table');
+    const none = await connect(server, server.host.makeInvite({ name: 'Ada' }));
+    assert.equal(none.refuse?.reason, 'This server runs different mods. It needs API 2.0 test 1.0.0.');
+    const same = await connect(server, server.host.makeInvite({ name: 'Bo' }), { name: 'Bo', mods: [{ id: 'api20', name: 'API 2.0 test', version: '1.0.0', environment: 'both' }] });
+    assert.ok(same.welcome, same.refuse?.reason);
+    assert.equal(same.welcome.ids.blocks['api20:beacon'], beacon);
+    same.sc.close();
+  } finally { await server.stop(); }
+  assert.equal(readFolder(dir).world.ids.blocks['api20:beacon'] > 0, true, 'the table is saved in world.json');
+});

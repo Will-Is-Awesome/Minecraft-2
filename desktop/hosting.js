@@ -23,9 +23,10 @@ function freePort(first = FIRST_PORT) {
 
 /**
  * fork(modulePath, args): starts the server process (utilityProcess.fork). serverPath: main.mjs.
+ * modsManifest: the launcher's mods manifest the game runs with (null: no mods).
  * onExit(code): the server ended (stopped or crashed).
  */
-function createHosting({ fork, serverPath, gameVersion, onExit = () => {} }) {
+function createHosting({ fork, serverPath, gameVersion, modsManifest = null, onExit = () => {} }) {
   let run = null; // { child, worldId, port, fingerprint, ways, log, waiters }
 
   const ask = (msg, answer, timeoutMs = 10000) => new Promise((resolve, reject) => {
@@ -41,7 +42,9 @@ function createHosting({ fork, serverPath, gameVersion, onExit = () => {} }) {
     async start({ worldId, worldDir, name }) {
       if (run) throw new Error('Already hosting a world.');
       const port = await freePort();
-      const child = fork(serverPath, ['--world', worldDir, '--port', String(port), '--name', String(name || 'Blockhaven world'), '--game-version', gameVersion]);
+      const args = ['--world', worldDir, '--port', String(port), '--name', String(name || 'Blockhaven world'), '--game-version', gameVersion];
+      if (modsManifest) args.push('--mods', modsManifest); // the game's mods run on its server too
+      const child = fork(serverPath, args);
       run = { child, worldId, port, fingerprint: null, ways: null, log: [], waiters: new Set(), exited: null };
       const me = run;
       me.exited = new Promise((resolve) => child.once('exit', (code) => {

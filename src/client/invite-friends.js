@@ -7,9 +7,8 @@ const host = () => window.blockhavenHost || null;
 export const OUTSIDE_NOTE = 'Friends outside your home can join only if the router lets them in.';
 
 /** Why Invite friends can't be used here, or null when it can. */
-export function whyNot({ mods }) {
+export function whyNot() {
   if (!host()?.hosting) return 'Invite friends works in the desktop app.';
-  if (mods > 0) return 'Mods can\'t be used online yet (they come online in a later update). Start Blockhaven without mods to invite friends.';
   return null;
 }
 
@@ -30,7 +29,7 @@ export function wayLines(ways, port) {
 }
 
 /**
- * Wire the pause menu. ctx: { $, remote, worldId, worldName, mods, hostingWorld (the world id when
+ * Wire the pause menu. ctx: { $, remote, worldId, worldName, hostingWorld (the world id when
  * this page is the host's game), showPanel, beforeStart() (stow and save), onError(text) }.
  * Returns { open() } for the host's game.
  */
@@ -42,7 +41,7 @@ export function setupInviteFriends(ctx) {
   if (remote && !hostingWorld) return { open() {} };
   btn.hidden = false;
   if (!remote) {
-    const reason = whyNot({ mods: ctx.mods });
+    const reason = whyNot();
     btn.disabled = Boolean(reason);
     why.hidden = !reason;
     why.textContent = reason || '';

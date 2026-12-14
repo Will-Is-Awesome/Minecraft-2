@@ -2,13 +2,14 @@
 // { m: '<name>', ...fields } of at most MAX_MESSAGE bytes. Runs in Node and in the page.
 //
 // client -> server
-//   hello   { version, mods: [], key, name, invite?, localToken? }
+//   hello   { version, mods, key, name, invite?, localToken? }  mods: [{ id, name, version, environment }]
 //   act     { a }                       an engine action, as in step 1
 //   chat    { text }                    1-256 characters; '/' starts an admin command
 //   bye     {}
 //   mod     { mod, name, data }         a mod's message (api.net), data JSON of at most 4096 characters
 // server -> client
-//   welcome { server, you, name, seed, gen, spawn, time, weather, difficulty, players, viewDistance }
+//   welcome { server, you, name, seed, gen, spawn, time, weather, difficulty, players, viewDistance,
+//             ids, mods }                ids: the world's mod id table; mods: the server's mods
 //   refuse  { reason }                  plain words, shown to the player
 //   edits   { cx, cz, list }            a chunk's edits, once when the client comes near it
 //   block   { x, y, z, id }             a block changed

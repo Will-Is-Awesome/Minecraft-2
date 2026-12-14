@@ -32,8 +32,7 @@ import * as screens from './engine/screens.js';
 import * as achievements from './engine/achievements.js';
 import { newMining, mineStep } from './client/mining.js';
 import { EAT_SECONDS } from './engine/use-rules.js';
-import { RemoteEngine } from './client/remote.js';
-import { loadIdentity, gameVersion } from './client/identity.js';
+import { joined, onJoinedEvent } from './client/joining.js';
 import { readInvite } from './net/invite.js';
 import { OtherPlayers } from './client/players.js';
 import { Chat, renderPlayerList } from './client/chat.js';
@@ -99,18 +98,15 @@ if (joinInvite || params.has('join')) {
   $('menu').hidden = false;
   $('world-name').textContent = readInvite(joinInvite)?.server || 'Server';
   $('play').textContent = `Joining ${readInvite(joinInvite)?.server || 'the server'}…`;
-  try {
-    remote = await RemoteEngine.connect({
-      url: params.get('join'), invite: joinInvite, identity: await loadIdentity(), version: await gameVersion(),
-      mods: loadedMods.filter((m) => m.ok).map((m) => m.id), name: params.get('name') || playerName(),
-      localToken: params.get('token'), fingerprint: params.get('fp'), sink: (id, type, data) => onEngineEvent(type, data),
-    });
-    // Listed on the Multiplayer screen from now on (the host's own game joins its own world).
-    if (!params.get('token')) rememberServer({ fingerprint: remote.fingerprint, name: remote.serverName, address: remote.url });
-  } catch (err) {
-    showClosed('Could not join', err.message);
+  // boot.js connected (client/joining.js), before loading the mods.
+  remote = joined.remote;
+  if (!remote) {
+    showClosed('Could not join', joined.error || 'Could not reach the server.');
     await new Promise(() => {}); // the page stays on that screen
   }
+  onJoinedEvent((type, data) => onEngineEvent(type, data));
+  // Listed on the Multiplayer screen from now on (the host's own game joins its own world).
+  if (!params.get('token')) rememberServer({ fingerprint: remote.fingerprint, name: remote.serverName, address: remote.url });
 }
 
 let worldId = null, worldEntry, save = null, seed, pending = null;
@@ -682,7 +678,6 @@ async function stopHosting(then) {
 }
 const invite = setupInviteFriends({
   $, remote, worldId, worldName: worldEntry.name, hostingWorld, showPanel, playerName: playerName(),
-  mods: loadedMods.filter((m) => m.ok).length,
   // The server takes the world folder over: everything is saved, and this page writes no more.
   beforeStart: () => { ui.stow(); writeSave(); if (saveError) throw new Error(saveError); saving = false; },
   onFailed: () => { saving = true; },

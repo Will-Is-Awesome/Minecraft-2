@@ -62,10 +62,11 @@ export async function startGame({ query = '?seed=e2e', host = null, viewport = {
 /**
  * Several games in one browser, each in its own context (its own storage, so its own identity),
  * opened at base + each query, and ready. Returns { pages: [{ page, errors }], base, close }.
+ * modsDir: a mods folder served at /_mods/; init: a script run before each page (window.blockhavenHost).
  */
-export async function startPages(queries, { viewport = { width: 960, height: 600 }, ready = true } = {}) {
+export async function startPages(queries, { viewport = { width: 960, height: 600 }, ready = true, modsDir = null, init = null } = {}) {
   const { chromium } = require('playwright');
-  const server = await serve(null);
+  const server = await serve(modsDir);
   const base = `http://127.0.0.1:${server.address().port}/`;
   const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
   const close = async () => { await browser.close(); server.close(); };
@@ -76,6 +77,7 @@ export async function startPages(queries, { viewport = { width: 960, height: 600
       const errors = [];
       page.on('pageerror', (e) => errors.push(String(e)));
       page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+      if (init) await page.addInitScript(init);
       await page.goto(base + q);
       pages.push({ page, errors });
     }

@@ -136,6 +136,7 @@ const hosting = createHosting({
   fork: (file, args) => utilityProcess.fork(file, args, { serviceName: 'Blockhaven server', stdio: 'inherit' }),
   serverPath: path.join(ROOT, 'src', 'server', 'main.mjs'),
   gameVersion: launch.gameVersion || pkg.version,
+  modsManifest: launch.safeMode ? null : launch.modsManifest,
   onExit: (code) => { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('blockhaven:host-exit', code); },
 });
 const okOrError = (p) => p.then((value) => ({ ok: true, value }), (err) => ({ ok: false, error: err.message }));

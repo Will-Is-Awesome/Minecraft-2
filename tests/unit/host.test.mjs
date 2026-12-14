@@ -394,3 +394,22 @@ test('a message too big or for no mod is dropped by the server', async () => {
   assert.ok(h.host.sessions.has(a.you), 'still connected');
   connectServer(null);
 });
+
+test('a player with other mods is refused with what differs', async () => {
+  const mods = [{ id: 'gears', name: 'Gears', version: '2.0.0', environment: 'both' }];
+  const h = await setup({ info: { name: 'Test world', version: '2.6.0-test', mods } });
+  const none = await join(h, 'Ada');
+  assert.equal(none.last('refuse')?.reason, 'This server runs different mods. It needs Gears 2.0.0.');
+  const other = await join(h, 'Bo', { hello: { mods: [{ id: 'gears', name: 'Gears', version: '2.0.1', environment: 'both' }] } });
+  assert.equal(other.last('refuse')?.reason, 'This server runs different mods. It runs Gears 2.0.0; you have 2.0.1.');
+});
+
+test('a player with the same mods joins and the welcome carries the id table', async () => {
+  const mods = [{ id: 'gears', name: 'Gears', version: '2.0.0', environment: 'both' }];
+  const h = await setup({ info: { name: 'Test world', version: '2.6.0-test', mods } });
+  h.engine.ids.blocks['gears:cog'] = 70;
+  const a = await join(h, 'Ada', { hello: { mods } });
+  assert.ok(a.welcome, a.last('refuse')?.reason);
+  assert.deepEqual(a.welcome.ids.blocks, { 'gears:cog': 70 });
+  assert.deepEqual(a.welcome.mods, mods);
+});

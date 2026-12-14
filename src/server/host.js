@@ -14,6 +14,7 @@ import { PORT, MAX_CHAT } from '../net/protocol.js';
 import { achievementById } from '../achievements.js';
 import { runCommand } from './commands.js';
 import { emitServer, receiveNet } from '../modding.js';
+import { modsDiffer, refusal } from '../net/mods.js';
 import { EV } from '../engine/events.js';
 import { LIT } from '../world.js';
 import { HOST } from '../save/format3.js';
@@ -74,7 +75,7 @@ export class Host {
   /**
    * engine: the world's Engine (its sink and the world's onSet are the host's from now on).
    * folder: the world folder (saves, server.json), or null to keep everything in memory.
-   * info: { name, version, mods }. identity: the server's key pair (secure.js makeIdentity).
+   * info: { name, version, mods } (mods: [{ id, name, version, environment }] the server runs). identity: the server's key pair (secure.js makeIdentity).
    * clock: milliseconds. log(line). viewDistance: chunks. addresses(): where friends can reach the
    * server (for invites). records: saved player records by id, for players not playing now.
    */
@@ -162,7 +163,8 @@ export class Host {
     if (!hello || hello.m !== 'hello') return 'The game did not say hello.';
     if (this.stopping) return 'The server is closing.';
     if (hello.version !== this.info.version) return `This server plays Blockhaven ${this.info.version}; you have ${String(hello.version).slice(0, 40)}.`;
-    if (!Array.isArray(hello.mods) || hello.mods.length) return 'Mods can\'t be used online yet (they come online in a later update). Start Blockhaven without mods to join.';
+    const differs = modsDiffer(this.info.mods, hello.mods, { allowClientMods: this.server.allowClientMods === true });
+    if (differs) return refusal(differs);
     const name = cleanName(hello.name);
     let who = null;
     if (typeof hello.localToken === 'string' && this.localTokens.delete(hello.localToken)) {
@@ -204,6 +206,7 @@ export class Host {
       m: 'welcome', server: this.info.name, you: who.id, name: rec.name, seed: e.seed, gen: e.world.settings, spawn: e.spawn,
       time: e.time, weather: e.weather.serialize(), difficulty: e.difficulty, players: this.online(),
       viewDistance: this.viewDistance, pos: [...ps.body.pos], yaw: ps.body.yaw, pitch: ps.body.pitch,
+      ids: e.ids, mods: this.info.mods,
     });
     this.sendSelf(session, ps, true);
     const joined = { m: 'joined', id: who.id, name: rec.name, admin: Boolean(rec.admin) };

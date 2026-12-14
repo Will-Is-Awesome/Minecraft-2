@@ -26,6 +26,7 @@ import { clientHandshake } from '../net/secure.js';
 import { readInvite } from '../net/invite.js';
 import { openSocket } from '../net/socket.js';
 import { receiveNet } from '../modding.js';
+import { modList } from '../net/mods.js';
 
 const MOVE_EVERY = 1 / 30; // seconds between reports of the player's movement
 const JOIN_TIMEOUT = 15000;
@@ -39,13 +40,15 @@ export class RemoteEngine {
   /**
    * Join a server. invite: bh-invite text (or a read invite); url: where to connect (default: the
    * invite's first address); conn: an open connection instead (tests); identity: the player's key
-   * pair; version, mods, name: for the hello; localToken: the host's own game. sink(playerId,
+   * pair; version, mods ([{ id, name, version, environment }]), name: for the hello; localToken: the
+   * host's own game. welcomed(welcome): awaited once the server let the player in, before the world
+   * is made (the game loads its mods there, with the welcome's id table). sink(playerId,
    * type, data): the engine's events, as the Engine sends them. Resolves once the server welcomed
    * the player and sent the chunk they stand in; throws Error(the server's reason) when refused.
    */
   static async connect({
     url = null, conn = null, invite = null, identity, version, mods = [], name = 'Player', localToken = null,
-    fingerprint = null, sink = () => {}, clock = () => performance.now() / 1000, timeout = JOIN_TIMEOUT,
+    fingerprint = null, welcomed = null, sink = () => {}, clock = () => performance.now() / 1000, timeout = JOIN_TIMEOUT,
   }) {
     const inv = typeof invite === 'string' ? readInvite(invite) : invite;
     const fp = fingerprint || inv?.fingerprint;
@@ -62,7 +65,7 @@ export class RemoteEngine {
     let engine = null, wake = null, gone = false;
     sc.onMessage((m) => { if (engine) engine.receive(m); else { queue.push(m); if (wake) wake(); } });
     sc.onClose(() => { gone = true; if (engine) engine.dropped(); else if (wake) wake(); });
-    sc.send({ m: 'hello', version, mods: mods.map((m) => (typeof m === 'string' ? m : m.id)), key: identity.publicKey, name, invite: inv?.secret, localToken });
+    sc.send({ m: 'hello', version, mods: modList(mods), key: identity.publicKey, name, invite: inv?.secret, localToken });
     const welcome = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => { sc.close(); reject(new Error('The server did not answer.')); }, timeout);
       const look = () => {
@@ -77,6 +80,9 @@ export class RemoteEngine {
       look();
     });
     wake = null;
+    if (welcomed) {
+      try { await welcomed(welcome); } catch (err) { sc.close(); throw err; }
+    }
     engine = new RemoteEngine(sc, welcome, { sink, clock, serverName: String(welcome.server || inv?.server || 'Server').slice(0, 100) });
     engine.url = reached;
     engine.fingerprint = fp;

@@ -2,7 +2,10 @@
 // WebSocket server. The game starts it for Invite friends; the Server app will start the same file.
 //
 //   node src/server/main.mjs --world <folder> [--port 47474] [--name <text>] [--view 8] [--seed N] [--flat]
-//                            [--no-upnp] [--no-announce]
+//                            [--no-upnp] [--no-announce] [--mods <launcher mods manifest>]
+//
+// --mods: the mods the launcher resolved (as it gives the game, docs/launch-contract.md in the
+// launcher). Their server side runs here; client-only mods are listed for players, not run.
 //
 // It ticks at 20 a second, saves every 30 seconds and when it stops. SIGINT, SIGTERM, a `stop`
 // message from the game, or the game going away send `closing` to every player, save, and exit 0.
@@ -10,7 +13,8 @@
 // (an Electron utility process) they also go to the game as { type: 'log' | 'ready' | 'invite' | ... }.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Engine } from '../engine/engine.js';
 import { join } from '../save/format3.js';
@@ -18,13 +22,31 @@ import { makeIdentity } from '../net/secure.js';
 import { PORT, MAX_MESSAGE } from '../net/protocol.js';
 import { socketConn } from '../net/socket.js';
 import { Host } from './host.js';
-import { setIdTable, connectServer, connectNet } from '../modding.js';
+import { setIdTable, connectServer, connectNet, loadMods, emitServer } from '../modding.js';
+import { modList } from '../net/mods.js';
 import { readFolder, readServerFile } from './folder.js';
 import * as ways from './ways.js';
 
 const TICK = 0.05;
 const MAX_CATCH_UP = 4;
 const here = path.dirname(fileURLToPath(import.meta.url));
+const { readModsManifest } = createRequire(import.meta.url)('../../desktop/launch-args.js');
+
+/**
+ * Load the mods a launcher manifest lists (their server side), with the world's id table `ids`.
+ * Returns the mods the server runs, as players must match them ([{ id, name, version, environment }]).
+ */
+async function loadServerMods(manifest, ids, onLog) {
+  setIdTable(ids);
+  if (!manifest) return [];
+  const { mods, errors } = readModsManifest(manifest);
+  for (const e of errors) onLog(e);
+  if (!mods.length) return [];
+  const entries = mods.map((m) => ({ ...m, base: pathToFileURL(m.dir + path.sep).href }));
+  const loaded = await loadMods(entries, { sides: ['server'], read: async (url) => fs.readFileSync(fileURLToPath(url), 'utf8') });
+  for (const r of loaded) if (!r.ok) onLog(`Mod ${r.name} did not load: ${r.error}`);
+  return modList(loaded.filter((r) => r.ok));
+}
 
 /** The game's version, from its package.json. */
 export function gameVersion() {
@@ -40,20 +62,23 @@ export function gameVersion() {
  */
 export async function start({
   world, port = PORT, name = null, view = 8, version = gameVersion(), onLog = (line) => console.log(line),
-  seed = null, gen = null, addresses = null, saveEvery = 30, upnp = false, announce = false, onWays = null,
+  seed = null, gen = null, addresses = null, saveEvery = 30, upnp = false, announce = false, onWays = null, mods = null,
 } = {}) {
   if (!world) throw new Error('A world folder is needed (--world <folder>)');
   const parts = readFolder(world);
   const saved = readServerFile(world) || {};
   const identity = saved.identity || await makeIdentity();
+  // Mods' ids come from the world (new ones are written into it), so every game on it agrees; they
+  // load before the world is made, as their ores and blocks are part of it.
+  const ids = { blocks: { ...parts?.world.ids?.blocks }, items: { ...parts?.world.ids?.items } };
+  const running = await loadServerMods(mods, ids, onLog);
   let engine;
   if (parts) {
     engine = new Engine({ seed: parts.world.seed, genSettings: parts.world.gen || gen, save: join(parts, null) });
   } else {
     engine = new Engine({ seed: seed ?? Math.floor(Math.random() * 2 ** 31), genSettings: gen, save: null });
   }
-  // Mods' ids come from the world (and new ones are written into it), so every game on it agrees.
-  setIdTable(engine.ids);
+  engine.ids = ids;
   let actualPort = port;
   // The ways in: this computer's wifi and Tailscale addresses, and the router's port mapping.
   const found = ways.addresses();
@@ -65,7 +90,7 @@ export async function start({
   };
   const host = new Host({
     engine, folder: world, identity, log: onLog, viewDistance: view, records: parts?.players || {},
-    info: { name: name || parts?.world.name || path.basename(path.resolve(world)), version, mods: [] },
+    info: { name: name || parts?.world.name || path.basename(path.resolve(world)), version, mods: running },
     addresses: () => (typeof addresses === 'function' ? addresses(actualPort) : addresses || own()),
   });
   host.ways = status;
@@ -97,12 +122,13 @@ export async function start({
     behind += (now - last) / 1000;
     last = now;
     let n = 0;
-    while (behind >= TICK && n < MAX_CATCH_UP) { host.tick(TICK); behind -= TICK; n++; }
+    while (behind >= TICK && n < MAX_CATCH_UP) { host.tick(TICK); emitServer('tick', { dt: TICK }); behind -= TICK; n++; }
     if (behind >= TICK) behind = 0; // too far behind: the world slows down rather than racing
   }, TICK * 1000);
   const saver = setInterval(() => {
     try { host.save(); } catch (err) { onLog(`Saving failed: ${err.message}`); }
   }, saveEvery * 1000);
+  emitServer('ready', {});
   onLog(`${host.info.name}: listening on port ${actualPort}`);
   for (const a of list) onLog(`${a.kind === 'wifi' ? 'Home wifi' : 'Tailscale'}: ${a.label}:${actualPort}`);
 
@@ -154,6 +180,7 @@ function parseArgs(argv) {
     else if (a === '--game-version') o.version = argv[++i];
     else if (a === '--no-upnp') o.upnp = false;
     else if (a === '--no-announce') o.announce = false;
+    else if (a === '--mods') o.mods = argv[++i];
   }
   return o;
 }

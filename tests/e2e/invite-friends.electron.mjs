@@ -2,7 +2,9 @@
 //   xvfb-run -a node tests/e2e/invite-friends.electron.mjs
 // It opens a world in the desktop app, presses Invite friends, makes an invite, joins with it from
 // a browser page, sees the friend arrive, lets the friend change the world, then stops inviting
-// and checks the world reopened in single-player with the friend's change.
+// and checks the world reopened in single-player with the friend's change. The game runs the test mod
+// tests/mods/api20 (mod API 2.0, both sides) and api20_client: the server runs api20 too, the friend
+// joins with api20, and the mod's block has the same id everywhere and its halves talk.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,10 +18,20 @@ const require = createRequire(path.join(ROOT, 'package.json'));
 const { _electron: electron } = require('playwright');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-invite-'));
+const MODS = path.join(ROOT, 'tests', 'mods');
+const modEntry = (id, name, entrypoints) => ({ id, name, version: '1.0.0', path: path.join(MODS, id), entrypoints });
+const manifest = path.join(dir, 'mods.json');
+fs.writeFileSync(manifest, JSON.stringify({ schemaVersion: 1, mods: [
+  modEntry('api20', 'API 2.0 test', { content: 'content.json', main: 'main.js' }),
+  modEntry('api20_client', 'API 2.0 client test', { main: 'main.js' }),
+] }));
 const app = await electron.launch({
   executablePath: path.join(ROOT, 'node_modules', '.bin', 'electron'),
-  args: [ROOT, '--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--game-dir', dir],
+  args: [ROOT, '--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--game-dir', dir, '--mods-manifest', manifest],
 });
+// The friend's page runs api20 as the launcher would give it (served from tests/mods).
+const friendMods = `window.blockhavenHost = { mods: [{ id: 'api20', name: 'API 2.0 test', version: '1.0.0', modApi: '^2.0.0', environment: 'both',
+  entrypoints: { content: 'content.json', main: 'main.js' }, base: location.origin + '/_mods/api20/' }] };`;
 let closeFriend = async () => {};
 try {
   const page = await app.firstWindow();
@@ -30,7 +42,9 @@ try {
   await page.goto('app://game/index.html?seed=5');
   await page.waitForFunction(() => window.game && window.game.ready, null, { timeout: 120000 });
   const btnOk = await page.evaluate(() => { const b = document.getElementById('invite-friends'); return !b.hidden && !b.disabled; });
-  check('the pause menu has Invite friends, ready to press', btnOk);
+  check('the pause menu has Invite friends, ready to press (with mods)', btnOk);
+  const solo = await page.evaluate(() => ({ ...globalThis.__api20, client: globalThis.__api20Client }));
+  check('in single-player the test mods run (api20 on both sides, api20_client)', solo.beacon > 0 && solo.client?.side === 'client', JSON.stringify(solo));
 
   await page.click('#invite-friends');
   const hosting = await until(page, () => window.game?.ready && window.game.remote && !document.getElementById('invite-panel').hidden, null, 120000);
@@ -49,7 +63,7 @@ try {
 
   // The friend: a browser page (the invite's addresses; this computer, here).
   const port = await page.evaluate(() => window.blockhavenHost.hosting.status().port);
-  const started = await startPages([`?join=${encodeURIComponent(`ws://127.0.0.1:${port}`)}&invite=${encodeURIComponent(invite)}&name=Whoever`]);
+  const started = await startPages([`?join=${encodeURIComponent(`ws://127.0.0.1:${port}`)}&invite=${encodeURIComponent(invite)}&name=Whoever`], { modsDir: MODS, init: friendMods });
   closeFriend = started.close;
   const F = started.pages[0].page;
   const fName = await F.evaluate(() => window.game.remote.name);
@@ -57,6 +71,14 @@ try {
   const hostSees = await until(page, () => [...document.querySelectorAll('#chat .chat-line')].some((l) => l.textContent === 'Friend joined')
     && [...document.querySelectorAll('#if-online div')].some((d) => d.textContent === 'Friend'));
   check('the host sees "Friend joined" and Friend in the panel', hostSees);
+  // The mod online: the same block id on the host's game and the friend's (the world's table), and
+  // its server half answers the friend's client half and tells the host Friend joined.
+  const ids = [await page.evaluate(() => globalThis.__api20?.beacon), await F.evaluate(() => globalThis.__api20?.beacon)];
+  check('the mod\'s block has the same id on the host\'s game and the friend\'s', ids[0] > 0 && ids[0] === ids[1] && ids[0] === solo.beacon, JSON.stringify(ids));
+  const answered = await until(F, () => globalThis.__api20?.heard.some(([n, d]) => n === 'answer' && d.you === 'Friend' && d.echo === 'hi'));
+  check('the friend\'s mod asks the server\'s half and gets an answer', answered, JSON.stringify(await F.evaluate(() => globalThis.__api20)));
+  const hostHeard = await until(page, () => globalThis.__api20?.heard.some(([n, d]) => n === 'joined' && d === 'Friend'));
+  check('the host\'s mod hears from the server that Friend joined', hostHeard);
   await shot(page, 'invite-friends-panel.png', ' (the host\'s panel with a friend playing)');
 
   // The friend changes the world: the host makes them Creative, and they break the block under them.
