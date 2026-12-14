@@ -6,7 +6,7 @@ import { ITEMS, I, isFood, pickItem } from '../items.js';
 import { raycast } from '../physics.js';
 import { scoop, pour } from '../buckets.js';
 import { WH } from '../consts.js';
-import { emit as emitModEvent } from '../modding.js';
+import { emitServer as emitModEvent } from '../modding.js';
 import { EV } from './events.js';
 import { REACH, toHit, fromHit, inReach, toggleBlock } from './blocks-rules.js';
 

@@ -2,11 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadMod } from './modhelp.mjs';
-import { emit } from '../../src/modding.js';
+import { emitServer as emit } from '../../src/modding.js';
 
 // A mod's source that hands its api out as globalThis.__api[id], then runs `body`.
 const withApi = (id, body = '') => `export default function (api) { (globalThis.__api ||= {})[${JSON.stringify(id)}] = api; ${body} }`;
-const NEW = { modApi: '^2.0.0' };
+const NEW = { modApi: '^2.0.0' }, CLIENT = { modApi: '^2.0.0', sides: ['client'] };
 
 test('the api says 2.0.0', async () => {
   const r = await loadMod('says14', withApi('says14'), NEW);
@@ -368,7 +368,7 @@ test('a mod\'s storage survives a session without the mod (1.4)', async () => {
 });
 
 test('a HUD panel (1.4): checked, one per mod', async () => {
-  const r = await loadMod('pan14', withApi('pan14'), NEW);
+  const r = await loadMod('pan14', withApi('pan14'), CLIENT);
   assert.equal(r.ok, true, r.error);
   const api = globalThis.__api.pan14, made = [];
   fakeGame({ panel: (...a) => { made.push(a); return { canvas: {}, text() {}, show() {} }; } });
@@ -385,7 +385,7 @@ import { MOD_KEYS, pressModKey } from '../../src/modding.js';
 test('mod keys (1.4): registered while loading, checked, a failing one disabled', async () => {
   const r = await loadMod('key14', withApi('key14', `
     api.keys.register('Toggle map', 'KeyM', () => { globalThis.__pressed = (globalThis.__pressed || 0) + 1; });
-    api.keys.register('Broken', '', () => { throw new Error('boom'); });`), NEW);
+    api.keys.register('Broken', '', () => { throw new Error('boom'); });`), CLIENT);
   assert.equal(r.ok, true, r.error);
   const mine = MOD_KEYS.filter((k) => k.modId === 'key14');
   assert.deepEqual(mine.map((k) => [k.id, k.label, k.defaultKey]), [['key14:Toggle map', 'Toggle map', 'KeyM'], ['key14:Broken', 'Broken', '']]);
@@ -397,10 +397,10 @@ test('mod keys (1.4): registered while loading, checked, a failing one disabled'
   const api = globalThis.__api.key14;
   assert.throws(() => api.keys.register('Late', 'KeyL', () => {}), /key14: keys: register while the mod loads/);
   for (const [args, msg] of [[['', 'KeyM', () => {}], /name must be 1 to 40 characters/], [['x', 5, () => {}], /defaultKey must be/], [['x', 'KeyX', 1], /fn must be a function/]]) {
-    const bad = await loadMod(`key14_${msg.source.length}`, withApi(`key14_${msg.source.length}`, `api.keys.register(${args.map((a) => (typeof a === 'function' ? '() => {}' : JSON.stringify(a))).join(', ')});`), NEW);
+    const bad = await loadMod(`key14_${msg.source.length}`, withApi(`key14_${msg.source.length}`, `api.keys.register(${args.map((a) => (typeof a === 'function' ? '() => {}' : JSON.stringify(a))).join(', ')});`), CLIENT);
     assert.match(bad.error, msg);
   }
-  const fail = await loadMod('key14f', withApi('key14f', `api.keys.register('k', 'KeyK', () => {}); throw new Error('later');`), NEW);
+  const fail = await loadMod('key14f', withApi('key14f', `api.keys.register('k', 'KeyK', () => {}); throw new Error('later');`), CLIENT);
   assert.equal(fail.ok, false);
   assert.equal(MOD_KEYS.some((k) => k.modId === 'key14f'), false, 'a mod that fails leaves no key');
 });

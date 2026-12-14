@@ -105,26 +105,38 @@ const SOUNDS = ['stone', 'dirt', 'grass', 'sand', 'wood', 'glass', 'snow'];
 const UI_SOUNDS = ['place', 'break', 'swing', 'hit', 'eat', 'burp', 'splash', 'thunder', 'hurt'];
 const STORE_KEY = 'blockhaven-mod-store2';
 
-// The running game (world, player, inventory, ...). main.js connects it once the world exists:
-// { engine, playerId, client, worldId }, the engine's rules for that player plus what stays with
-// the player's own game (client: panel, tileColor, sneaking, containerChanged). Unit tests may
-// connect a stand-in object of the same members directly. Until then the world/player API throws
-// a clear error.
-let game = null;
-export function connectGame(g) {
-  game = g && g.engine ? g.engine.modGame(g.playerId, g.client, { worldId: g.worldId }) : g;
-}
-const need = () => {
-  if (!game) throw new Error('The world is not loaded yet: use the world and player API from the "ready" event or later');
-  return game;
+// ---------- sides (mod API 2.0) ----------
+// A mod's script runs on the server side (the engine: the world's rules and every player) and on the
+// client side (a player's own game: its screen, keys and the world it draws). A process has one or
+// both: a server process the server side, a game on a server the client side, single-player both.
+// Each side has its listeners and its connection; main.js (or the server) connects them.
+const SIDES = {
+  server: { listeners: new Map(), game: null }, // event -> [{ modId, fn }]
+  client: { listeners: new Map(), game: null },
 };
+let processSides = ['server'];
+/** The events each side sends. chunkGenerated goes to the side that makes the process's world. */
+const SIDE_EVENTS = {
+  server: new Set(['ready', 'tick', 'blockBroken', 'blockPlaced', 'useItem', 'craft', 'smelt', 'bucketFilled', 'armorChanged', 'playerJoined', 'playerLeft', 'chunkGenerated']),
+  client: new Set(['ready', 'tick', 'chunkGenerated']),
+};
+/** The server side's connection: what the engine gives mods (engine.modGame). Unit tests may connect a stand-in. */
+export function connectServer(g) { SIDES.server.game = g; }
+/** The client side's connection: { world, player, inv, selected(), raycast(reach), sneaking(), toast, sound, panel, tileColor, getTime(), worldId }. */
+export function connectClient(g) { SIDES.client.game = g; }
+const needSide = (side) => {
+  const g = SIDES[side].game;
+  if (!g) throw new Error('The world is not loaded yet: use the world and player API from the "ready" event or later');
+  return g;
+};
+const genSide = () => (processSides.includes('server') ? 'server' : 'client');
 const fl = Math.floor;
 
 // Per-world storage shared by all mods: each saved world has its own (see worlds.js).
 let store = null;
 let storeKey = null;
 function modStore(modId) {
-  const g = need();
+  const g = needSide('server');
   const key = g.worldId ? modStoreKey(g.worldId) : STORE_KEY;
   if (!store || storeKey !== key) {
     storeKey = key;
@@ -137,8 +149,8 @@ function saveStore() { try { localStorage.setItem(storeKey, JSON.stringify(store
 
 // World generation hook: world.js calls this for each newly populated chunk.
 GEN_HOOKS.push((raw) => {
-  if (!listeners.get('chunkGenerated')?.length) return;
-  emit('chunkGenerated', {
+  if (!SIDES[genSide()].listeners.get('chunkGenerated')?.length) return;
+  emitTo(genSide(), 'chunkGenerated', {
     ...raw,
     setBlock: (x, y, z, ref) => raw.setBlock(fl(x), fl(y), fl(z), resolve(ref)),
     getBlock: (x, y, z) => raw.getBlock(fl(x), fl(y), fl(z)),
@@ -146,7 +158,6 @@ GEN_HOOKS.push((raw) => {
   });
 });
 
-const listeners = new Map(); // event -> [{ modId, fn }]
 const undoers = new Map();   // modId -> [fn], run if the mod is rolled back
 const names = new Map();     // 'mod:key' -> id, for everything mods registered
 const tileOf = new Map();    // 'mod:texture' -> atlas tile index
@@ -221,7 +232,8 @@ function hashStr(str) {
 
 // ---------- the API given to each mod ----------
 // `life` is this load of the mod: { loaded, dead }, set by loadMods once it has loaded or failed.
-function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
+function createApi(mod, base, pending, life = { loaded: false, dead: false }, side = 'server', twin = false) {
+  const need = () => needSide(side);
   // Shared by every section: errors read "<mod id>: <where>: <problem>".
   const fail = (where, problem) => { throw new Error(`${mod.id}: ${where}: ${problem}`); };
   /**
@@ -232,6 +244,15 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
   const alive = (section, isNew) => {
     if (life.dead) throw new Error(`${mod.id}: this mod failed to load`);
     if (isNew && life.loaded) fail(section, 'register while the mod loads');
+  };
+  /**
+   * The second side in a process with both (single-player) registers nothing: the first side's
+   * registration stands, and this returns its id. It must name the same thing.
+   */
+  const twinId = (where, full) => {
+    const id = names.get(full);
+    if (id === undefined) fail(where, `"${full.slice(mod.id.length + 1)}" was not registered on the server side; register the same things on both sides`);
+    return id;
   };
   /** A definition must be an object. */
   const defAt = (where, def) => {
@@ -340,8 +361,8 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       const rgb = hexColor(spec);
       if (rgb) EXTRA_TILES.set(tile, colorTile(rgb, hashStr(spec)));
       else {
-        EXTRA_TILES.set(tile, colorTile([255, 0, 255], 1)); // placeholder until the image loads
-        pending.push(imageTile(url(spec)).then((px) => EXTRA_TILES.set(tile, px), (e) => { throw new Error(`${name}: could not load texture ${spec} (${e.message || e})`); }));
+        EXTRA_TILES.set(tile, colorTile([255, 0, 255], 1)); // placeholder until the image loads (only where something draws)
+        if (processSides.includes('client')) pending.push(imageTile(url(spec)).then((px) => EXTRA_TILES.set(tile, px), (e) => { throw new Error(`${name}: could not load texture ${spec} (${e.message || e})`); }));
       }
     }
     return tile;
@@ -365,7 +386,9 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
   const api = {
     apiVersion: MOD_API_VERSION,
     mod: { id: mod.id, name: mod.name, version: mod.version },
-    host: window.blockhavenHost ? { playerName: window.blockhavenHost.playerName, gameVersion: window.blockhavenHost.gameVersion } : null,
+    host: globalThis.window?.blockhavenHost ? { playerName: globalThis.window.blockhavenHost.playerName, gameVersion: globalThis.window.blockhavenHost.gameVersion } : null,
+    /** Which side this copy of the API is on (2.0): 'server' or 'client'. */
+    side,
     log: (...a) => console.log(`[${mod.id}]`, ...a),
     warn: (...a) => console.warn(`[${mod.id}]`, ...a),
     /** URL of a file inside the mod, for fetch() or new Image(). */
@@ -391,6 +414,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       register(key, def = {}) {
         alive('blocks', false);
         const full = qualify(key);
+        if (twin) return twinId('blocks.register', full);
         defAt(`blocks.${key}`, def);
         const shape = def.shape || 'cube';
         const shapes = SHAPES;
@@ -520,7 +544,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         if (!isBlockId(id) || !b || (b === BLOCKS[B.AIR] && id !== B.AIR)) return null;
         return {
           id, key: nameOf(id), name: b.name, shape: b.shape, hardness: b.hardness, tool: b.tool, tier: b.tier,
-          light: b.emit, solid: !!b.solid, transparent: !b.opaque, color: game && b.top !== undefined ? game.tileColor(b.top) : null,
+          light: b.emit, solid: !!b.solid, transparent: !b.opaque, color: SIDES.client.game && b.top !== undefined ? SIDES.client.game.tileColor(b.top) : null,
           // 1.4: does it act when right-clicked, or is it tracked by its mod? The item that places it
           // (what picking it gives), and its crop facts.
           interactive: !!(b.interactive || b.use || b.toggle),
@@ -541,6 +565,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       register(key, def = {}) {
         alive('items', false);
         const full = qualify(key);
+        if (twin) return twinId('items.register', full);
         defAt(`items.${key}`, def);
         if (names.has(full)) throw new Error(`${full} is already registered`);
         let armor = null;
@@ -606,6 +631,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       add(recipe) {
         const isShaped = !!recipe && typeof recipe === 'object' && recipe.pattern !== undefined;
         alive('recipes', isShaped);
+        if (twin) return;
         const where = `recipes[${recipeCount++}]`;
         if (!recipe || typeof recipe !== 'object') fail(where, 'must be { output, inputs } or { output, pattern, key }');
         if (isShaped) addShaped(where, recipe);
@@ -617,6 +643,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
        */
       addSmelting(s) {
         alive('smelting', true);
+        if (twin) return;
         const where = `smelting[${smeltCount++}]`;
         if (!s || typeof s !== 'object') fail(where, 'must be { input, output }');
         const input = ingredientAt(`${where}.input`, s.input);
@@ -641,6 +668,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       /** Make an item burn in a furnace (1.3): { item: ref, seconds: 1-3200 }. An existing fuel keeps its time (warned). */
       addFuel(f) {
         alive('fuels', true);
+        if (twin) return;
         const where = `fuels[${fuelCount++}]`;
         if (!f || typeof f !== 'object') fail(where, 'must be { item, seconds }');
         const seconds = intAt(`${where}.seconds`, f.seconds, 1, 3200);
@@ -668,6 +696,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       register(key, def = {}) {
         alive('crops', true);
         const full = qualify(key), at = `crops.${key}`;
+        if (twin) return twinId('crops.register', full);
         defAt(at, def);
         const stages = def.stages;
         if (!Array.isArray(stages) || stages.length < 2 || stages.length > 8) fail(`${at}.stages`, 'must be 2 to 8 textures');
@@ -729,6 +758,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       /** Generate ore veins in stone: { block, veinsPerChunk, minY, maxY, size, deep (the block placed instead in Deepstone) }; heights 1-495 (sea level 192). */
       addOre(o) {
         alive('ores', false);
+        if (twin) return;
         const where = `ores[${oreCount++}]`;
         if (o === null || o === undefined || typeof o !== 'object' || Array.isArray(o)) fail(where, 'must be an object');
         const minY = intAt(`${where}.minY`, o.minY ?? 148, 1, 495);
@@ -769,8 +799,8 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         const old = events ? g.world.getBlock(x, y, z) : 0;
         if (!g.world.setBlock(x, y, z, id)) return false;
         if (events) {
-          if (old) emit('blockBroken', { x, y, z, id: old, by: mod.id });
-          if (id) emit('blockPlaced', { x, y, z, id, by: mod.id });
+          if (old) emitServer('blockBroken', { x, y, z, id: old, by: mod.id });
+          if (id) emitServer('blockPlaced', { x, y, z, id, by: mod.id });
         }
         return true;
       },
@@ -788,7 +818,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         const id = g.world.getBlock(x, y, z);
         if (!id || BLOCKS[id].hardness < 0 || !g.world.setBlock(x, y, z, B.AIR)) return false;
         const def = BLOCKS[id];
-        if (events) emit('blockBroken', { x, y, z, id, by: mod.id });
+        if (events) emitServer('blockBroken', { x, y, z, id, by: mod.id });
         g.entities.spawnParticles(id, x, y, z, 8);
         g.sound('break', { mat: def.sound, pos: [x + 0.5, y + 0.5, z + 0.5] });
         const harvests = tool !== 'held' || canHarvest(def, g.heldTool());
@@ -978,6 +1008,10 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         register(key, def) {
           alive('achievements', true);
           const at = `achievements.${key}`;
+          if (twin) {
+            if (achievementById(`${mod.id}:${key}`)?.mod !== mod.id) fail(at, 'was not registered on the server side; register the same things on both sides');
+            return `${mod.id}:${key}`;
+          }
           if (typeof key !== 'string' || !KEY_RE.test(key)) fail(at, 'Invalid key (use lowercase letters, digits and _)');
           if (achievementById(`${mod.id}:${key}`)) fail(at, 'already registered');
           if (count >= MAX) fail(at, `a mod can add at most ${MAX}`);
@@ -1070,12 +1104,30 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
        */
       on(event, fn) {
         alive('events', false);
+        if (!SIDE_EVENTS[side].has(event)) fail('events.on', `"${event}" is not sent on the ${side} side`);
+        const listeners = SIDES[side].listeners;
         if (!listeners.has(event)) listeners.set(event, []);
         listeners.get(event).push({ modId: mod.id, fn });
       },
     },
   };
+  sideGuards(api, mod, side);
   return Object.freeze(api);
+}
+
+// Members that work on one side only (2.0). Anything not listed works on both.
+const SERVER_ONLY = ['world.setBlock', 'world.breakBlock', 'world.placeBlock', 'world.container', 'world.dropItem', 'world.setTime',
+  'blocks.memory', 'storage.get', 'storage.set', 'achievements.grant', 'achievements.has'];
+const CLIENT_ONLY = ['ui.toast', 'ui.sound', 'ui.panel', 'keys.register'];
+function sideGuards(api, mod, side) {
+  const block = (list, only) => {
+    for (const name of list) {
+      const [section, member] = name.split('.');
+      api[section][member] = () => { throw new Error(`${mod.id}: ${name} works only on the ${only} side`); };
+    }
+  };
+  if (side === 'client') block(SERVER_ONLY, 'server');
+  else block(CLIENT_ONLY, 'client');
 }
 
 // Resolve a reference to a block or item: a number, a vanilla name ("STONE",
@@ -1168,15 +1220,17 @@ function rollback(modId) {
   for (const list of [RECIPES, SMELTS, EXTRA_ORES]) {
     for (let i = list.length - 1; i >= 0; i--) if (list[i].mod === modId) list.splice(i, 1);
   }
-  for (const list of listeners.values()) {
-    for (let i = list.length - 1; i >= 0; i--) if (list[i].modId === modId) list.splice(i, 1);
+  for (const s of Object.values(SIDES)) {
+    for (const list of s.listeners.values()) {
+      for (let i = list.length - 1; i >= 0; i--) if (list[i].modId === modId) list.splice(i, 1);
+    }
   }
   removeModAchievements(modId);
 }
 
 // Called by the game. A failing listener is reported once and then disabled.
-export function emit(event, payload) {
-  const list = listeners.get(event);
+function emitTo(side, event, payload) {
+  const list = SIDES[side].listeners.get(event);
   if (!list) return;
   for (let i = list.length - 1; i >= 0; i--) {
     try { list[i].fn(payload); } catch (e) {
@@ -1188,7 +1242,11 @@ export function emit(event, payload) {
 
 // Sent by emitSoon, in order, once the click or step that queued them has finished.
 const soon = [];
-function flushSoon() { for (const [event, payload] of soon.splice(0)) emit(event, payload); }
+function flushSoon() { for (const [event, payload] of soon.splice(0)) emitServer(event, payload); }
+/** An event on the server side (the engine's rules). */
+export function emitServer(event, payload) { emitTo('server', event, payload); }
+/** An event on the client side (this player's own game). */
+export function emitClient(event, payload) { emitTo('client', event, payload); }
 /** A mod key was pressed while playing (main.js): its fn runs; one that throws is reported and disabled. */
 export function pressModKey(entry) {
   if (entry.dead) return;
@@ -1219,15 +1277,27 @@ function applyContent(api, content) {
   for (const [key, def] of Object.entries(content.achievements || {})) api.achievements.register(key, def);
 }
 
+/** Reads a mod's file by URL: the page fetches it; a server passes a reader for file: URLs. */
+async function fetchText(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.text();
+}
+
 /**
- * Load mods (already in dependency order). Each entry: { id, name, version, base, entrypoints }.
- * A mod that fails is skipped; the others still load.
+ * Load mods (already in dependency order). Each entry: { id, name, version, modApi, environment,
+ * base, entrypoints }. `sides`: the sides this process has ('server', 'client' or both, server
+ * first); a mod's content is applied once and its init runs once per side it runs on (a mod with
+ * environment 'client' only on a client side, 'server' only on a server side). `read(url)` reads a
+ * mod's content file. A mod that fails is skipped; the others still load.
  */
-export async function loadMods(mods) {
+export async function loadMods(mods, { sides = ['server'], read = fetchText } = {}) {
+  processSides = [...sides];
   const pending = [];
   pending.lateResolve = [];
   for (const m of mods) {
-    const record = { id: m.id, name: m.name || m.id, version: m.version, ok: true, error: null };
+    const environment = ['client', 'server'].includes(m.environment) ? m.environment : 'both';
+    const record = { id: m.id, name: m.name || m.id, version: m.version, environment, ok: true, error: null };
     loadedMods.push(record);
     const before = { tasks: pending.length, late: pending.lateResolve.length };
     const life = { loaded: false, dead: false };
@@ -1237,23 +1307,33 @@ export async function loadMods(mods) {
       console.error(`Mod ${m.id} not loaded: ${record.error}`);
       continue;
     }
+    const runs = processSides.filter((side) => environment === 'both' || environment === side);
+    if (!runs.length) {
+      record.skipped = environment; // runs only on the other side
+      continue;
+    }
     try {
-      const api = createApi(m, m.base, pending, life);
       const ep = m.entrypoints || {};
-      if (ep.content) {
-        const res = await fetch(new URL(ep.content, m.base));
-        if (!res.ok) throw new Error(`Could not read ${ep.content}`);
-        applyContent(api, await res.json());
-      }
+      let init = null;
       if (ep.main) {
         const module = await import(new URL(ep.main, m.base).toString());
-        const init = module.default || module.init;
+        init = module.default || module.init;
         if (typeof init !== 'function') throw new Error(`${ep.main} must export a default or init function`);
-        await init(api);
       }
-      // Run this mod's late steps now so errors are attributed to it.
-      for (const fn of pending.lateResolve.slice(before.late)) fn();
-      await Promise.all(pending.slice(before.tasks));
+      for (const [n, side] of runs.entries()) {
+        const api = createApi(m, m.base, pending, life, side, n > 0);
+        if (n === 0 && ep.content) {
+          let text;
+          try { text = await read(new URL(ep.content, m.base).toString()); } catch { throw new Error(`Could not read ${ep.content}`); }
+          applyContent(api, JSON.parse(text));
+        }
+        if (init) await init(api);
+        if (n === 0) {
+          // Run this mod's late steps now so errors are attributed to it.
+          for (const fn of pending.lateResolve.slice(before.late)) fn();
+          await Promise.all(pending.slice(before.tasks));
+        }
+      }
       undoers.delete(m.id); // loaded: nothing left to undo
       life.loaded = true;
       console.log(`Loaded mod ${m.id} ${m.version}`);

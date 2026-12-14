@@ -4,7 +4,7 @@
 // (engine.onSaveSoon); the host writes the installation's record once that save has succeeded.
 import { BIOME_KEYS } from '../biomes.js';
 import { UNDER_KEYS } from '../achievements.js';
-import { emit as emitModEvent, armorOf } from '../modding.js';
+import { emitServer as emitModEvent, armorOf } from '../modding.js';
 import { EV } from './events.js';
 
 function unlocked(engine, ps, ids) {

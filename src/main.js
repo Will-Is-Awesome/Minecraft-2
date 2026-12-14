@@ -15,7 +15,7 @@ import { precipitationMesh } from './weather.js';
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { FACES } from './mesher.js';
-import { emit as emitModEvent, loadedMods, connectGame, MOD_KEYS, pressModKey } from './modding.js';
+import { emitServer, emitClient, loadedMods, connectServer, connectClient, MOD_KEYS, pressModKey } from './modding.js';
 import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS, assignModKeys } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 import * as worlds from './worlds.js';
@@ -1058,14 +1058,18 @@ function frame(now) {
   fpsAcc += dt; fpsFrames++;
   if (fpsAcc > 0.5) { fps = Math.round(fpsFrames / fpsAcc); fpsAcc = 0; fpsFrames = 0; }
 
-  if (state === 'playing') emitModEvent('tick', { dt });
+  if (state === 'playing') {
+    if (!remote) emitServer('tick', { dt });
+    emitClient('tick', { dt });
+  }
   if (ready) engine.observe();
   const allLoaded = updateChunks(state === 'playing' ? 5 : 14);
   if (!ready) {
     const c = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
     if (allLoaded || (c && c.meshed && elapsed > 2)) {
       ready = true;
-      emitModEvent('ready', {});
+      if (!remote) emitServer('ready', {});
+      emitClient('ready', {});
       $('play').textContent = save?.player ? 'Resume' : 'Play';
       $('play').disabled = false;
       }
@@ -1195,9 +1199,24 @@ for (const key of Object.keys(settings)) applySetting(key);
 ui.renderHotbar();
 requestAnimationFrame(frame);
 
-// The running game, for the mod API (see modding.js).
-// Mods work on the engine, as this player (LOCAL); what they draw and the keys held stay here.
-if (!remote) connectGame({ engine, playerId: LOCAL, worldId, client: {
+// The running game, for the mod API (see modding.js). The client side is this player's own game:
+// the world it draws, its player and what it shows. In single-player the server side is the engine,
+// as this player (LOCAL); on a server it is the server's.
+const myState = () => engine.players.get(remote ? remote.you : LOCAL);
+const modClient = {
+  worldId,
+  get world() { return world; },
+  get player() { return myState().body; },
+  get inv() { return myState().inv; },
+  selected: () => myState().selected,
+  getTime: () => engine.time,
+  raycast: (reach) => {
+    const body = myState().body;
+    const h = raycast(world, body.eye(), body.look(), Math.max(0, Math.min(64, reach)));
+    return h ? { x: h.hit[0], y: h.hit[1], z: h.hit[2], id: h.id, normal: [...h.normal] } : null;
+  },
+  toast: (text) => ui.toast(text),
+  sound: (name, opts) => audio.play(name, opts),
   sneaking: () => sneaking(),
   // A mod's HUD panel (api.ui.panel): a canvas and a text line in a corner stack.
   panel: (modId, corner, width, height) => {
@@ -1227,7 +1246,9 @@ if (!remote) connectGame({ engine, playerId: LOCAL, worldId, client: {
       return cache.get(tile);
     };
   })(),
-} });
+};
+connectClient(modClient);
+if (!remote) connectServer(engine.modGame(LOCAL, modClient, { worldId }));
 
 // Exposed for debugging and automated smoke tests.
 window.game = {

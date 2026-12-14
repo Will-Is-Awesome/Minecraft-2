@@ -19,7 +19,7 @@ if (mods.length) {
     status.hidden = false;
     status.textContent = `Loading ${mods.length} mod${mods.length === 1 ? '' : 's'}…`;
   }
-  await loadMods(mods);
+  await loadMods(mods, { sides: ['server', 'client'] }); // single-player: both sides in this page (joining: step 3 task 6)
 }
 
 window.blockhaven = Object.freeze({ modApi: MOD_API_VERSION, host });

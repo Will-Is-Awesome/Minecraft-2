@@ -10,7 +10,7 @@ import { tillAt, isFarmland } from '../farming.js';
 import { doorPlacement, toggleAt, trapdoorPlacement, ladderPlacement } from '../doors.js';
 import { WH } from '../consts.js';
 import { CROPS } from '../content.js';
-import { emit as emitModEvent } from '../modding.js';
+import { emitServer as emitModEvent } from '../modding.js';
 import { EV } from './events.js';
 
 export const REACH = 5;
