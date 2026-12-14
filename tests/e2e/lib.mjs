@@ -88,13 +88,14 @@ export async function startPages(queries, { viewport = { width: 960, height: 600
 
 /**
  * A Blockhaven server in this process on a new world folder (src/server/main.mjs). Returns the
- * running server ({ port, host, stop }) with its folder, its url and invite(name).
+ * running server ({ port, host, stop }) with its folder, its url and invite(name). mods: a launcher
+ * mods manifest the server runs.
  */
-export async function startServer({ seed = 5, gen = { type: 'flat' }, view = 4 } = {}) {
+export async function startServer({ seed = 5, gen = { type: 'flat' }, view = 4, mods = null } = {}) {
   const os = await import('node:os');
   const { start } = await import('../../src/server/main.mjs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-e2e-server-'));
-  const server = await start({ world: dir, port: 0, seed, gen, view, onLog: () => {}, addresses: (port) => [`127.0.0.1:${port}`] });
+  const server = await start({ world: dir, port: 0, seed, gen, view, mods, onLog: () => {}, addresses: (port) => [`127.0.0.1:${port}`] });
   return { ...server, dir, url: `ws://127.0.0.1:${server.port}`, invite: (name) => server.host.makeInvite({ name }) };
 }
 

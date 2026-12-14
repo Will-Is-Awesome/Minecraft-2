@@ -1,5 +1,6 @@
-// Mod API 1.3 end to end, with the three test mods in tests/mods: api13 (every 1.3 feature),
-// api12 (written for 1.2: old meanings kept) and api13_broken (fails to load, leaving nothing).
+// Mod API 1.3's features end to end on mod API 2.0, with the three test mods in tests/mods: api13
+// (every 1.3 feature), api12 (written for 1.2: refused with the reason) and api13_broken (fails to
+// load, leaving nothing).
 // Loading, old and new meanings, shaped recipes and a furnace by clicks, a mod slab and stairs
 // placed and broken, mod armor worn, a mod hoe and crop, a bucket, every mod-supplied name shown
 // as text, the world reopened with and without the mods, and the title screen.
@@ -21,9 +22,10 @@ const hostInit = `(() => { if (localStorage.getItem('e2e-nomods')) return;
   const mods = ${JSON.stringify(entries)}.map((m) => ({ ...m, base: location.origin + '/_mods/' + m.id + '/' }));
   window.blockhavenHost = { mods, playerName: 'Tester', gameVersion: ${JSON.stringify(VERSION)} }; })();`;
 const BROKEN_ERROR = 'api13_broken: recipes[1].key.Q: Unknown block/item "nope"';
-const FAILED_LINE = `2 mods loaded · 1 failed: ${man.api13_broken.name}`;
+const FAILED_LINE = `1 mod loaded · 2 failed: ${man.api13_broken.name}, ${man.api12.name}`;
+const REFUSED = 'Made for mod API ^1.2.0; this game runs mods made for mod API 2.0';
 // The loader's own console lines for the broken mod are the only errors allowed.
-const strayErrors = (errors) => errors.filter((e) => !e.startsWith('Mod api13_broken failed to load:'));
+const strayErrors = (errors) => errors.filter((e) => !e.startsWith('Mod api13_broken failed to load:') && !e.startsWith('Mod api12 not loaded:'));
 
 const Q = '?seed=e2e-modapi&mode=survival';
 const g = await startGame({ query: Q, modsDir: MODS, init: hostInit });
@@ -88,14 +90,14 @@ try {
     };
   });
   const rec = Object.fromEntries(load.loaded.map((m) => [m.id, m]));
-  check('api13 and api12 load', rec.api13?.ok === true && rec.api12?.ok === true, JSON.stringify(load.loaded));
+  check('api13 loads; api12 (made for 1.2) is refused with the reason', rec.api13?.ok === true && rec.api12?.ok === false && rec.api12.error === REFUSED, JSON.stringify(load.loaded));
   check('api13_broken fails with its exact message', rec.api13_broken?.ok === false && rec.api13_broken.error === BROKEN_ERROR, rec.api13_broken?.error);
   check('nothing of api13_broken is left: no block, item, recipe, smelting row, fuel, achievement or name',
     Object.values(load.left).every((n) => n === 0), JSON.stringify(load.left));
   check('Ash smelts into nothing', load.ash === null, JSON.stringify(load.ash));
   check(`#mods-info reads "${FAILED_LINE}"`, load.info === FAILED_LINE, load.info);
   check('#mods-info\'s title has each mod and the broken one\'s message', load.infoTitle.includes(`${man.api13.name} 1.0.0`) && load.infoTitle.includes(BROKEN_ERROR), load.infoTitle);
-  check('window.blockhaven.modApi is 1.4.0', load.modApi === '1.4.0', load.modApi);
+  check('window.blockhaven.modApi is 2.0.0', load.modApi === '2.0.0', load.modApi);
 
   // ---------- meanings ----------
   const ids = await page.evaluate(async () => {
@@ -105,20 +107,17 @@ try {
     const out = {};
     for (const k of ['pearl_brick', 'pearl_step', 'pearl_step~top', 'pearl_stairs', 'pearl_stairs~e', 'pearl_stairs~s', 'pearl_stairs~w', 'pearl_ore',
       'pearl', 'pearl_dust', 'reed_seed', 'reed_fibre', 'pearl_helm', 'pearl_hoe', 'tidereed', 'tidereed~1', 'tidereed~2', 'loose_step']) out[k] = api.id(`api13:${k}`);
-    for (const k of ['old_rock', 'old_pick']) out[k] = api.id(`api12:${k}`);
     for (const k of ['AIR', 'STONE', 'GRASS', 'DIRT', 'WATER', 'GRAVEL', 'FARMLAND', 'FARMLAND_WET', 'STONE_SLAB', 'CRAFTING_TABLE', 'FURNACE']) out[k] = B[k];
     for (const k of ['STICK', 'BUCKET', 'WATER_BUCKET']) out[k] = I[k];
     return out;
   });
   const meanings = await page.evaluate(async (ids) => {
     const { BLOCKS } = await import('/src/blocks.js');
-    const { ITEMS } = await import('/src/items.js');
-    const { RECIPES, needsTable } = await import('/src/recipes.js');
+    const { RECIPES } = await import('/src/recipes.js');
     const { EXTRA_ORES } = await import('/src/world.js');
     const { WH } = await import('/src/consts.js');
     const { world, player } = window.game;
     const row = (id) => { const o = EXTRA_ORES.find((r) => r.block === id); return o && [o.minY, o.maxY]; };
-    const old = RECIPES.find((r) => r.mod === 'api12' && r.out[0] === ids.old_pick);
     const steps = RECIPES.find((r) => r.mod === 'api13' && r.out[0] === ids.pearl_step);
     // Every pearl ore in the chunks within 3 of the player's, top to bottom.
     const pcx = Math.floor(player.pos[0]) >> 4, pcz = Math.floor(player.pos[2]) >> 4;
@@ -138,8 +137,6 @@ try {
     const under = api.world.underBiome(p[0], 20, p[2]);
     const payloads = window.__api13.chunks;
     return {
-      oldTiers: [BLOCKS[ids.old_rock].tier, ITEMS[ids.old_pick].tool.tier], oldRow: row(ids.old_rock),
-      oldRecipe: old && { pattern: old.pattern ?? null, table: needsTable(old), n: old.in.reduce((k, [, n]) => k + n, 0) },
       steps: steps && { pattern: steps.pattern ?? null, out: steps.out, in: steps.in },
       oreTier: BLOCKS[ids.pearl_ore].tier, oreRow: row(ids.pearl_ore), ores, chunks, outside: outside.slice(0, 5),
       payloads: payloads.length, badPayloads: payloads.filter((e) => e.height !== 512 || e.seaLevel !== world.sea).length,
@@ -147,10 +144,6 @@ try {
       under: under === null || api.biomes.underground.includes(under), underValue: under, plains: api.biomes.info('plains')?.name,
     };
   }, ids);
-  check('api12: old_rock and old_pick have tier 6 (old tier 3)', JSON.stringify(meanings.oldTiers) === '[6,6]', JSON.stringify(meanings.oldTiers));
-  check('api12: the old_rock ore row is 148 to 184', JSON.stringify(meanings.oldRow) === '[148,184]', JSON.stringify(meanings.oldRow));
-  check('api12: its five-item recipe has no pattern and needs a crafting table', meanings.oldRecipe?.pattern === null && meanings.oldRecipe.table && meanings.oldRecipe.n === 5,
-    JSON.stringify(meanings.oldRecipe));
   check('api13: pearl_ore has tier 3 and its row is 150 to 190', meanings.oreTier === 3 && JSON.stringify(meanings.oreRow) === '[150,190]', `${meanings.oreTier} ${JSON.stringify(meanings.oreRow)}`);
   check('pearl ore is generated round the spawn, only at y 150 to 190', meanings.ores > 0 && meanings.outside.length === 0,
     `${meanings.ores} in ${meanings.chunks} chunks; outside: ${meanings.outside.join(',')}`);
@@ -189,7 +182,7 @@ try {
     inv.slots.fill(null);
     inv.armor.fill(null);
     inv.slots[9] = { id: ids.pearl, count: 4 };
-    inv.slots[15] = { id: ids.DIRT, count: 1 }; // Dirt seen: api12's left-out recipe would be listed
+    inv.slots[15] = { id: ids.DIRT, count: 1 }; // Dirt seen
   }, ids);
   await play();
 
@@ -218,7 +211,7 @@ try {
     && dust.imgs === 0 && dust.xss === null, JSON.stringify(dust));
   const surv = await page.evaluate((ids) => ({ rows: document.querySelectorAll('#recipes .recipe').length, slots: document.querySelectorAll('#inv-grid .slot').length,
     dirtSeen: window.game.inv.seen.has(ids.DIRT) }), ids);
-  check('in Survival with Dirt seen the book renders (api12\'s recipe naming id 999999 is left out)', surv.dirtSeen && surv.rows >= 2 && surv.slots === 27 && strayErrors(g.errors).length === 0,
+  check('in Survival with Dirt seen the book renders', surv.dirtSeen && surv.rows >= 2 && surv.slots === 27 && strayErrors(g.errors).length === 0,
     JSON.stringify({ ...surv, errors: strayErrors(g.errors).slice(0, 2) }));
   await page.click(invSlot(9));
   for (const n of [1, 2, 3, 4]) await page.click(`#craft-grid .slot:nth-child(${n})`, { button: 'right' });
@@ -227,8 +220,8 @@ try {
   await page.click('#craft-out .slot');
   await page.click(invSlot(await freeSlot()));
   const crafts = await page.evaluate((id) => window.__api13.craft.filter((e) => e.id === id), ids.pearl_brick);
-  check('taking it gives 4 Pearl Brick and one craft event { id, count: 4 }', await count(ids.pearl_brick) === 4 && await count(ids.pearl) === 0
-    && JSON.stringify(crafts) === JSON.stringify([{ id: ids.pearl_brick, count: 4 }]), JSON.stringify(crafts));
+  check('taking it gives 4 Pearl Brick and one craft event { id, count: 4, player }', await count(ids.pearl_brick) === 4 && await count(ids.pearl) === 0
+    && JSON.stringify(crafts) === JSON.stringify([{ id: ids.pearl_brick, count: 4, player: 'Tester' }]), JSON.stringify(crafts));
   await closeScreen();
 
   const TABLE = [px - 6, y0 + 1, pz + 6];
@@ -262,7 +255,7 @@ try {
   check('two hoes taken', await count(ids.pearl_hoe) === 2);
   await closeScreen();
   check('closing the table puts the three pearls back', await count(ids.pearl) === 3);
-  // In Creative the table's book lists every recipe: api12's left-out ones must not be among them.
+  // In Creative the table's book lists every recipe.
   await page.evaluate(() => { window.game.player.mode = 'creative'; });
   const ce = g.errors.length;
   await openAt(TABLE);
@@ -272,7 +265,7 @@ try {
     hot: document.querySelectorAll('#bs-hotbar .slot').length,
   }));
   await page.click('#bs-grid .slot:nth-child(1)');
-  check('in Creative a crafting table opens with api12 loaded: no error, the book has rows, the inventory slots are drawn',
+  check('in Creative a crafting table opens with the mods: no error, the book has rows, the inventory slots are drawn',
     g.errors.length === ce && creativeTable.rows > 50 && creativeTable.inv === 27 && creativeTable.hot === 9, JSON.stringify({ ...creativeTable, errors: g.errors.slice(ce, ce + 2) }));
   await closeScreen();
   await page.evaluate(() => { window.game.player.mode = 'survival'; });
@@ -305,7 +298,7 @@ try {
   await page.click('#fu-out .slot');
   await page.click(bsSlot(await freeSlot()));
   const smelts = await page.evaluate(() => window.__api13.smelt);
-  check('taking the Pearl sends one smelt event { id, count: 1 }', JSON.stringify(smelts) === JSON.stringify([{ id: ids.pearl, count: 1 }]), JSON.stringify(smelts));
+  check('taking the Pearl sends one smelt event { id, count: 1, player }', JSON.stringify(smelts) === JSON.stringify([{ id: ids.pearl, count: 1, player: 'Tester' }]), JSON.stringify(smelts));
   const toast = await page.waitForFunction(() => {
     const el = document.getElementById('ach-toast'), b = el.querySelector('b');
     return !el.hidden && b && b.textContent === '<i>Pearl</i> Diver' && b.childElementCount === 0;
@@ -322,7 +315,7 @@ try {
     const { inv, world, entities } = window.game, rec = window.__api13;
     if (!rec.giving) {
       rec.giving = [];
-      const give = (e) => { if (rec.giveOn) { rec.giving.push([e.id, e.count, rec.api.player.count(e.id)]); rec.api.player.give('STICK', 1); } };
+      const give = (e) => { if (rec.giveOn) { rec.giving.push([e.id, e.count, e.player.count(e.id)]); e.player.give('STICK', 1); } };
       rec.api.events.on('smelt', give);
       rec.api.events.on('craft', give);
     }

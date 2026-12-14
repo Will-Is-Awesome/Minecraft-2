@@ -12,18 +12,22 @@ npm run test:e2e              # every e2e file in turn; takes well over 10 minut
 npm start                     # the game in Electron
 ```
 
-- `tests/e2e/mods.mjs` and `mods2.mjs` test the Haven Unbound mods and need a Blockhaven-Mods
-  checkout: `BLOCKHAVEN_MODS_REPO=<mods>/repository node tests/e2e/mods.mjs` (published 1.0.0
-  files) and `BLOCKHAVEN_MODS=<mods>/mods node tests/e2e/mods2.mjs` (2.x sources, about 210
-  checks; `MODS2_ONLY=brassworks,base` runs only those sections).
+- `tests/e2e/mods.mjs` and `mods2.mjs` need a Blockhaven-Mods checkout.
+  `BLOCKHAVEN_MODS_REPO=<mods>/repository node tests/e2e/mods.mjs` checks that the published
+  Haven Unbound files (made for mod API 1.x) are refused and the game still starts.
+  `BLOCKHAVEN_MODS=<mods>/mods node tests/e2e/mods2.mjs` tests the 2.x sources (about 210 checks;
+  `MODS2_ONLY=brassworks,base` runs only those sections); they are made for mod API 1.4, so it fails
+  and `run.mjs` skips it until multiplayer step 4 moves them to mod API 2.0.
 - Lighting: `tests/unit/light.test.mjs` (how sky light spreads) and `tests/e2e/light.mjs` (held light, block
   sounds rendered offline).
 - Multiplayer: `tests/e2e/multiplayer.mjs` (three games in one browser on a server in the test
   process) and, by hand, `xvfb-run -a node tests/e2e/invite-friends.electron.mjs` (the desktop app's
   Invite friends; `run.mjs` skips `*.electron.mjs`). Run a server by hand:
   `node src/server/main.mjs --world <folder> [--port 47474] [--flat] [--no-upnp] [--no-announce]`.
-- `tests/e2e/modapi.mjs` covers the mod API up to 1.3 and `modapi14.mjs` what 1.4 added (test mods in
-  `tests/mods/`). Unit tests for 1.4 are in `tests/unit/modding14.test.mjs`.
+- Mod API (2.0): `tests/e2e/modapi.mjs` covers what 1.3 brought, `modapi14.mjs` what 1.4 added, both
+  in single-player; `modsonline.mjs` a two-sided mod on a server with two players (test mods in
+  `tests/mods/`; `api20` is the two-sided one). Unit tests: `tests/unit/modding*.test.mjs`
+  (`modding-sides`, `-players`, `-world`, `-net` for 2.0).
 
 ## Pitfalls
 
@@ -56,8 +60,11 @@ npm start                     # the game in Electron
   surface over a connection), `players.js`, `chat.js`, `multiplayer.js` (the title's Multiplayer
   screen), `invite-friends.js`. `src/save/format3.js`: a world as a folder. `desktop/hosting.js` runs
   Invite friends' server in a utility process.
-- `src/modding.js`: the mod API (currently 1.4). A mod's `modApi` decides what it gets: one written
-  before 1.4 sees exactly what game 2.5.0 gave it (`writtenBefore14`). Its public docs live in Minecraft-2-Modding-Support
+- `src/modding.js`: the mod API (currently 2.0; a mod made for 1.x is refused with the reason). A
+  mod's script runs on a server side (the engine's rules, every player as a handle) and a client side
+  (a player's own game); single-player runs both in the page, server first, sharing registrations.
+  `connectServer`/`connectClient`/`connectNet` wire the sides; `src/net/mods.js` decides whether a
+  player's mods match a server's. Its public docs live in Minecraft-2-Modding-Support
   (`docs/api.md`); change both together, and add the feature to that repository's examples.
 - `src/gen.js`, `terrain.js`, `biomes.js`, `features.js`: world generation. `blocks.js`, `items.js`,
   `recipes.js`, `content.js`: content tables. `world.js`, `sections.js`, `mesher.js`, `workers.js`:

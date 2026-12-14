@@ -3,8 +3,10 @@
   "id": "api12",
   "name": "API 1.2 test",
   "version": "1.0.0",
-  "description": "Test mod written for mod API 1.2: its tiers, ore heights and recipe keep their old meanings.",
+  "description": "Test mod written for mod API 1.2: game 2.6 (mod API 2.0) refuses it with the reason.",
   "gameVersions": ">=2.4.0",
-  "modApi": "^2.0.0",
-  "entrypoints": { "content": "content.json" }
+  "modApi": "^1.2.0",
+  "entrypoints": {
+    "content": "content.json"
+  }
 }

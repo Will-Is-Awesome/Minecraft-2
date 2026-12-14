@@ -1,5 +1,7 @@
 {
   "blocks": {
-    "beacon": { "name": "Test Beacon", "texture": "#40a0c0", "hardness": 1 }
+    "beacon": { "name": "Test Beacon", "texture": "#40a0c0", "hardness": 1 },
+    "machine": { "name": "Test Machine", "texture": "#806040", "hardness": 1 },
+    "lamp": { "name": "Test Lamp", "texture": "#f0e070", "hardness": 1, "light": 10 }
   }
 }
