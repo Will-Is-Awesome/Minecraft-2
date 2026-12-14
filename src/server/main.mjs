@@ -22,7 +22,7 @@ import { makeIdentity } from '../net/secure.js';
 import { PORT, MAX_MESSAGE } from '../net/protocol.js';
 import { socketConn } from '../net/socket.js';
 import { Host } from './host.js';
-import { setIdTable, connectServer, connectNet, loadMods, emitServer } from '../modding.js';
+import { setIdTable, connectServer, connectNet, loadMods, emitServer, setModLog, modOfError } from '../modding.js';
 import { modList } from '../net/mods.js';
 import { readFolder, readServerFile } from './folder.js';
 import * as ways from './ways.js';
@@ -34,18 +34,23 @@ const { readModsManifest } = createRequire(import.meta.url)('../../desktop/launc
 
 /**
  * Load the mods a launcher manifest lists (their server side), with the world's id table `ids`.
- * Returns the mods the server runs, as players must match them ([{ id, name, version, environment }]).
+ * Returns { running, failed }: the mods the server runs, as players must match them
+ * ([{ id, name, version, environment }]), and those that did not load ([{ id, name, error }]).
  */
 async function loadServerMods(manifest, ids, onLog) {
   setIdTable(ids);
-  if (!manifest) return [];
+  const none = { running: [], failed: [] };
+  if (!manifest) return none;
   const { mods, errors } = readModsManifest(manifest);
   for (const e of errors) onLog(e);
-  if (!mods.length) return [];
+  if (!mods.length) return none;
   const entries = mods.map((m) => ({ ...m, base: pathToFileURL(m.dir + path.sep).href }));
   const loaded = await loadMods(entries, { sides: ['server'], read: async (url) => fs.readFileSync(fileURLToPath(url), 'utf8') });
   for (const r of loaded) if (!r.ok) onLog(`Mod ${r.name} did not load: ${r.error}`);
-  return modList(loaded.filter((r) => r.ok));
+  return {
+    running: modList(loaded.filter((r) => r.ok)),
+    failed: loaded.filter((r) => !r.ok).map((r) => ({ id: r.id, name: r.name, error: r.error })),
+  };
 }
 
 /** The game's version, from its package.json. */
@@ -71,7 +76,7 @@ export async function start({
   // Mods' ids come from the world (new ones are written into it), so every game on it agrees; they
   // load before the world is made, as their ores and blocks are part of it.
   const ids = { blocks: { ...parts?.world.ids?.blocks }, items: { ...parts?.world.ids?.items } };
-  const running = await loadServerMods(mods, ids, onLog);
+  const { running, failed } = await loadServerMods(mods, ids, onLog);
   let engine;
   if (parts) {
     engine = new Engine({ seed: parts.world.seed, genSettings: parts.world.gen || gen, save: join(parts, null) });
@@ -90,7 +95,7 @@ export async function start({
   };
   const host = new Host({
     engine, folder: world, identity, log: onLog, viewDistance: view, records: parts?.players || {},
-    info: { name: name || parts?.world.name || path.basename(path.resolve(world)), version, mods: running },
+    info: { name: name || parts?.world.name || path.basename(path.resolve(world)), version, mods: running, failedMods: failed },
     addresses: () => (typeof addresses === 'function' ? addresses(actualPort) : addresses || own()),
   });
   host.ways = status;
@@ -196,7 +201,18 @@ async function main() {
     try { if (server) await server.stop(reason); } catch (err) { console.error(err); code = 1; }
     process.exit(code);
   };
+  setModLog((text, err) => { console.error(err); onLog(text); });
+  // A mod's script failing outside a handler (a timer, a promise) is reported; the server carries on.
+  const modFailed = (err) => {
+    const id = modOfError(err);
+    if (!id) return false;
+    console.error(err);
+    onLog(`Mod ${id} failed: ${err.message}`);
+    return true;
+  };
+  process.on('unhandledRejection', (err) => { throw err; }); // to uncaughtException, below
   process.on('uncaughtException', (err) => {
+    if (modFailed(err)) return;
     console.error(err);
     tell({ type: 'log', text: `The server stopped because of an error: ${err.message}` });
     try { if (server) server.host.save(); } catch { /* nothing more to do */ }

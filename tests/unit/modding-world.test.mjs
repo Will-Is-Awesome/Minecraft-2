@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadMod } from './modhelp.mjs';
-import { connectServer, setIdTable, idTable, mergeIdTables } from '../../src/modding.js';
+import { connectServer, setIdTable, idTable, mergeIdTables, idClashes } from '../../src/modding.js';
 import { Engine } from '../../src/engine/engine.js';
 import { join } from '../../src/save/format3.js';
 import { takeOldModStore, forgetOldModStore, modStoreKey } from '../../src/worlds.js';
@@ -63,4 +63,14 @@ test('a 2.5 world\'s local mod store is taken once', () => {
     if (had) Object.defineProperty(globalThis, 'localStorage', had);
     else delete globalThis.localStorage;
   }
+});
+
+test('a world whose ids clash with the installation\'s: never two keys on one id, and the clash is named', () => {
+  const mine = { blocks: { 'm:a': 300, 'm:c': 305 }, items: {} };
+  const world = { blocks: { 'm:a': 301, 'm:b': 300, 'm:d': 306 }, items: {} };
+  const merged = mergeIdTables(mine, world);
+  assert.deepEqual(merged.blocks, { 'm:a': 300, 'm:c': 305, 'm:d': 306 }, 'm:b would share 300 with m:a, so it is left out');
+  assert.deepEqual(idClashes(mine, world), ['m:a', 'm:b']);
+  assert.deepEqual(idClashes(mine, { blocks: { 'm:a': 300, 'm:z': 999 }, items: {} }), []);
+  assert.deepEqual(idClashes(mine, undefined), []);
 });

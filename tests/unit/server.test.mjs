@@ -135,3 +135,49 @@ test('a server runs the mods of a launcher manifest and its players need them', 
   } finally { await server.stop(); }
   assert.equal(readFolder(dir).world.ids.blocks['api20:beacon'] > 0, true, 'the table is saved in world.json');
 });
+
+// A mod folder with a manifest entry, for the tests below.
+function modDir(id, main) {
+  const dir = path.join(tmp(), id);
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'main.js'), main);
+  // The game reads modApi and environment from the mod's own manifest, as the launcher leaves them out.
+  fs.writeFileSync(path.join(dir, 'blockhaven.mod.json'), JSON.stringify({ schemaVersion: 1, id, name: id, version: '1.0.0', modApi: '^2.0.0', entrypoints: { main: 'main.js' } }));
+  return { id, name: id, version: '1.0.0', modApi: '^2.0.0', path: dir, entrypoints: { main: 'main.js' } };
+}
+
+test('a mod failing in a timer or a promise is logged and the server keeps running', async () => {
+  const { spawn } = await import('node:child_process');
+  const manifest = path.join(tmp(), 'mods.json');
+  fs.writeFileSync(manifest, JSON.stringify({ schemaVersion: 1, mods: [modDir('t_crash', `export default (api) => {
+    if (api.side !== 'server') return;
+    api.events.on('ready', () => {
+      setTimeout(() => { throw new Error('late boom'); }, 10);
+      Promise.reject(new Error('promise boom'));
+    });
+  };\n`)] }));
+  const child = spawn(process.execPath, [new URL('../../src/server/main.mjs', import.meta.url).pathname, '--world', tmp(), '--port', '0', '--seed', '5', '--flat', '--mods', manifest, '--no-upnp', '--no-announce'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  child.stderr.on('data', (d) => { out += d; });
+  let exited = null;
+  child.on('exit', (c) => { exited = c; });
+  try {
+    await until(() => /Mod t_crash failed: late boom/.test(out) && /Mod t_crash failed: promise boom/.test(out), 20000);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(exited, null, out);
+  } finally {
+    if (exited === null) { child.kill('SIGTERM'); await new Promise((r) => child.on('exit', r)); }
+  }
+});
+
+test('a mod that did not load on the server is named when its player is refused', async () => {
+  // (Mods an earlier test in this process loaded are still on the server's list: the player has them.)
+  const manifest = path.join(tmp(), 'mods.json');
+  fs.writeFileSync(manifest, JSON.stringify({ schemaVersion: 1, mods: [modDir('t_broken', `export default () => { throw new Error('cannot start'); };\n`)] }));
+  const server = await start({ world: tmp(), port: 0, version: VERSION, onLog: quiet, seed: 11, gen: { type: 'flat' }, mods: manifest });
+  try {
+    const c = await connect(server, server.host.makeInvite({ name: 'Ada' }), { name: 'Ada', mods: [...server.host.info.mods, { id: 't_broken', name: 't_broken', version: '1.0.0', environment: 'both' }] });
+    assert.match(c.refuse?.reason ?? '', /^This server runs different mods\. t_broken did not load on the server \(.*cannot start.*\)\.$/);
+  } finally { await server.stop(); }
+});

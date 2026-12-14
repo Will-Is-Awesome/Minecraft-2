@@ -817,7 +817,7 @@ const T = await startGame({ query: '', title: true, init: `try { if (!sessionSto
 }
 await T.close();
 
-// ---------- a mod's own achievements (API 1.3) ----------
+// ---------- a mod's own achievements (API 1.3, on player handles since 2.0) ----------
 // A probe mod registers Pearl Diver and a hidden Baron (its name is markup, which must show as
 // text) and hands grant and has out on window.__probe. The host is set by an init script unless
 // localStorage has 'e2e-nomods', so the same world can be opened again without the mod.
@@ -827,10 +827,14 @@ await T.close();
   fs.writeFileSync(path.join(dir, 'probe', 'main.js'), `export default function (api) {
   api.achievements.register('pearl', { name: 'Pearl Diver', hint: 'Smelt a pearl.' });
   api.achievements.register('baron', { name: '<b>Baron</b>', hint: 'Hold the high ground.', hidden: true });
-  window.__probe = { grant: (key) => api.achievements.grant(key), has: (key) => api.achievements.has(key) };
+  // 2.0: achievements belong to a player: the server side grants them on the player's handle.
+  if (api.side === 'server') {
+    const me = () => api.players.list()[0];
+    window.__probe = { grant: (key) => me().achievements.grant(key), has: (key) => me().achievements.has(key) };
+  }
 }\n`);
   const hostInit = `(() => { if (localStorage.getItem('e2e-nomods')) return;
-    window.blockhavenHost = { mods: [{ id: 'probe', name: 'Probe', version: '1.0.0', modApi: '^1.3.0', base: location.origin + '/_mods/probe/', entrypoints: { main: 'main.js' } }], playerName: 'Tester' }; })();`;
+    window.blockhavenHost = { mods: [{ id: 'probe', name: 'Probe', version: '1.0.0', modApi: '^2.0.0', base: location.origin + '/_mods/probe/', entrypoints: { main: 'main.js' } }], playerName: 'Tester' }; })();`;
   const panelOf = (pg, sel) => pg.evaluate((sel) => {
     const root = document.querySelector(sel);
     const rows = [...root.querySelectorAll('.ach-row')];

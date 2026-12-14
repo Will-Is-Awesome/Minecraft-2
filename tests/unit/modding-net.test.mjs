@@ -60,3 +60,23 @@ test('the sides have their own net members', () => {
   assert.throws(() => api('t_net_a', 'client').net.sendAll('x', 1), { message: 't_net_a: net.sendAll works only on the server side' });
   assert.equal(typeof api('t_net_a', 'server').net.send, 'function');
 });
+
+test('an async net handler that fails is reported and disabled, not left unhandled', async () => {
+  const c = await loadMod('t_net_async', `export default (api) => {
+    if (api.side === 'server') api.net.on('boom', async () => { globalThis.__boomCalls = (globalThis.__boomCalls || 0) + 1; throw new Error('async boom'); });
+    (globalThis.__netApi ||= {})['t_net_async:' + api.side] = api;
+  }`, { sides: ['server', 'client'] });
+  assert.equal(c.ok, true, c.error);
+  single();
+  const unhandled = [];
+  const onU = (e) => unhandled.push(e);
+  process.on('unhandledRejection', onU);
+  try {
+    api('t_net_async', 'client').net.send('boom', 1);
+    await later(); await later();
+    api('t_net_async', 'client').net.send('boom', 2);
+    await later(); await later();
+  } finally { process.off('unhandledRejection', onU); }
+  assert.deepEqual(unhandled, []);
+  assert.equal(globalThis.__boomCalls, 1, 'disabled after the first failure');
+});

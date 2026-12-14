@@ -112,7 +112,9 @@ export class Engine {
       case 'break': return blocks.playerBreak(this, ps, a.hit);
       case 'place': return blocks.useOn(this, ps, a.hit);
       case 'attack': return blocks.attack(this, ps, a.mobId);
-      case 'use': return uses.use(this, ps, a.hit, Boolean(a.sneaking));
+      case 'use':
+        ps.sneaking = Boolean(a.sneaking); // what a server's mods read as the player's sneaking
+        return uses.use(this, ps, a.hit, ps.sneaking);
       case 'bucket': return uses.useBucket(this, ps, a.hit === undefined ? undefined : blocks.toHit(a.hit));
       case 'eatStart': return uses.eatStart(this, ps);
       case 'eat': return uses.eat(this, ps);
@@ -329,7 +331,7 @@ export class Engine {
       sound: (name, opts) => engine.send(playerId, EV.SOUND, { name, opts }),
       toast: (text) => engine.send(playerId, EV.TOAST, { text }),
       refresh: () => engine.send(playerId, EV.INVENTORY),
-      sneaking: () => (client.sneaking ? client.sneaking() : false),
+      sneaking: () => (client.sneaking ? client.sneaking() : Boolean(ps().sneaking)), // a server's player: as their last right-click said
       raycast: (reach) => {
         const body = ps().body;
         const h = raycast(engine.world, body.eye(), body.look(), Math.max(0, Math.min(64, reach)));

@@ -75,7 +75,7 @@ export class Host {
   /**
    * engine: the world's Engine (its sink and the world's onSet are the host's from now on).
    * folder: the world folder (saves, server.json), or null to keep everything in memory.
-   * info: { name, version, mods } (mods: [{ id, name, version, environment }] the server runs). identity: the server's key pair (secure.js makeIdentity).
+   * info: { name, version, mods, failedMods } (mods: [{ id, name, version, environment }] the server runs; failedMods: [{ id, name, error }] it could not load). identity: the server's key pair (secure.js makeIdentity).
    * clock: milliseconds. log(line). viewDistance: chunks. addresses(): where friends can reach the
    * server (for invites). records: saved player records by id, for players not playing now.
    */
@@ -163,7 +163,7 @@ export class Host {
     if (!hello || hello.m !== 'hello') return 'The game did not say hello.';
     if (this.stopping) return 'The server is closing.';
     if (hello.version !== this.info.version) return `This server plays Blockhaven ${this.info.version}; you have ${String(hello.version).slice(0, 40)}.`;
-    const differs = modsDiffer(this.info.mods, hello.mods, { allowClientMods: this.server.allowClientMods === true });
+    const differs = modsDiffer(this.info.mods, hello.mods, { allowClientMods: this.server.allowClientMods === true, failed: this.info.failedMods || [] });
     if (differs) return refusal(differs);
     const name = cleanName(hello.name);
     let who = null;

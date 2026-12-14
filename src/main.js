@@ -15,7 +15,7 @@ import { precipitationMesh } from './weather.js';
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { FACES } from './mesher.js';
-import { emitServer, emitClient, loadedMods, connectServer, connectClient, connectNet, localNet, MOD_KEYS, pressModKey, idTable, mergeIdTables } from './modding.js';
+import { emitServer, emitClient, loadedMods, connectServer, connectClient, connectNet, localNet, MOD_KEYS, pressModKey, idTable, mergeIdTables, idClashes } from './modding.js';
 import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS, assignModKeys } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 import * as worlds from './worlds.js';
@@ -146,7 +146,10 @@ const engine = remote || new Engine({
 // Mods (2.0): the world keeps their ids (this installation's win, as its mods loaded with them) and
 // their data; a 2.5 world's data comes from its old local store once, removed after the next save.
 let oldModStore = false;
+let idClash = [];
 if (!remote) {
+  // A world from another installation or a server may number a mod's blocks differently: say so.
+  idClash = [...new Set(idClashes(idTable(), engine.ids).map((k) => k.split(':')[0]))];
   engine.ids = mergeIdTables(idTable(), engine.ids);
   const old = save && !save.modData ? worlds.takeOldModStore(worldId) : null;
   if (old) { engine.modData = old; oldModStore = true; }
@@ -1074,6 +1077,10 @@ function frame(now) {
       ready = true;
       if (!remote) { emitServer('ready', {}); emitServer('playerJoined', { player: ps }); }
       emitClient('ready', {});
+      if (idClash.length) {
+        console.warn('Mod ids in this world differ from this installation\'s for', idClash.join(', '));
+        ui.toast(`This world numbers some blocks of ${idClash.join(', ')} differently: they may look like other blocks`);
+      }
       $('play').textContent = save?.player ? 'Resume' : 'Play';
       $('play').disabled = false;
       }

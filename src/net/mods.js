@@ -8,8 +8,11 @@ const MAX_MODS = 500;
 const okMod = (m) => m && typeof m === 'object' && typeof m.id === 'string' && m.id.length <= 64 && typeof m.version === 'string' && m.version.length <= 64;
 const nameOf = (m) => String(m.name || m.id).slice(0, 80);
 
-/** The first difference between the server's mods and a player's, as words, or null when they match. */
-export function modsDiffer(server, player, { allowClientMods = false } = {}) {
+/**
+ * The first difference between the server's mods and a player's, as words, or null when they match.
+ * failed: [{ id, name, error }] mods the server has but could not load, named with their reason.
+ */
+export function modsDiffer(server, player, { allowClientMods = false, failed = [] } = {}) {
   if (!Array.isArray(player) || player.length > MAX_MODS || !player.every(okMod)) return 'Your game sent a mod list the server cannot read';
   const mine = new Map(player.map((m) => [m.id, m]));
   const theirs = new Set();
@@ -23,6 +26,8 @@ export function modsDiffer(server, player, { allowClientMods = false } = {}) {
   for (const p of player) {
     if (theirs.has(p.id)) continue;
     if (p.environment === 'client' && allowClientMods) continue;
+    const broke = failed.find((f) => f.id === p.id);
+    if (broke) return `${nameOf(broke)} did not load on the server (${String(broke.error || 'no reason given').slice(0, 200)})`;
     return `It does not run ${nameOf(p)}`;
   }
   return null;

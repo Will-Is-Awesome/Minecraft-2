@@ -127,6 +127,36 @@ const needSide = (side) => {
   if (!g) throw new Error('The world is not loaded yet: use the world and player API from the "ready" event or later');
   return g;
 };
+// ---------- a mod's handlers that fail ----------
+// A handler that throws, or returns a promise that rejects (an async handler), is reported once and
+// disabled; nothing a mod's handler does may stop the game or a server.
+let modLog = (text, err) => console.error(text, err);
+/** Where handler failures are reported: fn(text, error). The server sends them to its log. */
+export function setModLog(fn) { modLog = fn || ((text, err) => console.error(text, err)); }
+function runHandler(list, entry, what, args) {
+  if (entry.dead) return;
+  const drop = (e) => {
+    if (entry.dead) return;
+    entry.dead = true;
+    const k = list.indexOf(entry);
+    if (k >= 0) list.splice(k, 1);
+    modLog(`[${entry.modId}] ${what} handler failed and was disabled: ${e?.message ?? e}`, e);
+  };
+  try {
+    const out = entry.fn(...args);
+    if (out && typeof out.then === 'function') out.then(null, drop);
+  } catch (e) { drop(e); }
+}
+// Each loaded mod's folder URL, to tell a mod's error (from a timer, say) from the game's.
+const modBases = new Map(); // base URL -> mod id
+/** The id of the mod whose script an error came from (by its stack), or null. */
+export function modOfError(err) {
+  const stack = err && typeof err === 'object' && typeof err.stack === 'string' ? err.stack : '';
+  if (!stack) return null;
+  for (const [base, id] of modBases) if (stack.includes(base)) return id;
+  return null;
+}
+
 // ---------- messages between the sides (api.net, 2.0) ----------
 // A mod's message goes to the same mod's handlers for that name on the other side. The link
 // carries it: the host (server process), the remote engine (a game on a server) or localNet
@@ -154,11 +184,8 @@ export function receiveNet(side, mod, name, data, ps = null) {
   const copy = netCopy(data);
   if (copy === undefined && data !== undefined) return;
   if (side === 'server' && !ps) return;
-  for (let i = list.length - 1; i >= 0; i--) {
-    try { list[i].fn(copy, side === 'server' ? handleFor.get(list[i].modId)?.(ps) ?? null : undefined); } catch (e) {
-      console.error(`[${list[i].modId}] net "${name}" handler failed and was disabled:`, e);
-      list.splice(i, 1);
-    }
+  for (const entry of [...list].reverse()) {
+    runHandler(list, entry, `net "${name}"`, [copy, side === 'server' ? handleFor.get(entry.modId)?.(ps) ?? null : undefined]);
   }
 }
 /** Single-player's carrier: both sides in this page, delivered a microtask later. me(): the player's PlayerState. */
@@ -221,12 +248,34 @@ export function setIdTable(t) {
 }
 /** The id table in use. */
 export function idTable() { return ids(); }
-/** The installation's table with a world's entries for keys it lacks (the installation's win). */
+/**
+ * The installation's table with a world's entries for keys it lacks (the installation's win, as its
+ * mods loaded with them). A world entry whose id the installation gives another key is left out,
+ * so no two keys share an id.
+ */
 export function mergeIdTables(mine, world) {
-  return {
-    blocks: { ...world?.blocks, ...mine?.blocks },
-    items: { ...world?.items, ...mine?.items },
+  const part = (m = {}, w = {}) => {
+    const used = new Set(Object.values(m));
+    const out = { ...m };
+    for (const [k, id] of Object.entries(w)) if (!(k in out) && !used.has(id)) { out[k] = id; used.add(id); }
+    return out;
   };
+  return { blocks: part(mine?.blocks, world?.blocks), items: part(mine?.items, world?.items) };
+}
+/**
+ * Keys a world numbers differently from the installation: the same key on another id, or a key on
+ * an id the installation gives another key. Their blocks and items in that world may show as others.
+ */
+export function idClashes(mine, world) {
+  const out = [];
+  for (const t of ['blocks', 'items']) {
+    const m = mine?.[t] || {}, w = world?.[t] || {};
+    const owner = new Map(Object.entries(m).map(([k, id]) => [id, k]));
+    for (const [k, id] of Object.entries(w)) {
+      if ((k in m && m[k] !== id) || (!(k in m) && owner.has(id))) out.push(k);
+    }
+  }
+  return out.sort();
 }
 function saveIds() { if (tableGiven) return; try { localStorage.setItem(ID_KEY, JSON.stringify(ids())); } catch { /* storage full */ } }
 
@@ -1386,17 +1435,14 @@ function emitTo(side, event, payload) {
   const list = SIDES[side].listeners.get(event);
   if (!list) return;
   const ps = side === 'server' && payload && isPlayerState(payload.player) ? payload.player : null;
-  for (let i = list.length - 1; i >= 0; i--) {
+  for (const entry of [...list].reverse()) {
     let p = payload;
     if (ps) {
       // A copy per mod with its own handle; descriptors keep getters such as useItem's defaultPrevented.
       p = Object.defineProperties({}, Object.getOwnPropertyDescriptors(payload));
-      p.player = handleFor.get(list[i].modId)?.(ps) ?? null;
+      p.player = handleFor.get(entry.modId)?.(ps) ?? null;
     }
-    try { list[i].fn(p); } catch (e) {
-      console.error(`[${list[i].modId}] "${event}" handler failed and was disabled:`, e);
-      list.splice(i, 1);
-    }
+    runHandler(list, entry, `"${event}"`, [p]);
   }
 }
 
@@ -1459,6 +1505,7 @@ export async function loadMods(mods, { sides = ['server'], read = fetchText } = 
     const environment = ['client', 'server'].includes(m.environment) ? m.environment : 'both';
     const record = { id: m.id, name: m.name || m.id, version: m.version, environment, ok: true, error: null };
     loadedMods.push(record);
+    if (typeof m.base === 'string' && /^file:/.test(m.base)) modBases.set(m.base, m.id);
     const before = { tasks: pending.length, late: pending.lateResolve.length };
     const life = { loaded: false, dead: false };
     if (!supportsApi(m.modApi)) {

@@ -33,3 +33,9 @@ test('a malformed list is refused', () => {
   assert.equal(modsDiffer([], 'nope'), 'Your game sent a mod list the server cannot read');
   assert.equal(modsDiffer([], [{ id: 5 }]), 'Your game sent a mod list the server cannot read');
 });
+
+test('a mod that failed to load on the server is named with its reason', () => {
+  const failed = [{ id: 'gears', name: 'Gears', error: 'gears: boom' }];
+  assert.equal(modsDiffer([], [m('gears')], { failed }), 'Gears did not load on the server (gears: boom)');
+  assert.equal(modsDiffer([m('ore')], [m('ore')], { failed }), null, 'a player without it still joins');
+});

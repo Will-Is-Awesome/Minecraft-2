@@ -107,3 +107,13 @@ test("a mod's preventDefault stops the use", async () => {
   e.world.setBlock(8, Y, 6, B.FURNACE);
   assert.deepEqual(e.act(LOCAL, { t: 'use', hit: hitAt(e, 8, Y, 6) }), { spent: true, prevented: true, screen: null });
 });
+
+test('a player on a server (no client) sneaks as their last right-click said', () => {
+  const { e } = setup();
+  const g = e.modGame(LOCAL); // a server's player game has no client
+  assert.equal(g.sneaking(), false);
+  e.act(LOCAL, { t: 'use', hit: null, sneaking: true });
+  assert.equal(g.sneaking(), true);
+  e.act(LOCAL, { t: 'use', hit: null });
+  assert.equal(g.sneaking(), false);
+});

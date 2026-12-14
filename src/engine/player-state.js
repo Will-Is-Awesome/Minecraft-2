@@ -26,6 +26,7 @@ export class PlayerState {
     this.grid = new CraftGrid(2);    // the inventory's crafting grid (saved)
     this.tableGrid = new CraftGrid(3); // an open crafting table's grid (not saved: closing returns it)
     this.screen = null;              // the open screen: { kind, pos, data } (see screens.js)
+    this.sneaking = false;           // on a server: as the last right-click said (mods read it)
     this.grid.load(saved?.grid);
   }
 
