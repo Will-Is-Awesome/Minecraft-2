@@ -127,6 +127,48 @@ const needSide = (side) => {
   if (!g) throw new Error('The world is not loaded yet: use the world and player API from the "ready" event or later');
   return g;
 };
+// ---------- messages between the sides (api.net, 2.0) ----------
+// A mod's message goes to the same mod's handlers for that name on the other side. The link
+// carries it: the host (server process), the remote engine (a game on a server) or localNet
+// (single-player). Data is JSON of at most MAX_NET_DATA characters, checked on send and on receipt.
+export const MAX_NET_DATA = 4096;
+const NET = { server: new Map(), client: new Map() }; // 'mod\nname' -> [{ modId, fn }]
+let netLink = null;
+/** Connect the messages' carrier: { toServer(mod, name, data), toClient(playerId | null (everyone), mod, name, data) }. */
+export function connectNet(link) { netLink = link; }
+// The data as it travels (a copy), or undefined when it is not JSON of at most MAX_NET_DATA characters.
+function netCopy(data) {
+  let text;
+  try { text = JSON.stringify(data); } catch { return undefined; }
+  if (typeof text !== 'string' || text.length > MAX_NET_DATA) return undefined;
+  return JSON.parse(text);
+}
+/**
+ * A message arrived for `side` (from the wire or the local loop): mod and name must be text and
+ * data within the limit, else it is dropped. On the server side `ps` is the sender (a PlayerState).
+ */
+export function receiveNet(side, mod, name, data, ps = null) {
+  if (typeof mod !== 'string' || typeof name !== 'string') return;
+  const list = NET[side]?.get(`${mod}\n${name}`);
+  if (!list || !list.length) return;
+  const copy = netCopy(data);
+  if (copy === undefined && data !== undefined) return;
+  if (side === 'server' && !ps) return;
+  for (let i = list.length - 1; i >= 0; i--) {
+    try { list[i].fn(copy, side === 'server' ? handleFor.get(list[i].modId)?.(ps) ?? null : undefined); } catch (e) {
+      console.error(`[${list[i].modId}] net "${name}" handler failed and was disabled:`, e);
+      list.splice(i, 1);
+    }
+  }
+}
+/** Single-player's carrier: both sides in this page, delivered a microtask later. me(): the player's PlayerState. */
+export function localNet(me) {
+  return {
+    toServer: (mod, name, data) => queueMicrotask(() => receiveNet('server', mod, name, data, me())),
+    toClient: (playerId, mod, name, data) => queueMicrotask(() => receiveNet('client', mod, name, data)),
+  };
+}
+
 // Each mod's handle maker (2.0): a PlayerState in a server event's `player` becomes that mod's handle.
 const handleFor = new Map(); // modId -> (ps) => handle
 const isPlayerState = (v) => !!v && typeof v === 'object' && 'inv' in v && 'body' in v && 'tracker' in v;
@@ -501,7 +543,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }, si
     handleGame.set(h, gp);
     return h;
   };
-  handleFor.set(mod.id, handleOf);
+  if (side === 'server') handleFor.set(mod.id, handleOf);
   const playersApi = () => ({
     /** Every player in the world now, as handles. */
     list: () => need().players().map(handleOf),
@@ -1155,6 +1197,39 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }, si
     },
 
     /** Small JSON storage for this mod, kept per world. */
+    /**
+     * Messages between this mod's halves (2.0). Client: send(name, data) to the server, on(name,
+     * fn(data)). Server: on(name, fn(data, player)), send(player, name, data) to one player,
+     * sendAll(name, data). data: JSON of at most 4096 characters.
+     */
+    net: {
+      on(name, fn) {
+        alive('net', false);
+        if (typeof name !== 'string' || !name) fail('net.on', 'name must be text');
+        if (typeof fn !== 'function') fail('net.on', 'needs a function');
+        const k = `${mod.id}\n${name}`;
+        if (!NET[side].has(k)) NET[side].set(k, []);
+        NET[side].get(k).push({ modId: mod.id, fn });
+      },
+      send(...a) {
+        alive('net', false);
+        const [player, name, data] = side === 'server' ? a : [null, ...a];
+        if (side === 'server' && !handleGame.has(player)) fail('net.send', 'player must be a player handle (the event\'s player or one from api.players)');
+        if (typeof name !== 'string' || !name) fail('net.send', 'name must be text');
+        const copy = netCopy(data);
+        if (copy === undefined) fail('net.send', `data must be JSON of at most ${MAX_NET_DATA} characters`);
+        if (!netLink) return;
+        if (side === 'server') { if (player.online) netLink.toClient(player.id, mod.id, name, copy); } else netLink.toServer(mod.id, name, copy);
+      },
+      sendAll(name, data) {
+        alive('net', false);
+        if (typeof name !== 'string' || !name) fail('net.send', 'name must be text');
+        const copy = netCopy(data);
+        if (copy === undefined) fail('net.send', `data must be JSON of at most ${MAX_NET_DATA} characters`);
+        if (netLink) netLink.toClient(null, mod.id, name, copy);
+      },
+    },
+
     storage: {
       get(key, fallback = null) { const v = modStore(mod.id)[key]; return v === undefined ? fallback : structuredClone(v); },
       set(key, value) { modStore(mod.id)[key] = structuredClone(value); },
@@ -1193,6 +1268,8 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }, si
 const SERVER_ONLY = ['world.setBlock', 'world.breakBlock', 'world.placeBlock', 'world.container', 'world.dropItem', 'world.setTime',
   'blocks.memory', 'storage.get', 'storage.set', 'players.list', 'players.byName'];
 const CLIENT_ONLY = ['ui.toast', 'ui.sound', 'ui.panel', 'keys.register'];
+// net.send exists on both sides, with each side's arguments.
+SERVER_ONLY.push('net.sendAll');
 function sideGuards(api, mod, side) {
   const block = (list, only) => {
     for (const name of list) {
@@ -1301,6 +1378,7 @@ function rollback(modId) {
   }
   removeModAchievements(modId);
   handleFor.delete(modId);
+  for (const m of Object.values(NET)) for (const k of [...m.keys()]) if (k.startsWith(`${modId}\n`)) m.delete(k);
 }
 
 // Called by the game. A failing listener is reported once and then disabled.

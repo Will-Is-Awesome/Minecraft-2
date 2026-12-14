@@ -71,3 +71,11 @@ test('api.player is the client\'s own player, read-only; the server has none', (
   assert.throws(() => C().player.give('DIRT', 1), { message: "t_players: player.give works only on the server side (use the event's player there)" });
   assert.throws(() => S().player.position(), { message: "t_players: api.player is the client's own player; on the server use the event's player or api.players" });
 });
+
+test('an event\'s player works with the server api of a mod on both sides', () => {
+  const { e, b } = setup();
+  e.world.setBlock(9, Y, 9, B.DIRT);
+  rules.breakBlock(e, b, { hit: [9, Y, 9], id: B.DIRT, normal: [0, 1, 0] });
+  e.world.setBlock(10, Y, 9, B.DIRT);
+  assert.equal(S().world.breakBlock(10, Y, 9, { tool: 'held', player: globalThis.__broke }), true);
+});

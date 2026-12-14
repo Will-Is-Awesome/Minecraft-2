@@ -7,7 +7,7 @@ import { setup, join, ticks, until, pair } from './hosthelp.mjs';
 import { makeIdentity } from '../../src/net/secure.js';
 import { readInvite } from '../../src/net/invite.js';
 import { loadMod } from './modhelp.mjs';
-import { connectServer } from '../../src/modding.js';
+import { connectServer, connectNet } from '../../src/modding.js';
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const send = (c, a) => c.sc.send({ m: 'act', a });
@@ -349,5 +349,48 @@ test('playerJoined and playerLeft reach server mods', async () => {
   a.raw.close();
   await until(() => heard.length === 2);
   assert.deepEqual(heard, [['joined', 'Ada', true], ['left', 'Ada', 3]]);
+  connectServer(null);
+});
+
+// api.net over the wire: a server-side mod echoes 'ping' to the sender and tells everyone.
+let netMod = null;
+async function netHost() {
+  globalThis.__hostNet = [];
+  const r = await (netMod ||= loadMod('t_hostnet', `export default (api) => {
+    api.net.on('ping', (data, player) => {
+      globalThis.__hostNet.push([data, player.name]);
+      api.net.send(player, 'pong', data);
+      api.net.sendAll('all', player.name);
+    });
+  }`));
+  assert.equal(r.ok, true, r.error);
+  const h = await setup();
+  connectServer(h.engine.modServer());
+  connectNet(h.host.netLink());
+  return h;
+}
+
+test('a client message reaches the server handler with its player', async () => {
+  const h = await netHost();
+  const a = await join(h, 'Ada'), b = await join(h, 'Bo');
+  a.sc.send({ m: 'mod', mod: 't_hostnet', name: 'ping', data: { n: 1 } });
+  await until(() => globalThis.__hostNet.length === 1);
+  assert.deepEqual(globalThis.__hostNet, [[{ n: 1 }, 'Ada']]);
+  await until(() => b.of('mod').length === 1);
+  assert.deepEqual(a.of('mod').map((m) => [m.mod, m.name, m.data]), [['t_hostnet', 'pong', { n: 1 }], ['t_hostnet', 'all', 'Ada']]);
+  assert.deepEqual(b.of('mod').map((m) => [m.mod, m.name, m.data]), [['t_hostnet', 'all', 'Ada']], 'send reaches one player, sendAll all');
+  connectServer(null);
+});
+
+test('a message too big or for no mod is dropped by the server', async () => {
+  const h = await netHost();
+  const a = await join(h, 'Ada');
+  a.sc.send({ m: 'mod', mod: 't_hostnet', name: 'ping', data: 'x'.repeat(5000) });
+  a.sc.send({ m: 'mod', mod: 'nobody', name: 'ping', data: 1 });
+  a.sc.send({ m: 'mod', mod: 7, name: null, data: 1 });
+  a.sc.send({ m: 'mod', mod: 't_hostnet', name: 'ping', data: 2 });
+  await until(() => globalThis.__hostNet.length === 1);
+  assert.deepEqual(globalThis.__hostNet, [[2, 'Ada']]);
+  assert.ok(h.host.sessions.has(a.you), 'still connected');
   connectServer(null);
 });

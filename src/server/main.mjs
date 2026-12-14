@@ -18,7 +18,7 @@ import { makeIdentity } from '../net/secure.js';
 import { PORT, MAX_MESSAGE } from '../net/protocol.js';
 import { socketConn } from '../net/socket.js';
 import { Host } from './host.js';
-import { setIdTable } from '../modding.js';
+import { setIdTable, connectServer, connectNet } from '../modding.js';
 import { readFolder, readServerFile } from './folder.js';
 import * as ways from './ways.js';
 
@@ -69,6 +69,9 @@ export async function start({
     addresses: () => (typeof addresses === 'function' ? addresses(actualPort) : addresses || own()),
   });
   host.ways = status;
+  // Mods' server side works on this engine; their messages go over the players' connections.
+  connectServer(engine.modServer());
+  connectNet(host.netLink());
   host.save(); // the folder is a whole world, and the server's key is kept, from the start
 
   const wss = new WebSocketServer({ port, maxPayload: MAX_MESSAGE + 64 });

@@ -6,6 +6,7 @@
 //   act     { a }                       an engine action, as in step 1
 //   chat    { text }                    1-256 characters; '/' starts an admin command
 //   bye     {}
+//   mod     { mod, name, data }         a mod's message (api.net), data JSON of at most 4096 characters
 // server -> client
 //   welcome { server, you, name, seed, gen, spawn, time, weather, difficulty, players, viewDistance }
 //   refuse  { reason }                  plain words, shown to the player
@@ -20,15 +21,16 @@
 //   player  { id, name, admin }         a player's name or admin mark changed
 //   chat    { from, text }              from null: a server message
 //   closing { reason }
+//   mod     { mod, name, data }         a mod's message (api.net)
 
 export const PORT = 47474;
 export const PROTOCOL = 1;
 export const MAX_MESSAGE = 1 << 20;
 export const MAX_CHAT = 256;
 
-export const TO_SERVER = ['hello', 'act', 'chat', 'bye'];
+export const TO_SERVER = ['hello', 'act', 'chat', 'bye', 'mod'];
 export const TO_CLIENT = ['welcome', 'refuse', 'edits', 'block', 'ents', 'self', 'pos', 'ev', 'world',
-  'joined', 'left', 'player', 'chat', 'closing'];
+  'joined', 'left', 'player', 'chat', 'closing', 'mod'];
 
 // Text of a message. Throws when it is too big to send.
 export function encode(msg) {

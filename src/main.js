@@ -15,7 +15,7 @@ import { precipitationMesh } from './weather.js';
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { FACES } from './mesher.js';
-import { emitServer, emitClient, loadedMods, connectServer, connectClient, MOD_KEYS, pressModKey, idTable, mergeIdTables } from './modding.js';
+import { emitServer, emitClient, loadedMods, connectServer, connectClient, connectNet, localNet, MOD_KEYS, pressModKey, idTable, mergeIdTables } from './modding.js';
 import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS, assignModKeys } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 import * as worlds from './worlds.js';
@@ -1258,6 +1258,8 @@ const modClient = {
 };
 connectClient(modClient);
 if (!remote) connectServer(engine.modServer(modClient, { worldId }));
+// Mods' messages between their halves: over the connection, or looped back in this page.
+connectNet(remote ? remote.netLink() : localNet(() => engine.players.get(LOCAL)));
 
 // Exposed for debugging and automated smoke tests.
 window.game = {

@@ -25,6 +25,7 @@ import { heldBucket } from '../engine/use-rules.js';
 import { clientHandshake } from '../net/secure.js';
 import { readInvite } from '../net/invite.js';
 import { openSocket } from '../net/socket.js';
+import { receiveNet } from '../modding.js';
 
 const MOVE_EVERY = 1 / 30; // seconds between reports of the player's movement
 const JOIN_TIMEOUT = 15000;
@@ -133,6 +134,14 @@ export class RemoteEngine {
   set onChat(fn) {
     this.chatHandler = fn;
     if (fn) for (const [from, text] of this.chatWaiting.splice(0)) fn(from, text);
+  }
+
+  /** api.net's carrier on a server's game (modding.js connectNet): this mod's message to the server. */
+  netLink() {
+    return {
+      toServer: (mod, name, data) => { if (!this.closed) this.conn.send({ m: 'mod', mod, name, data }); },
+      toClient() {},
+    };
   }
 
   /** Say something (or a /command) to the server. */
@@ -311,6 +320,7 @@ export class RemoteEngine {
         else if (this.chatWaiting.push(line) > 100) this.chatWaiting.shift();
         break;
       }
+      case 'mod': receiveNet('client', m.mod, m.name, m.data); break;
       case 'closing': this.closeReason = String(m.reason || 'The server closed.'); this.serverClosed = true; break;
       default: break;
     }

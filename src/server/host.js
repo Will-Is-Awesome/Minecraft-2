@@ -13,7 +13,7 @@ import { makeInvite } from '../net/invite.js';
 import { PORT, MAX_CHAT } from '../net/protocol.js';
 import { achievementById } from '../achievements.js';
 import { runCommand } from './commands.js';
-import { emitServer } from '../modding.js';
+import { emitServer, receiveNet } from '../modding.js';
 import { EV } from '../engine/events.js';
 import { LIT } from '../world.js';
 import { HOST } from '../save/format3.js';
@@ -247,6 +247,22 @@ export class Host {
     if (m.m === 'act') { session.acts++; this.act(session, m.a); }
     else if (m.m === 'chat') this.chat(session, m.text);
     else if (m.m === 'bye') session.conn.end();
+    else if (m.m === 'mod') {
+      const ps = this.engine.players.get(session.id);
+      if (ps) receiveNet('server', m.mod, m.name, m.data, ps);
+    }
+  }
+
+  /** api.net's carrier on a server (modding.js connectNet): a mod's message to one player or to all. */
+  netLink() {
+    return {
+      toServer() {},
+      toClient: (playerId, mod, name, data) => {
+        const msg = { m: 'mod', mod, name, data };
+        if (playerId === null) for (const s of this.sessions.values()) s.conn.send(msg);
+        else this.sessions.get(playerId)?.conn.send(msg);
+      },
+    };
   }
 
   // ---------- Chat and commands ----------
