@@ -89,9 +89,15 @@ changed. Step 2, network play, is built on the same branch (plan
 3), a hosted world runs in its own Node process (`src/server/main.mjs`), games join with one-time
 invites over an encrypted WebSocket, with chat, a player list, names over heads, admin commands, the
 Multiplayer screen, the ways in (home wifi, Tailscale, the router via UPnP) and Invite friends in the
-pause menu. Online play needs the same game version and, until step 3, no mods. Step 3 is mod API
-2.0 (mods on both sides, mod data in the world folder); the launcher passing `--launcher-dir` (one
-identity key per launcher) and the Server app come in step 5. New content moves to 2.7.
+pause menu. Online play needs the same game version. Step 3, mod API 2.0, is built on the same
+branch (plan `docs/superpowers/plans/2026-12-14-multiplayer-3-mod-api-2.md`): a mod's script runs on
+a server side and a client side, players are handles, `api.net` carries messages between the sides,
+mod data and the id table live in the world, a server checks players' mods and sends its ids, and
+Invite friends runs the host's mods. Game 2.6 refuses 1.x mods with the reason, so the published
+Haven Unbound mods (1.4) don't load on this branch until step 4 moves them to 2.0 (Haven Unbound
+3.0). Modding-Support's docs, examples and `bhmod` for 2.0 are on its branch of the same name
+(`docs/moving-to-2.0.md` is the authors' guide). The launcher passing `--launcher-dir` (one identity
+key per launcher) and the Server app come in step 5. New content moves to 2.7.
 Known after step 2: the server makes new chunks on its main thread, so when many players explore new
 ground at once about 1 tick in 20 takes ~50 ms (`tests/perf/server-load.mjs`); moving generation off
 that thread is open. The server trusts players' movement more than a public server should (height,
@@ -202,6 +208,8 @@ Small things found in review and deliberately not fixed. Fix them if they come u
 - Play on real hardware; Windows and macOS builds of the game and launcher beyond CI building them.
 - The packaged launcher against real GitHub downloads, and its self-update, for 0.7.0.
 - Changing an installation's folder and game version in the same edit.
+- Modding-Support's `npm run test:game` against a game 2.6 build (its examples moved to mod API 2.0
+  without a run; the script still injects a 2.2-era save).
 
 ## How the owner likes to work
 
