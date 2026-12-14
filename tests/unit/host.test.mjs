@@ -6,6 +6,8 @@ import { B } from '../../src/blocks.js';
 import { setup, join, ticks, until, pair } from './hosthelp.mjs';
 import { makeIdentity } from '../../src/net/secure.js';
 import { readInvite } from '../../src/net/invite.js';
+import { loadMod } from './modhelp.mjs';
+import { connectServer } from '../../src/modding.js';
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const send = (c, a) => c.sc.send({ m: 'act', a });
@@ -330,4 +332,22 @@ test('one address cannot hold many unfinished connections; others still get in',
   assert.ok(open <= 4, `at most 4 left waiting from one address (${open})`);
   const a = await join(h, 'Ada');
   assert.ok(a.you, 'a friend from elsewhere still joins');
+});
+
+test('playerJoined and playerLeft reach server mods', async () => {
+  const heard = [];
+  globalThis.__hostHeard = heard;
+  const r = await loadMod('t_hostjoin', `export default (api) => {
+    api.events.on('playerJoined', (e) => globalThis.__hostHeard.push(['joined', e.player.name, e.player.online]));
+    api.events.on('playerLeft', (e) => globalThis.__hostHeard.push(['left', e.player.name, e.player.position().length]));
+  }`);
+  assert.equal(r.ok, true, r.error);
+  const h = await setup();
+  connectServer(h.engine.modServer());
+  const a = await join(h, 'Ada');
+  assert.equal(h.engine.players.get(a.you).name, 'Ada');
+  a.raw.close();
+  await until(() => heard.length === 2);
+  assert.deepEqual(heard, [['joined', 'Ada', true], ['left', 'Ada', 3]]);
+  connectServer(null);
 });

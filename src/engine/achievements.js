@@ -57,5 +57,5 @@ export function armorCheck(engine, ps) {
   if (ps.wornKey === undefined || ps.wornKey === null) { ps.wornKey = key; return; }
   if (key === ps.wornKey) return;
   ps.wornKey = key;
-  emitModEvent('armorChanged', armorOf(ps.inv.armor));
+  emitModEvent('armorChanged', { ...armorOf(ps.inv.armor), player: ps });
 }

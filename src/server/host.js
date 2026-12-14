@@ -13,6 +13,7 @@ import { makeInvite } from '../net/invite.js';
 import { PORT, MAX_CHAT } from '../net/protocol.js';
 import { achievementById } from '../achievements.js';
 import { runCommand } from './commands.js';
+import { emitServer } from '../modding.js';
 import { EV } from '../engine/events.js';
 import { LIT } from '../world.js';
 import { HOST } from '../save/format3.js';
@@ -195,7 +196,7 @@ export class Host {
     session.name = rec.name;
     const record = this.records.has(who.id) ? this.records.get(who.id) : (this.folder ? readPlayer(this.folder, who.id) : undefined);
     this.records.delete(who.id);
-    const ps = this.engine.loadPlayer(who.id, record ?? null);
+    const ps = this.engine.loadPlayer(who.id, record ?? null, { name: rec.name });
     session.posRef = ps.body.pos;
     this.sessions.set(who.id, session);
     const e = this.engine;
@@ -210,12 +211,16 @@ export class Host {
     session.handle = (m) => this.message(session, m);
     session.conn.onClose(() => this.leave(session, 'left'));
     this.say(`${rec.name} joined`);
+    emitServer('playerJoined', { player: ps });
   }
 
   /** A player stopped playing: their record is kept (and written), everyone else is told. */
   leave(session, why, close = true) {
     if (this.sessions.get(session.id) !== session) return;
     this.sessions.delete(session.id);
+    // Mods hear it while the player is still in the world (their handle works one last time).
+    const ps = this.engine.players.get(session.id);
+    if (ps) emitServer('playerLeft', { player: ps });
     const record = this.engine.removePlayer(session.id);
     if (record) {
       this.records.set(session.id, record);

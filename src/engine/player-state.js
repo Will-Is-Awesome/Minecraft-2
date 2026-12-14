@@ -10,10 +10,11 @@ import { CraftGrid } from '../screens.js';
 export class PlayerState {
   /**
    * id: the player's id in the engine. saved: a save object (its inv, seen, armor, selected,
-   * achievements, grid, player fields), or null for a new player.
+   * achievements, grid, player fields), or null for a new player. name: the player's name.
    */
-  constructor(id, world, saved) {
+  constructor(id, world, saved, name = id) {
     this.id = id;
+    this.name = name; // the name others see (mods' handles carry it)
     this.body = new Player(world);
     // save.seen: item ids ever held (recipe discovery); save.armor: the four worn pieces.
     this.inv = new Inventory(saved?.inv, saved?.seen, saved?.armor);

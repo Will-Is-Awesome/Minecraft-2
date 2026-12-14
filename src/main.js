@@ -158,7 +158,7 @@ const playEngineEvent = (type, data) => {
   else if (type === EV.DEATH) onDeath(data.cause);
   else if (type === EV.SCREEN && data.kind === null && ui.open) ui.checkScreen();
 };
-const ps = remote ? remote.players.get(LOCAL) : engine.addPlayer(LOCAL, save);
+const ps = remote ? remote.players.get(LOCAL) : engine.addPlayer(LOCAL, save, { name: playerName() });
 const { world, entities, weather } = engine;
 const player = ps.body, inv = ps.inv, tracker = ps.tracker;
 const placeAtSpawn = () => (remote ? null : engine.placeAtSpawn(ps));
@@ -1068,7 +1068,7 @@ function frame(now) {
     const c = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
     if (allLoaded || (c && c.meshed && elapsed > 2)) {
       ready = true;
-      if (!remote) emitServer('ready', {});
+      if (!remote) { emitServer('ready', {}); emitServer('playerJoined', { player: ps }); }
       emitClient('ready', {});
       $('play').textContent = save?.player ? 'Resume' : 'Play';
       $('play').disabled = false;
@@ -1248,7 +1248,7 @@ const modClient = {
   })(),
 };
 connectClient(modClient);
-if (!remote) connectServer(engine.modGame(LOCAL, modClient, { worldId }));
+if (!remote) connectServer(engine.modServer(modClient, { worldId }));
 
 // Exposed for debugging and automated smoke tests.
 window.game = {

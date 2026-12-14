@@ -267,9 +267,12 @@ export class Engine {
   placeAtSpawn(ps) { return this.spawnAt(ps, this.spawn[0], this.spawn[1]); }
 
   // ---------- Players ----------
-  /** Add a player from their saved fields (a save object), or a new one when saved is null. */
-  addPlayer(id, saved) {
-    const ps = new PlayerState(id, this.world, saved);
+  /**
+   * Add a player from their saved fields (a save object), or a new one when saved is null. name: the
+   * name mods see (default: the id).
+   */
+  addPlayer(id, saved, { name } = {}) {
+    const ps = new PlayerState(id, this.world, saved, name ?? id);
     ps.mode = saved ? (id === LOCAL ? this.newMode : saved.mode || 'survival') : this.newMode;
     this.players.set(id, ps);
     this.hookBody(ps);
@@ -339,6 +342,28 @@ export class Engine {
     };
   }
 
+  /**
+   * What the mod API's server side works on (modding.js connectServer): the world, time, creatures
+   * and items, every player (players(): their PlayerStates; player(id): one player's modGame), and
+   * sounds every player hears. client: as for modGame (single-player passes its own).
+   */
+  modServer(client = {}, extra = {}) {
+    const engine = this;
+    return {
+      ...extra,
+      engine,
+      get world() { return engine.world; },
+      get entities() { return engine.entities; },
+      getTime: () => engine.time,
+      setTime: (t) => { engine.time = t; },
+      sound: (name, opts) => engine.broadcast(EV.SOUND, { name, opts }),
+      placeAs: (by, item, x, y, z, face, look) => blocks.placeAs(engine, by, item, x, y, z, face, look),
+      containerChanged: (x, y, z) => { if (client.containerChanged) client.containerChanged(x, y, z); },
+      players: () => [...engine.players.values()],
+      player: (id) => engine.modGame(id, id === LOCAL ? client : {}),
+    };
+  }
+
   /** The player whose body this is. */
   playerOf(body) {
     for (const ps of this.players.values()) if (ps.body === body) return ps;
@@ -391,7 +416,7 @@ export class Engine {
   }
 
   /** Add a player from their record (format 3; see src/save/format3.js), or a new one. */
-  loadPlayer(id, record) { return this.addPlayer(id, record || null); }
+  loadPlayer(id, record, opts) { return this.addPlayer(id, record || null, opts); }
 
   /**
    * Take a player out of the world (they left): an open screen closes and what the cursor and

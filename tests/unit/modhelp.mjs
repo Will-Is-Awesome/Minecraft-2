@@ -30,3 +30,16 @@ export function fakeGame(over = {}) {
   modding.connectClient(g);
   return g;
 }
+
+/**
+ * Connect a stand-in server (2.0) with one player, Pat, whose player game is `game` (what a
+ * handle's members work on: player, inv, refresh, heldTool, grantAchievement, ...). `over`: the
+ * server's own members (world, entities, sound, placeAs). Returns Pat's PlayerState-like record,
+ * to send as an event's `player`; api.players.byName('Pat') is Pat's handle.
+ */
+export function fakeServer(game, over = {}) {
+  const ps = { id: 'p', name: 'Pat', inv: game.inv ?? {}, body: game.player ?? {}, tracker: {} };
+  modding.connectServer({ engine: { players: new Map([['p', ps]]) }, players: () => [ps], player: () => game, ...over });
+  modding.connectClient(null);
+  return ps;
+}

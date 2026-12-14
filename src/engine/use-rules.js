@@ -19,6 +19,7 @@ export function fireUseItem(ps, b) {
   const s = ps.inv.slots[ps.selected];
   let prevented = false;
   emitModEvent('useItem', {
+    player: ps,
     item: s ? s.id : null, count: s ? s.count : 0,
     hit: b ? { x: b.hit[0], y: b.hit[1], z: b.hit[2], id: b.id, normal: [...b.normal] } : null,
     preventDefault: () => { prevented = true; },
@@ -51,7 +52,7 @@ export function useBucket(engine, ps, b) {
     const got = scoop(world, body.eye(), body.look(), REACH);
     if (!got) return false;
     // Mods hear of the scooped source (in any mode): never as blockBroken, no fluid is broken as a block.
-    emitModEvent('bucketFilled', { x: got.x, y: got.y, z: got.z, id: ITEMS[got.filled].pours, item: got.filled });
+    emitModEvent('bucketFilled', { x: got.x, y: got.y, z: got.z, id: ITEMS[got.filled].pours, item: got.filled, player: ps });
     const pos = [got.x + 0.5, got.y + 0.5, got.z + 0.5];
     engine.broadcast(EV.SOUND, got.filled === I.LAVA_BUCKET ? { name: 'place', opts: { mat: 'stone', pos } } : { name: 'splash', opts: { pos } });
     if (body.survival) {
@@ -66,7 +67,7 @@ export function useBucket(engine, ps, b) {
     if (!p) return false;
     // Mods hear of the poured source as of any placed block (water from the palette sends the same).
     // Scooping sends bucketFilled instead of blockBroken: no fluid is ever broken as a block.
-    emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: it.pours, by: null });
+    emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: it.pours, by: null, player: ps });
     engine.track(ps, 'place', { id: it.pours, y: p[1], top: WH - 1 });
     const pos = [p[0] + 0.5, p[1] + 0.5, p[2] + 0.5];
     engine.broadcast(EV.SOUND, it.pours === B.LAVA ? { name: 'place', opts: { mat: 'stone', pos } } : { name: 'splash', opts: { pos } });

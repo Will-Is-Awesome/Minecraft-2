@@ -82,7 +82,7 @@ test('a crop with a wild form (1.4)', async () => {
   assert.ok(api2.blocks.drops('wild14b:bush~wild').every(([id, n]) => id === api2.id('wild14b:berry') && n >= 2 && n <= 3));
 });
 
-import { fakeGame } from './modhelp.mjs';
+import { fakeGame, fakeServer } from './modhelp.mjs';
 import { smeltResult } from '../../src/recipes.js';
 
 test('reading the smelting and fuel lists (1.4)', async () => {
@@ -113,7 +113,7 @@ test('crop facts and the placing item in blocks.info (1.4)', async () => {
 });
 
 test('worn armor (1.4)', async () => {
-  const r = await loadMod('arm14', withApi('arm14'), NEW);
+  const r = await loadMod('arm14', withApi('arm14'), CLIENT);
   assert.equal(r.ok, true, r.error);
   fakeGame({ inv: { armor: [null, { id: 70000, count: 1, dur: 50 }, null, { id: 70001, count: 1 }] } });
   assert.deepEqual(globalThis.__api.arm14.player.armor(), {
@@ -125,13 +125,13 @@ test('damage with a cause armor reduces (1.4)', async () => {
   const r = await loadMod('dmg14', withApi('dmg14'), NEW);
   assert.equal(r.ok, true, r.error);
   const calls = [];
-  fakeGame({ player: { mode: 'survival', damage: (...a) => calls.push(a) } });
-  const api = globalThis.__api.dmg14;
-  api.player.damage(4, { cause: 'mob' });
-  api.player.damage(3);
-  api.player.damage(-2, { cause: 'fall' });
+  fakeServer({ player: { mode: 'survival', damage: (...a) => calls.push(a) } });
+  const pat = globalThis.__api.dmg14.players.byName('Pat');
+  pat.damage(4, { cause: 'mob' });
+  pat.damage(3);
+  pat.damage(-2, { cause: 'fall' });
   assert.deepEqual(calls, [[4, null, 'mob'], [3], [0, null, 'fall']]);
-  assert.throws(() => api.player.damage(4, { cause: 'magic' }), /^Error: dmg14: player\.damage: cause must be mob, fall, lava or cactus$/);
+  assert.throws(() => pat.damage(4, { cause: 'magic' }), /^Error: dmg14: player\.damage: cause must be mob, fall, lava or cactus$/);
 });
 
 // A stand-in world for the write tests: one cell map, a held tool, a log of drops and wear.
@@ -140,13 +140,11 @@ function writeGame(held = null) {
   const k = (x, y, z) => `${x},${y},${z}`;
   return {
     log, cells,
-    game: fakeGame({
-      player: { mode: 'survival', survival: true },
+    // The server (2.0), with one player whose held tool is `held`.
+    ps: fakeServer({ player: { mode: 'survival', survival: true }, heldTool: () => held, wearTool: (n) => { log.wear += n; } }, {
       world: { sea: 192, seed: 1, getBlock: (x, y, z) => cells.get(k(x, y, z)) ?? 0, setBlock: (x, y, z, id) => { if ((cells.get(k(x, y, z)) ?? 0) === id) return false; cells.set(k(x, y, z), id); return true; } },
       entities: { spawnParticles() {}, spawnItem: (id, n) => log.drops.push([id, n]) },
       sound() {},
-      heldTool: () => held,
-      wearTool: (n) => { log.wear += n; },
       placeAs: (...a) => { log.placed.push(a); return true; },
     }),
   };
@@ -158,12 +156,14 @@ test('breaking with the held tool (1.4)', async () => {
   const api = globalThis.__api.brk14, hard = api.id('brk14:hard');
   let w = writeGame({ type: 'pickaxe', tier: 1 });
   w.cells.set('0,5,0', hard);
-  assert.equal(api.world.breakBlock(0, 5, 0, { tool: 'held' }), true);
+  const pat = () => api.players.byName('Pat');
+  assert.throws(() => api.world.breakBlock(0, 5, 0, { tool: 'held' }), /brk14: world\.breakBlock: tool 'held' needs \{ player \}/);
+  assert.equal(api.world.breakBlock(0, 5, 0, { tool: 'held', player: pat() }), true);
   assert.deepEqual(w.log.drops, []);
   assert.equal(w.log.wear, 1);
   w = writeGame({ type: 'pickaxe', tier: 3 });
   w.cells.set('0,5,0', hard);
-  api.world.breakBlock(0, 5, 0, { tool: 'held' });
+  api.world.breakBlock(0, 5, 0, { tool: 'held', player: pat() });
   assert.deepEqual(w.log.drops, [[hard, 1]]);
   w = writeGame(null);
   w.cells.set('0,5,0', hard);

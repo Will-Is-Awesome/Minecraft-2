@@ -1,4 +1,5 @@
-// Mods connect to the engine (multiplayer step 1): the server side's connection is engine.modGame.
+// Mods connect to the engine: the server side's connection is engine.modServer, the client side's
+// engine.modGame (single-player).
 // The world, player, inventory and achievement API calls go to the engine (the player is that
 // player's state); a panel, tile colours and keys stay with the player's own game.
 import test from 'node:test';
@@ -21,7 +22,7 @@ function setup() {
   ps.inv.slots.fill(null);
   ps.body.pos = [8.5, Y, 8.5];
   for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) for (let y = Y; y < Y + 3; y++) e.world.setBlock(x, y, z, B.AIR);
-  connectServer(e.modGame(LOCAL, {}));
+  connectServer(e.modServer());
   connectClient(e.modGame(LOCAL, {}));
   return { e, ps, events };
 }
@@ -36,9 +37,9 @@ test('a mod placing into the player\'s cell is refused', () => {
   assert.equal(e.world.getBlock(10, Y, 8), B.STONE);
 });
 
-test('api.player.give reaches the engine inventory and emits INVENTORY', () => {
+test('a player handle\'s give reaches the engine inventory and emits INVENTORY', () => {
   const { ps, events } = setup();
-  capi().player.give('DIRT', 5);
+  api().players.list()[0].give('DIRT', 5);
   assert.equal(ps.inv.slots.reduce((t, s) => t + (s && s.id === B.DIRT ? s.count : 0), 0), 5);
   assert.ok(events.some((v) => v.id === LOCAL && v.type === EV.INVENTORY));
 });

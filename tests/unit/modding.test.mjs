@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadMod, modEntry, fakeGame } from './modhelp.mjs';
+import { loadMod, modEntry, fakeGame, fakeServer } from './modhelp.mjs';
 import { loadMods, connectServer, connectClient, emitServer as emit, emitSoon } from '../../src/modding.js';
 import { Inventory } from '../../src/items.js';
 import { CraftGrid, quickMove, furnaceSlots, slotRefs } from '../../src/screens.js';
@@ -627,31 +627,32 @@ test('a mod\'s achievements are listed and counted', async () => {
   }
 });
 
-test('grant and has', async () => {
+test('grant and has (a player\'s achievements)', async () => {
   try {
     const r = await loadMod('ag', withApi('ag', `api.achievements.register('pearl', { name: 'Pearl Diver', hint: 'Smelt a pearl.' });`));
     assert.equal(r.ok, true, r.error);
     await loadMod('other', `export default (api) => { api.achievements.register('x', { name: 'X', hint: 'Other.' }); }`);
     const api = globalThis.__api.ag;
     connectServer(null); connectClient(null);
-    assert.throws(() => api.achievements.grant('pearl'), /world is not loaded/);
-    assert.throws(() => api.achievements.has('pearl'), /world is not loaded/);
+    assert.throws(() => api.players.list(), /world is not loaded/);
+    // A stand-in server with one player whose game records what the achievements ask.
     const calls = [], asked = [];
-    fakeGame({ grantAchievement: (id) => (calls.push(id), true), hasAchievement: (id) => (asked.push(id), false) });
-    assert.equal(api.achievements.grant('pearl'), true);
-    assert.equal(api.achievements.grant('ag:pearl'), true);
+    const serve = (game) => { fakeServer(game); return api.players.byName('Pat'); };
+    let pat = serve({ grantAchievement: (id) => (calls.push(id), true), hasAchievement: (id) => (asked.push(id), false) });
+    assert.equal(pat.achievements.grant('pearl'), true);
+    assert.equal(pat.achievements.grant('ag:pearl'), true);
     assert.deepEqual(calls, ['ag:pearl', 'ag:pearl']);
-    assert.equal(api.achievements.has('pearl'), false);
-    assert.equal(api.achievements.has('ag:pearl'), false);
+    assert.equal(pat.achievements.has('pearl'), false);
+    assert.equal(pat.achievements.has('ag:pearl'), false);
     assert.deepEqual(asked, ['ag:pearl', 'ag:pearl']);
     for (const key of ['first_timber', 'other:x', 'nope', 'ag:nope', 'ag:', 'pearl ', 42]) {
-      assert.throws(() => api.achievements.grant(key), { message: `ag: achievements: unknown achievement "${key}"` }, String(key));
-      assert.throws(() => api.achievements.has(key), { message: `ag: achievements: unknown achievement "${key}"` }, String(key));
+      assert.throws(() => pat.achievements.grant(key), { message: `ag: achievements: unknown achievement "${key}"` }, String(key));
+      assert.throws(() => pat.achievements.has(key), { message: `ag: achievements: unknown achievement "${key}"` }, String(key));
     }
     assert.equal(calls.length, 2);
-    fakeGame({ grantAchievement: () => false, hasAchievement: () => true });
-    assert.equal(api.achievements.grant('pearl'), false);
-    assert.equal(api.achievements.has('pearl'), true);
+    pat = serve({ grantAchievement: () => false, hasAchievement: () => true });
+    assert.equal(pat.achievements.grant('pearl'), false);
+    assert.equal(pat.achievements.has('pearl'), true);
   } finally {
     connectServer(null); connectClient(null);
     removeModAchievements('ag');
@@ -785,16 +786,18 @@ function oneFreeSlot() {
   for (let i = 0; i < inv.slots.length - 1; i++) inv.slots[i] = { id: B.DIRT, count: 64 };
   const dropped = [];
   const drop = (id, count) => dropped.push([id, count]);
-  fakeGame({ inv, entities: { spawnItem: drop }, refresh() {}, player: { mode: 'survival', pos: [0, 0, 0], survival: true } });
+  // A stand-in server with one player (a PlayerState-like ps) whose game is `game`.
+  const game = { inv, entities: { spawnItem: drop }, refresh() {}, player: { mode: 'survival', pos: [0, 0, 0], survival: true } };
+  const ps = fakeServer(game, { entities: game.entities });
   const has = (id) => inv.slots.reduce((n, s) => n + (s && s.id === id ? s.count : 0), 0);
   const fell = (id) => dropped.reduce((n, [d, c]) => n + (d === id ? c : 0), 0);
-  return { inv, dropped, drop, has, fell };
+  return { inv, dropped, drop, has, fell, ps };
 }
 
 test('a mod that gives items when the player crafts or smelts loses the player nothing', async () => {
   const r = await loadMod('bonus', withApi('bonus', `
     globalThis.__bonusSeen = [];
-    const give = (e) => { if (!globalThis.__bonusOn) return; globalThis.__bonusSeen.push([e.id, e.count, api.player.count(e.id)]); api.player.give('STICK', 1); };
+    const give = (e) => { if (!globalThis.__bonusOn) return; globalThis.__bonusSeen.push([e.id, e.count, e.player.count(e.id)]); e.player.give('STICK', 1); };
     api.events.on('smelt', give);
     api.events.on('craft', give);`));
   assert.equal(r.ok, true, r.error);
@@ -803,7 +806,7 @@ test('a mod that gives items when the player crafts or smelts loses the player n
     // The game sends the event once the take has landed (emitSoon): the handler sees the ingots.
     let t = oneFreeSlot();
     let f = { input: null, fuel: null, output: { id: I.IRON_INGOT, count: 8 }, cook: 0 };
-    quickMove(furnaceSlots(f, (id, n) => emitSoon('smelt', { id, count: n })).output, slotRefs(t.inv.slots), t.drop);
+    quickMove(furnaceSlots(f, (id, n) => emitSoon('smelt', { id, count: n, player: t.ps })).output, slotRefs(t.inv.slots), t.drop);
     assert.equal(t.has(I.IRON_INGOT), 8);
     globalThis.__bonusSeen.length = 0;
     await null;
@@ -813,11 +816,11 @@ test('a mod that gives items when the player crafts or smelts loses the player n
     // Even an event sent inside the take (a stick takes the free slot first): the ingots fall at the feet.
     t = oneFreeSlot();
     f = { input: null, fuel: null, output: { id: I.IRON_INGOT, count: 8 }, cook: 0 };
-    quickMove(furnaceSlots(f, (id, n) => emit('smelt', { id, count: n })).output, slotRefs(t.inv.slots), t.drop);
+    quickMove(furnaceSlots(f, (id, n) => emit('smelt', { id, count: n, player: t.ps })).output, slotRefs(t.inv.slots), t.drop);
     assert.equal(t.has(I.IRON_INGOT) + t.fell(I.IRON_INGOT) + (f.output ? f.output.count : 0), 8);
     assert.equal(t.has(I.STICK) + t.fell(I.STICK), 1);
     // Crafting all with one free slot, both ways.
-    for (const send of [(st) => emitSoon('craft', { id: st.id, count: st.count }), (st) => emit('craft', { id: st.id, count: st.count })]) {
+    for (const send of [(st) => emitSoon('craft', { id: st.id, count: st.count, player: t.ps }), (st) => emit('craft', { id: st.id, count: st.count, player: t.ps })]) {
       t = oneFreeSlot();
       const g = new CraftGrid(2);
       g.onCraft = send;

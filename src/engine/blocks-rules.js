@@ -101,7 +101,7 @@ export function breakBlock(engine, ps, b) {
   const [x, y, z] = b.hit;
   const def = BLOCKS[b.id];
   if (!engine.world.setBlock(x, y, z, B.AIR)) return false;
-  emitModEvent('blockBroken', { x, y, z, id: b.id, by: null });
+  emitModEvent('blockBroken', { x, y, z, id: b.id, by: null, player: ps });
   engine.track(ps, 'break', { id: b.id });
   const crop = harvestKey(def);
   if (crop) engine.track(ps, 'harvest', crop);
@@ -254,9 +254,9 @@ export function placeBlock(engine, ps, b, id, look, by = null) {
   const before = world.getBlock(...p);
   if (!world.setBlock(...p, pl.id)) return false;
   if (pl.also && !world.setBlock(...pl.also.p, pl.also.id)) { world.setBlock(...p, before); return false; }
-  if (by !== null) emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id, by });
+  if (by !== null) emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id, by, player: null });
   else {
-    emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id, by: null });
+    emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id, by: null, player: ps });
     engine.track(ps, 'place', { id: pl.id, y: p[1], top: WH - 1 });
   }
   engine.broadcast(EV.SOUND, { name: 'place', opts: { mat: def.sound, pos: p } });

@@ -129,6 +129,9 @@ const needSide = (side) => {
   if (!g) throw new Error('The world is not loaded yet: use the world and player API from the "ready" event or later');
   return g;
 };
+// Each mod's handle maker (2.0): a PlayerState in a server event's `player` becomes that mod's handle.
+const handleFor = new Map(); // modId -> (ps) => handle
+const isPlayerState = (v) => !!v && typeof v === 'object' && 'inv' in v && 'body' in v && 'tracker' in v;
 const genSide = () => (processSides.includes('server') ? 'server' : 'client');
 const fl = Math.floor;
 
@@ -381,6 +384,125 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }, si
       const ref = e[0];
       return [() => refAt(w, ref), min, max];
     });
+  };
+
+  // 1.4's api.player members, working on the player game gp() gives (2.0: a handle's player, or the
+  // client's own).
+  const playerMembers = (gp) => ({
+      position: () => [...gp().player.pos],
+      eye: () => gp().player.eye(),
+      /** Unit vector the player is looking along. */
+      look: () => gp().player.look(),
+      teleport(x, y, z) {
+        const p = gp().player;
+        p.pos = [+x, +y, +z]; p.vel = [0, 0, 0]; p.fallDist = 0;
+      },
+      /** The block the player is looking at within `reach`: { x, y, z, id, normal } or null. */
+      raycast: (reach = 5) => gp().raycast(reach),
+      stats() {
+        const p = gp().player;
+        return { health: p.health, hunger: p.hunger, saturation: p.saturation, air: p.air, mode: p.mode, onGround: p.onGround, sneaking: gp().sneaking(), velocity: [...p.vel] };
+      },
+      heal(n) { const p = gp().player; p.health = Math.min(20, p.health + Math.max(0, n)); },
+      feed(food, saturation = food * 0.6) { gp().player.eat(Math.max(0, food), Math.max(0, saturation)); },
+      /**
+       * Hurt the player. 1.4: { cause } one of 'mob', 'fall', 'lava', 'cactus' lets worn armor reduce
+       * the hit and wear, as for the game's own hits of that kind; without it armor plays no part.
+       */
+      damage(n, opts) {
+        const cause = opts && typeof opts === 'object' ? opts.cause : undefined;
+        if (cause === undefined) { gp().player.damage(Math.max(0, n)); return; }
+        if (!REDUCED.has(cause)) fail('player.damage', 'cause must be mob, fall, lava or cactus');
+        gp().player.damage(Math.max(0, n), null, cause);
+      },
+      /** The selected hotbar stack: { id, count, slot } or null. */
+      heldItem() {
+        const g = gp(), s = g.inv.slots[g.selected()];
+        return s ? { id: s.id, count: s.count, slot: g.selected() } : null;
+      },
+      /** How many of an item the player carries. */
+      count: (ref) => gp().inv.countOf(resolve(ref)),
+      /** Give items; whatever doesn't fit drops at the player's feet. */
+      give(ref, n = 1) {
+        const g = gp(), id = resolve(ref);
+        const left = g.inv.add(id, n | 0);
+        if (left > 0) g.entities.spawnItem(id, left, ...g.player.pos);
+        g.refresh();
+      },
+      /** Take items if the player has enough (always succeeds in creative). Returns true if taken. */
+      take(ref, n = 1) {
+        const g = gp(), id = resolve(ref);
+        if (!g.player.survival) return true;
+        if (g.inv.countOf(id) < n) return false;
+        g.inv.remove(id, n); g.refresh();
+        return true;
+      },
+      /**
+       * The worn armor (1.4): { helmet, chestplate, leggings, boots }, each { id, count, durability }
+       * or null; durability is what is left, or null for a piece that does not wear.
+       */
+      armor: () => armorOf(gp().inv.armor),
+      /** Wear down the held tool by n uses. */
+      wearTool: (n = 1) => gp().wearTool(n),
+  });
+
+  // 2.0: on a client api.player is you, reading only; on the server there is no "the player".
+  const READ_PLAYER = ['position', 'eye', 'look', 'raycast', 'stats', 'heldItem', 'count', 'armor'];
+  const clientPlayer = () => {
+    const all = playerMembers(need), out = {};
+    for (const k of Object.keys(all)) {
+      out[k] = READ_PLAYER.includes(k) ? all[k] : () => { throw new Error(`${mod.id}: player.${k} works only on the server side (use the event's player there)`); };
+    }
+    return out;
+  };
+  const serverPlayer = () => {
+    const out = {};
+    for (const k of Object.keys(playerMembers(need))) {
+      out[k] = () => { throw new Error(`${mod.id}: api.player is the client's own player; on the server use the event's player or api.players`); };
+    }
+    return out;
+  };
+  // Server side: one handle per player (PlayerState), the same object every time.
+  const handles = new WeakMap();
+  const handleGame = new WeakMap(); // handle -> its player game (throws once the player left)
+  const isOnline = (ps) => SIDES.server.game?.engine?.players.get(ps.id) === ps;
+  const handleOf = (ps) => {
+    if (!ps) return null;
+    let h = handles.get(ps);
+    if (h) return h;
+    let game = null;
+    const gp = () => {
+      if (!isOnline(ps)) throw new Error(`${mod.id}: player ${ps.name} is not online`);
+      return (game ||= need().player(ps.id));
+    };
+    h = Object.freeze({
+      id: ps.id,
+      get name() { return ps.name; },
+      get online() { return isOnline(ps); },
+      ...playerMembers(gp),
+      toast: (text) => gp().toast(String(text)),
+      sound(name, pos) { if (UI_SOUNDS.includes(name)) gp().sound(name, pos ? { pos } : undefined); },
+      achievements: Object.freeze({
+        grant(key) { alive('achievements', false); const id = ownAchievement(key); return gp().grantAchievement(id) === true; },
+        has(key) { const id = ownAchievement(key); return gp().hasAchievement(id) === true; },
+      }),
+    });
+    handles.set(ps, h);
+    handleGame.set(h, gp);
+    return h;
+  };
+  handleFor.set(mod.id, handleOf);
+  const playersApi = () => ({
+    /** Every player in the world now, as handles. */
+    list: () => need().players().map(handleOf),
+    /** The player of that name in the world now, or null. */
+    byName(name) { const ps = need().players().find((p) => p.name === name); return ps ? handleOf(ps) : null; },
+  });
+  // This mod's full id for an achievement `key`, or an error: another mod's, the game's or an unknown one.
+  const ownAchievement = (key) => {
+    const id = typeof key === 'string' && key.startsWith(`${mod.id}:`) ? key : `${mod.id}:${key}`;
+    if (typeof key !== 'string' || achievementById(id)?.mod !== mod.id) fail('achievements', `unknown achievement "${key}"`);
+    return id;
   };
 
   const api = {
@@ -799,31 +921,35 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }, si
         const old = events ? g.world.getBlock(x, y, z) : 0;
         if (!g.world.setBlock(x, y, z, id)) return false;
         if (events) {
-          if (old) emitServer('blockBroken', { x, y, z, id: old, by: mod.id });
-          if (id) emitServer('blockPlaced', { x, y, z, id, by: mod.id });
+          if (old) emitServer('blockBroken', { x, y, z, id: old, by: mod.id, player: null });
+          if (id) emitServer('blockPlaced', { x, y, z, id, by: mod.id, player: null });
         }
         return true;
       },
       /**
        * Break a block like the player would: particles, sound and (optionally) its drops. 1.4:
-       * { tool: 'held' } drops only what the held tool harvests and wears it as the player's breaking
-       * does; { events: true } sends blockBroken (with `by`) as setBlock does.
+       * { tool: 'held', player } drops only what that player's held tool harvests and wears it as
+       * their breaking does (2.0: player is a handle); { events: true } sends blockBroken (with `by`)
+       * as setBlock does.
        */
       breakBlock(x, y, z, opts = {}) {
         const drops = opts?.drops === undefined ? true : opts.drops;
         const tool = opts?.tool, events = !!opts?.events;
         if (tool !== undefined && tool !== 'held') fail('world.breakBlock', "tool must be 'held'");
         const g = need();
+        // 2.0: whose held tool: { player } is a handle (the event's player or one from api.players).
+        const pg = tool === 'held' ? handleGame.get(opts.player)?.() : null;
+        if (tool === 'held' && !pg) fail('world.breakBlock', "tool 'held' needs { player } (the event's player or one from api.players)");
         x = fl(x); y = fl(y); z = fl(z);
         const id = g.world.getBlock(x, y, z);
         if (!id || BLOCKS[id].hardness < 0 || !g.world.setBlock(x, y, z, B.AIR)) return false;
         const def = BLOCKS[id];
-        if (events) emitServer('blockBroken', { x, y, z, id, by: mod.id });
+        if (events) emitServer('blockBroken', { x, y, z, id, by: mod.id, player: null });
         g.entities.spawnParticles(id, x, y, z, 8);
         g.sound('break', { mat: def.sound, pos: [x + 0.5, y + 0.5, z + 0.5] });
-        const harvests = tool !== 'held' || canHarvest(def, g.heldTool());
+        const harvests = tool !== 'held' || canHarvest(def, pg.heldTool());
         if (drops && harvests) for (const [did, n] of blockDrops(id)) g.entities.spawnItem(did, n, x + 0.5, y + 0.3, z + 0.5);
-        if (tool === 'held' && g.player.survival && def.hardness > 0) g.wearTool(1);
+        if (tool === 'held' && pg.player.survival && def.hardness > 0) pg.wearTool(1);
         return true;
       },
       /**
@@ -930,63 +1056,8 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }, si
       nameOf: (id) => nameOf(id),
     },
 
-    player: {
-      position: () => [...need().player.pos],
-      eye: () => need().player.eye(),
-      /** Unit vector the player is looking along. */
-      look: () => need().player.look(),
-      teleport(x, y, z) {
-        const p = need().player;
-        p.pos = [+x, +y, +z]; p.vel = [0, 0, 0]; p.fallDist = 0;
-      },
-      /** The block the player is looking at within `reach`: { x, y, z, id, normal } or null. */
-      raycast: (reach = 5) => need().raycast(reach),
-      stats() {
-        const p = need().player;
-        return { health: p.health, hunger: p.hunger, saturation: p.saturation, air: p.air, mode: p.mode, onGround: p.onGround, sneaking: need().sneaking(), velocity: [...p.vel] };
-      },
-      heal(n) { const p = need().player; p.health = Math.min(20, p.health + Math.max(0, n)); },
-      feed(food, saturation = food * 0.6) { need().player.eat(Math.max(0, food), Math.max(0, saturation)); },
-      /**
-       * Hurt the player. 1.4: { cause } one of 'mob', 'fall', 'lava', 'cactus' lets worn armor reduce
-       * the hit and wear, as for the game's own hits of that kind; without it armor plays no part.
-       */
-      damage(n, opts) {
-        const cause = opts && typeof opts === 'object' ? opts.cause : undefined;
-        if (cause === undefined) { need().player.damage(Math.max(0, n)); return; }
-        if (!REDUCED.has(cause)) fail('player.damage', 'cause must be mob, fall, lava or cactus');
-        need().player.damage(Math.max(0, n), null, cause);
-      },
-      /** The selected hotbar stack: { id, count, slot } or null. */
-      heldItem() {
-        const g = need(), s = g.inv.slots[g.selected()];
-        return s ? { id: s.id, count: s.count, slot: g.selected() } : null;
-      },
-      /** How many of an item the player carries. */
-      count: (ref) => need().inv.countOf(resolve(ref)),
-      /** Give items; whatever doesn't fit drops at the player's feet. */
-      give(ref, n = 1) {
-        const g = need(), id = resolve(ref);
-        const left = g.inv.add(id, n | 0);
-        if (left > 0) g.entities.spawnItem(id, left, ...g.player.pos);
-        g.refresh();
-      },
-      /** Take items if the player has enough (always succeeds in creative). Returns true if taken. */
-      take(ref, n = 1) {
-        const g = need(), id = resolve(ref);
-        if (!g.player.survival) return true;
-        if (g.inv.countOf(id) < n) return false;
-        g.inv.remove(id, n); g.refresh();
-        return true;
-      },
-      /**
-       * The worn armor (1.4): { helmet, chestplate, leggings, boots }, each { id, count, durability }
-       * or null; durability is what is left, or null for a piece that does not wear.
-       */
-      armor: () => armorOf(need().inv.armor),
-      /** Wear down the held tool by n uses. */
-      wearTool: (n = 1) => need().wearTool(n),
-    },
+    player: side === 'client' ? clientPlayer() : serverPlayer(),
+    players: playersApi(),
 
     /**
      * Achievements (1.3): a mod's own, listed under Mods on the achievement screens while the mod is
@@ -997,12 +1068,6 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }, si
       const MAX = 100;
       let count = 0;
       const isText = (v, max) => typeof v === 'string' && v.trim() !== '' && v.length <= max;
-      // This mod's full id for `key`, or an error: another mod's, the game's or an unknown one.
-      const own = (key) => {
-        const id = typeof key === 'string' && key.startsWith(`${mod.id}:`) ? key : `${mod.id}:${key}`;
-        if (typeof key !== 'string' || achievementById(id)?.mod !== mod.id) fail('achievements', `unknown achievement "${key}"`);
-        return id;
-      };
       return {
         /** Add one: { name (1-40 characters), hint (1-80), hidden? (true: '???' until earned) }. Returns 'mod:key'. */
         register(key, def) {
@@ -1023,10 +1088,9 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }, si
           count++;
           return id;
         },
-        /** Earn one of this mod's in the open world: true if it was earned now (only in Survival, once). Needs a loaded world. */
-        grant(key) { alive('achievements', false); const id = own(key); return need().grantAchievement(id) === true; },
-        /** Has the open world earned one of this mod's? Needs a loaded world. */
-        has(key) { const id = own(key); return need().hasAchievement(id) === true; },
+        // 2.0: achievements are each player's: player.achievements.grant / has.
+        grant() { alive('achievements', false); fail('achievements.grant', "use the player's achievements (player.achievements.grant)"); },
+        has() { fail('achievements.has', "use the player's achievements (player.achievements.has)"); },
       };
     })(),
 
@@ -1117,7 +1181,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }, si
 
 // Members that work on one side only (2.0). Anything not listed works on both.
 const SERVER_ONLY = ['world.setBlock', 'world.breakBlock', 'world.placeBlock', 'world.container', 'world.dropItem', 'world.setTime',
-  'blocks.memory', 'storage.get', 'storage.set', 'achievements.grant', 'achievements.has'];
+  'blocks.memory', 'storage.get', 'storage.set', 'players.list', 'players.byName'];
 const CLIENT_ONLY = ['ui.toast', 'ui.sound', 'ui.panel', 'keys.register'];
 function sideGuards(api, mod, side) {
   const block = (list, only) => {
@@ -1226,14 +1290,22 @@ function rollback(modId) {
     }
   }
   removeModAchievements(modId);
+  handleFor.delete(modId);
 }
 
 // Called by the game. A failing listener is reported once and then disabled.
 function emitTo(side, event, payload) {
   const list = SIDES[side].listeners.get(event);
   if (!list) return;
+  const ps = side === 'server' && payload && isPlayerState(payload.player) ? payload.player : null;
   for (let i = list.length - 1; i >= 0; i--) {
-    try { list[i].fn(payload); } catch (e) {
+    let p = payload;
+    if (ps) {
+      // A copy per mod with its own handle; descriptors keep getters such as useItem's defaultPrevented.
+      p = Object.defineProperties({}, Object.getOwnPropertyDescriptors(payload));
+      p.player = handleFor.get(list[i].modId)?.(ps) ?? null;
+    }
+    try { list[i].fn(p); } catch (e) {
       console.error(`[${list[i].modId}] "${event}" handler failed and was disabled:`, e);
       list.splice(i, 1);
     }

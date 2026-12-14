@@ -20,12 +20,12 @@ const drop = (engine, ps) => (id, count, dur) => engine.dropAtFeet(ps, id, count
 
 /** A player took a crafting result: mods hear of it once the click has finished; achievements count it. */
 export function crafted(engine, ps, id, count) {
-  emitModEventSoon('craft', { id, count });
+  emitModEventSoon('craft', { id, count, player: ps });
   engine.track(ps, 'craft', { id, count });
 }
 /** A player took items from a furnace's output. */
 export function smelted(engine, ps, id, count) {
-  emitModEventSoon('smelt', { id, count });
+  emitModEventSoon('smelt', { id, count, player: ps });
   engine.track(ps, 'smelt', { id, count });
 }
 

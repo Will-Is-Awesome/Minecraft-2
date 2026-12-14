@@ -133,6 +133,8 @@ export function runCommand(host, by, text) {
       host.server.players[id].name = name;
       const s = host.sessions.get(id);
       if (s) s.name = name;
+      const ps = host.engine.players.get(id);
+      if (ps) ps.name = name;
       host.playerChanged(id);
       host.say(`${old} is now called ${name}.`);
       return [];
