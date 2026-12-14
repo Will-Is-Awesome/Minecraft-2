@@ -54,6 +54,10 @@ export class Engine {
     this.time = save?.time ?? 0.03;
     this.weather = new Weather(save?.weather, this.world.sea);
     this.players = new Map();
+    // Mods (2.0): their block and item ids in this world, and what they keep (api.storage) by mod id;
+    // a mod's data stays whether or not it is loaded.
+    this.ids = { blocks: { ...save?.ids?.blocks }, items: { ...save?.ids?.items } };
+    this.modData = save?.modData && typeof save.modData === 'object' ? save.modData : {};
     // Creatures make sounds for everyone near them; `to` (a body): only that player hears it.
     this.audio = {
       play: (name, opts = {}) => {
@@ -354,6 +358,7 @@ export class Engine {
       engine,
       get world() { return engine.world; },
       get entities() { return engine.entities; },
+      get modData() { return engine.modData; },
       getTime: () => engine.time,
       setTime: (t) => { engine.time = t; },
       sound: (name, opts) => engine.broadcast(EV.SOUND, { name, opts }),
@@ -446,6 +451,7 @@ export class Engine {
       format: FORMAT3, seed: this.seed, gen: this.world.settings, spawn: this.spawn, mode: this.players.get(LOCAL)?.mode ?? this.newMode,
       difficulty: this.difficulty, time: this.time, weather: this.weather.serialize(),
       tiles: this.world.data.serialize(), growth: this.world.serializeGrowth(),
+      ids: this.ids, modData: this.modData,
     };
     const players = {};
     for (const [id, ps] of this.players) players[id === LOCAL ? HOST : id] = ps.serializeInto({});
@@ -489,6 +495,7 @@ export class Engine {
       tiles: this.world.data.serialize(),
       growth: this.world.serializeGrowth(),
       achievements: mine.achievements,
+      ids: this.ids, modData: this.modData,
     };
   }
 }

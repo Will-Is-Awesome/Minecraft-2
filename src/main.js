@@ -15,7 +15,7 @@ import { precipitationMesh } from './weather.js';
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { FACES } from './mesher.js';
-import { emitServer, emitClient, loadedMods, connectServer, connectClient, MOD_KEYS, pressModKey } from './modding.js';
+import { emitServer, emitClient, loadedMods, connectServer, connectClient, MOD_KEYS, pressModKey, idTable, mergeIdTables } from './modding.js';
 import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS, assignModKeys } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 import * as worlds from './worlds.js';
@@ -147,6 +147,14 @@ const engine = remote || new Engine({
   sink: (id, type, data) => onEngineEvent(type, data),
   clock: () => performance.now() / 1000, // steady, unlike the wall clock
 });
+// Mods (2.0): the world keeps their ids (this installation's win, as its mods loaded with them) and
+// their data; a 2.5 world's data comes from its old local store once, removed after the next save.
+let oldModStore = false;
+if (!remote) {
+  engine.ids = mergeIdTables(idTable(), engine.ids);
+  const old = save && !save.modData ? worlds.takeOldModStore(worldId) : null;
+  if (old) { engine.modData = old; oldModStore = true; }
+}
 const playEngineEvent = (type, data) => {
   if (type === EV.ACHIEVEMENT) unlocked(data.id);
   else if (type === EV.SOUND) audio.play(data.name, data.opts);
@@ -177,6 +185,7 @@ function writeSave() {
     if (worlds.savesToFolders) engine.saveParts((parts) => worlds.writeParts(worldId, parts));
     else worlds.writeSave(worldId, engine.serialize());
     saved = true;
+    if (oldModStore) { oldModStore = false; worlds.forgetOldModStore(worldId); }
     worlds.updateWorld(worldId, { mode: player.mode, difficulty: engine.difficulty, lastPlayed: Date.now() });
     saveError = '';
   } catch (e) {

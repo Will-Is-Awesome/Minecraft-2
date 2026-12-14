@@ -18,6 +18,7 @@ import { makeIdentity } from '../net/secure.js';
 import { PORT, MAX_MESSAGE } from '../net/protocol.js';
 import { socketConn } from '../net/socket.js';
 import { Host } from './host.js';
+import { setIdTable } from '../modding.js';
 import { readFolder, readServerFile } from './folder.js';
 import * as ways from './ways.js';
 
@@ -51,6 +52,8 @@ export async function start({
   } else {
     engine = new Engine({ seed: seed ?? Math.floor(Math.random() * 2 ** 31), genSettings: gen, save: null });
   }
+  // Mods' ids come from the world (and new ones are written into it), so every game on it agrees.
+  setIdTable(engine.ids);
   let actualPort = port;
   // The ways in: this computer's wifi and Tailscale addresses, and the router's port mapping.
   const found = ways.addresses();

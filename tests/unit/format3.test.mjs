@@ -87,3 +87,13 @@ test('a save that fails writes the same regions again next time', () => {
   e.saveParts((p) => { after = p; });
   assert.deepEqual(Object.keys(after.regions), [], 'and cleared once written');
 });
+
+test('the id table and mod data travel in world.json', () => {
+  const save = { format: 2, seed: 1, spawn: [0, 0], mods: {}, ids: { blocks: { 'm:x': 200 }, items: {} }, modData: { m: { n: 3 } } };
+  const parts = split(save);
+  assert.deepEqual(parts.world.ids, save.ids);
+  assert.deepEqual(parts.world.modData, save.modData);
+  const back = join(parts);
+  assert.deepEqual(back.ids, save.ids);
+  assert.deepEqual(back.modData, save.modData);
+});

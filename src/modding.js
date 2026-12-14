@@ -17,7 +17,6 @@ import { CROPS } from './content.js';
 import { FACINGS } from './shapes.js';
 import { REDUCED } from './armor.js';
 import { tickCrop } from './farming.js';
-import { modStoreKey } from './worlds.js';
 import { removeModAchievements, registerAchievement, achievementById, UNDER_KEYS } from './achievements.js';
 
 export const MOD_API_VERSION = '2.0.0';
@@ -103,7 +102,6 @@ const LOOK_VECS = { n: [0, 0, -1], s: [0, 0, 1], e: [1, 0, 0], w: [-1, 0, 0] };
 const growCrop = (world, x, y, z, rnd) => tickCrop(world, x, y, z, rnd);
 const SOUNDS = ['stone', 'dirt', 'grass', 'sand', 'wood', 'glass', 'snow'];
 const UI_SOUNDS = ['place', 'break', 'swing', 'hit', 'eat', 'burp', 'splash', 'thunder', 'hurt'];
-const STORE_KEY = 'blockhaven-mod-store2';
 
 // ---------- sides (mod API 2.0) ----------
 // A mod's script runs on the server side (the engine: the world's rules and every player) and on the
@@ -135,20 +133,12 @@ const isPlayerState = (v) => !!v && typeof v === 'object' && 'inv' in v && 'body
 const genSide = () => (processSides.includes('server') ? 'server' : 'client');
 const fl = Math.floor;
 
-// Per-world storage shared by all mods: each saved world has its own (see worlds.js).
-let store = null;
-let storeKey = null;
+// What mods keep (2.0): the world's modData on the server side (engine.modData), saved with it.
 function modStore(modId) {
-  const g = needSide('server');
-  const key = g.worldId ? modStoreKey(g.worldId) : STORE_KEY;
-  if (!store || storeKey !== key) {
-    storeKey = key;
-    try { store = JSON.parse(localStorage.getItem(key)); } catch { store = null; }
-    if (!store || typeof store !== 'object' || !store.mods) store = { seed: g.world.seed, mods: {} };
-  }
-  return (store.mods[modId] ||= {});
+  const data = needSide('server').modData;
+  if (!data) throw new Error('This world keeps no mod data');
+  return (data[modId] ||= {});
 }
-function saveStore() { try { localStorage.setItem(storeKey, JSON.stringify(store)); } catch { /* storage full */ } }
 
 // World generation hook: world.js calls this for each newly populated chunk.
 GEN_HOOKS.push((raw) => {
@@ -168,15 +158,35 @@ export const loadedMods = []; // { id, name, version, ok, error }
 
 // Block and item ids are saved in worlds, so a mod's things keep the same ids
 // between sessions. The table lives next to the save in localStorage.
-let idTable;
+// 2.0: a server gives the world's table (setIdTable) and allocation reads and writes that instead.
+let table;
+let tableGiven = false;
 function ids() {
-  if (!idTable) {
-    try { idTable = JSON.parse(localStorage.getItem(ID_KEY)) || {}; } catch { idTable = {}; }
-    idTable.blocks ||= {}; idTable.items ||= {};
+  if (!table) {
+    try { table = JSON.parse(localStorage.getItem(ID_KEY)) || {}; } catch { table = {}; }
+    table.blocks ||= {}; table.items ||= {};
   }
-  return idTable;
+  return table;
 }
-function saveIds() { try { localStorage.setItem(ID_KEY, JSON.stringify(ids())); } catch { /* storage full */ } }
+/**
+ * Allocate ids from this table ({ blocks, items }, kept and written to) instead of the installation's.
+ * Call before loadMods. null: the installation's again.
+ */
+export function setIdTable(t) {
+  table = t || null;
+  if (table) { table.blocks ||= {}; table.items ||= {}; }
+  tableGiven = Boolean(t);
+}
+/** The id table in use. */
+export function idTable() { return ids(); }
+/** The installation's table with a world's entries for keys it lacks (the installation's win). */
+export function mergeIdTables(mine, world) {
+  return {
+    blocks: { ...world?.blocks, ...mine?.blocks },
+    items: { ...world?.items, ...mine?.items },
+  };
+}
+function saveIds() { if (tableGiven) return; try { localStorage.setItem(ID_KEY, JSON.stringify(ids())); } catch { /* storage full */ } }
 
 function allocate(table, key, ranges, inUse) {
   const t = ids()[table];
@@ -1147,7 +1157,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }, si
     /** Small JSON storage for this mod, kept per world. */
     storage: {
       get(key, fallback = null) { const v = modStore(mod.id)[key]; return v === undefined ? fallback : structuredClone(v); },
-      set(key, value) { modStore(mod.id)[key] = structuredClone(value); saveStore(); },
+      set(key, value) { modStore(mod.id)[key] = structuredClone(value); },
     },
 
     events: {

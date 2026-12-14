@@ -16,6 +16,18 @@ export const FORMAT = 2;
 
 /** Where mods keep their data for a world (see modding.js). */
 export const modStoreKey = (id) => `${MOD_STORE_PREFIX}${id}`;
+/**
+ * What mods kept for a 2.5 world in localStorage ({ <modId>: data }), or null. Game 2.6 keeps it in
+ * the world (engine.modData); a world without any takes this once, and forgetOldModStore removes it
+ * after the next save.
+ */
+export function takeOldModStore(id) {
+  try {
+    const store = JSON.parse(localStorage.getItem(modStoreKey(id)));
+    return store && typeof store.mods === 'object' && store.mods ? store.mods : null;
+  } catch { return null; }
+}
+export function forgetOldModStore(id) { try { localStorage.removeItem(modStoreKey(id)); } catch { /* none */ } }
 
 export const DEFAULT_NAME = 'New World';
 export const DIFFICULTY_LABELS = { peaceful: 'Peaceful', easy: 'Easy', normal: 'Normal', hard: 'Hard' };
