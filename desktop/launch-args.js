@@ -40,15 +40,18 @@ function parseLaunchArgs(argv) {
   };
 }
 
-// The mod API range a mod folder's blockhaven.mod.json declares, or null. Launchers 0.5 and
-// 0.6 leave it out of the manifest, so the game reads it from the mod itself.
-function readModApi(dir) {
-  try {
-    const v = JSON.parse(fs.readFileSync(path.join(dir, 'blockhaven.mod.json'), 'utf8')).modApi;
-    return typeof v === 'string' && v.length <= 64 ? v : null;
-  } catch {
-    return null;
-  }
+// What a mod folder's blockhaven.mod.json says about where it runs: its mod API range (or null)
+// and its environment ('client': only on players' games, 'server': only on servers, else 'both').
+// Launchers 0.5 and 0.6 leave these out of the manifest, so the game reads them from the mod itself.
+const ENVIRONMENTS = ['client', 'server', 'both'];
+function readManifestFields(dir) {
+  let man = {};
+  try { man = JSON.parse(fs.readFileSync(path.join(dir, 'blockhaven.mod.json'), 'utf8')) || {}; } catch { /* none readable */ }
+  const v = man.modApi;
+  return {
+    modApi: typeof v === 'string' && v.length <= 64 ? v : null,
+    environment: ENVIRONMENTS.includes(man.environment) ? man.environment : 'both',
+  };
 }
 
 // Read the launcher's resolved mod list. Only folder mods are loaded (the
@@ -70,7 +73,7 @@ function readModsManifest(file) {
     const dir = m.path && path.resolve(m.path);
     if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) { errors.push(`Mod ${m.id}: folder not found (${m.path})`); continue; }
     seen.add(m.id);
-    mods.push({ id: m.id, name: String(m.name || m.id), version: String(m.version || '0.0.0'), dir, entrypoints: m.entrypoints && typeof m.entrypoints === 'object' ? m.entrypoints : {}, modApi: readModApi(dir) });
+    mods.push({ id: m.id, name: String(m.name || m.id), version: String(m.version || '0.0.0'), dir, entrypoints: m.entrypoints && typeof m.entrypoints === 'object' ? m.entrypoints : {}, ...readManifestFields(dir) });
   }
   return { mods, errors };
 }

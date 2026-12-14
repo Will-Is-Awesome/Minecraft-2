@@ -254,7 +254,7 @@ export function placeBlock(engine, ps, b, id, look, by = null) {
   const before = world.getBlock(...p);
   if (!world.setBlock(...p, pl.id)) return false;
   if (pl.also && !world.setBlock(...pl.also.p, pl.also.id)) { world.setBlock(...p, before); return false; }
-  if (by !== null) emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id, by }, { scripted: true });
+  if (by !== null) emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id, by });
   else {
     emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id, by: null });
     engine.track(ps, 'place', { id: pl.id, y: p[1], top: WH - 1 });

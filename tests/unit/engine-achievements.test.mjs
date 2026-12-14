@@ -71,7 +71,7 @@ test('a mod grant in creative is refused', () => {
 });
 
 test('armorChanged reaches mods when the worn pieces change', async () => {
-  const r = await loadMod('t_ach_armor', `export default (api) => { api.events.on('armorChanged', (a) => { globalThis.__armorSeen = (globalThis.__armorSeen || []).concat([a]); }); }`, { modApi: '^1.4.0' });
+  const r = await loadMod('t_ach_armor', `export default (api) => { api.events.on('armorChanged', (a) => { globalThis.__armorSeen = (globalThis.__armorSeen || []).concat([a]); }); }`, { modApi: '^2.0.0' });
   assert.equal(r.ok, true, r.error);
   const { e, ps } = setup();
   globalThis.__armorSeen = [];

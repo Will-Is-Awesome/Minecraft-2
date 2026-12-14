@@ -13,14 +13,55 @@ import { BIOME_KEYS, BIOME_NAMES, BIOMES, UNDER_NAMES } from './biomes.js';
 import { WH } from './consts.js';
 import { blockDrops } from './blocks.js';
 import { EXTRA_TILES, TILE, MAX_TILE } from './textures.js';
-import { modTier, CROPS } from './content.js';
+import { CROPS } from './content.js';
 import { FACINGS } from './shapes.js';
 import { REDUCED } from './armor.js';
 import { tickCrop } from './farming.js';
 import { modStoreKey } from './worlds.js';
 import { removeModAchievements, registerAchievement, achievementById, UNDER_KEYS } from './achievements.js';
 
-export const MOD_API_VERSION = '1.4.0';
+export const MOD_API_VERSION = '2.0.0';
+
+// Does a mod's modApi range (as the launcher reads it: ^, ~, >=, >, <=, <, =, x-ranges, spaces for
+// "and", || for "or") include this game's API? No readable range means no.
+const parseV = (t) => {
+  const m = /^v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?$/.exec(t);
+  if (!m) return null;
+  return [1, 2, 3].map((i) => (m[i] === undefined || /[xX*]/.test(m[i]) ? null : +m[i]));
+};
+const cmp = (a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
+function comparator(c, v) {
+  const m = /^(\^|~|>=|<=|>|<|=)?\s*(.+)$/.exec(c);
+  if (!m) return false;
+  const p = parseV(m[2]);
+  if (!p) return false;
+  const lo = p.map((n) => n ?? 0);
+  const op = m[1] || '';
+  if (op === '' || op === '=') {
+    if (p[0] === null) return true;
+    if (p[1] === null) return v[0] === p[0];
+    if (p[2] === null) return v[0] === p[0] && v[1] === p[1];
+    return cmp(v, p) === 0;
+  }
+  if (op === '>=') return cmp(v, lo) >= 0;
+  if (op === '>') return cmp(v, lo) > 0;
+  if (op === '<=') return cmp(v, lo) <= 0;
+  if (op === '<') return cmp(v, lo) < 0;
+  if (op === '~') return cmp(v, lo) >= 0 && v[0] === lo[0] && (p[1] === null || v[1] === lo[1]);
+  // ^: the same leftmost non-zero part.
+  if (cmp(v, lo) < 0) return false;
+  if (lo[0] > 0 || p[1] === null) return v[0] === lo[0];
+  if (lo[1] > 0 || p[2] === null) return v[0] === 0 && v[1] === lo[1];
+  return cmp(v, lo) === 0;
+}
+export function supportsApi(range, version = MOD_API_VERSION) {
+  if (typeof range !== 'string' || !range.trim()) return false;
+  const v = parseV(version).map((n) => n ?? 0);
+  return range.split('||').some((alt) => {
+    const parts = alt.trim().replace(/(>=|<=|>|<|=|\^|~)\s+/g, '$1').split(/\s+/).filter(Boolean);
+    return parts.length > 0 && parts.every((c) => comparator(c, v));
+  });
+}
 
 // Ids handed to mods, in order. Blocks: 64..255, then 24576..65535 (the world stores 16-bit
 // block ids). Items: 1024..16383, then 65536 and up. Textures: the rest of the atlas.
@@ -33,8 +74,7 @@ const ID_KEY = 'blockhaven-mod-ids-v2';
 const KEY_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const TOOLS = ['pickaxe', 'axe', 'shovel', 'sword'];
 const ITEM_TOOLS = [...TOOLS, 'hoe']; // an item's tool.type (hoe from 1.3); a block's tool is one of TOOLS
-const SHAPES = ['cube', 'cross', 'slab', 'stairs'];
-const SHAPES_14 = [...SHAPES, 'pillar']; // pillar from 1.4
+const SHAPES = ['cube', 'cross', 'slab', 'stairs', 'pillar'];
 // The blocks a slab or stairs registers (1.3): [name suffix, fields]. The first is the one
 // returned, in the creative palette and dropped by the others.
 const FORMS = {
@@ -64,22 +104,6 @@ const growCrop = (world, x, y, z, rnd) => tickCrop(world, x, y, z, rnd);
 const SOUNDS = ['stone', 'dirt', 'grass', 'sand', 'wood', 'glass', 'snow'];
 const UI_SOUNDS = ['place', 'break', 'swing', 'hit', 'eat', 'burp', 'splash', 'thunder', 'hurt'];
 const STORE_KEY = 'blockhaven-mod-store2';
-
-// Which API a mod was written for: the first version number in its declared modApi range
-// (the desktop game reads it from the mod's blockhaven.mod.json). No readable range means
-// before 1.3. A mod written before 1.3 keeps the old meanings: tool tiers 1-3 (3 = skyglass,
-// read through modTier) and ore heights for the old 128-tall world (144 is added).
-const writtenBefore = (mod, minor) => {
-  const m = typeof mod.modApi === 'string' ? /(\d+)\.(\d+)/.exec(mod.modApi) : null;
-  if (!m) return true;
-  const [a, b] = [+m[1], +m[2]];
-  return a < 1 || (a === 1 && b < minor);
-};
-export const writtenBefore13 = (mod) => writtenBefore(mod, 3);
-// The same rule for 1.4: a mod written before 1.4 gets exactly what game 2.5.0 gave it. Keys new in
-// 1.4 that 2.5.0 ignored stay ignored, values 2.5.0 refused stay refused, and blocks a script places
-// or breaks never send it events.
-export const writtenBefore14 = (mod) => writtenBefore(mod, 4);
 
 // The running game (world, player, inventory, ...). main.js connects it once the world exists:
 // { engine, playerId, client, worldId }, the engine's rules for that player plus what stays with
@@ -122,7 +146,7 @@ GEN_HOOKS.push((raw) => {
   });
 });
 
-const listeners = new Map(); // event -> [{ modId, fn, pre14 }]
+const listeners = new Map(); // event -> [{ modId, fn }]
 const undoers = new Map();   // modId -> [fn], run if the mod is rolled back
 const names = new Map();     // 'mod:key' -> id, for everything mods registered
 const tileOf = new Map();    // 'mod:texture' -> atlas tile index
@@ -198,8 +222,6 @@ function hashStr(str) {
 // ---------- the API given to each mod ----------
 // `life` is this load of the mod: { loaded, dead }, set by loadMods once it has loaded or failed.
 function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
-  const old = writtenBefore13(mod);
-  const pre14 = writtenBefore14(mod);
   // Shared by every section: errors read "<mod id>: <where>: <problem>".
   const fail = (where, problem) => { throw new Error(`${mod.id}: ${where}: ${problem}`); };
   /**
@@ -211,9 +233,9 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
     if (life.dead) throw new Error(`${mod.id}: this mod failed to load`);
     if (isNew && life.loaded) fail(section, 'register while the mod loads');
   };
-  /** A definition must be an object: before 1.3 only null was refused (it failed with a TypeError then). */
+  /** A definition must be an object. */
   const defAt = (where, def) => {
-    if (def === null || (!old && (typeof def !== 'object' || Array.isArray(def)))) fail(where, 'must be an object');
+    if (def === null || typeof def !== 'object' || Array.isArray(def)) fail(where, 'must be an object');
   };
   const refAt = (where, ref) => {
     let id;
@@ -232,7 +254,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
     if (!undoers.has(mod.id)) undoers.set(mod.id, []);
     undoers.get(mod.id).push(fn);
   };
-  const tierOf = (where, t, min) => (old ? modTier(t | 0 || min) : intAt(where, t ?? min, min, 7));
+  const tierOf = (where, t, min) => intAt(where, t ?? min, min, 7);
   let oreCount = 0;
   const qualify = (key) => {
     if (typeof key !== 'string' || !KEY_RE.test(key)) throw new Error(`Invalid key "${key}" (use lowercase letters, digits and _)`);
@@ -262,31 +284,20 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       return { any: ids, label: `any of ${ids.length}` };
     };
   };
-  // Shapeless, as before 1.3: checked and resolved once init has finished; counts stay lenient.
-  // A mod written before 1.3 keeps the old name check too: any id resolves, so air or a number
-  // nothing has still loads the mod, as before 1.3. Such a recipe is left out (warned): the
-  // screens cannot draw an item that does not exist. An unknown name is still an error.
-  const shapelessRef = old ? (where, ref) => {
-    try { return resolve(ref); } catch (e) { return fail(where, e.message); }
-  } : refAt;
+  // Shapeless: checked and resolved once init has finished.
   const addShapeless = (where, recipe) => late(() => {
     const [outRef, outN] = outputAt(`${where}.output`, recipe.output);
-    // Counts: lenient before 1.3; from 1.3 whole numbers 1-64, the output's within its stack.
-    const out = [shapelessRef(`${where}.output`, outRef), old ? outN | 0 || 1 : countAt(`${where}.output`, recipe.output, outN)];
-    if (!old) intAt(`${where}.output`, out[1], 1, Math.min(64, stackLimit(out[0])));
+    // Counts: whole numbers 1-64, the output's within its stack.
+    const out = [refAt(`${where}.output`, outRef), countAt(`${where}.output`, recipe.output, outN)];
+    intAt(`${where}.output`, out[1], 1, Math.min(64, stackLimit(out[0])));
     if (!Array.isArray(recipe.inputs)) fail(`${where}.inputs`, 'must be a list of [name, count]');
     const inputs = recipe.inputs.map((e, j) => {
       const at = `${where}.inputs[${j}]`;
       if (!Array.isArray(e)) fail(at, 'must be [name, count]');
       const [r, n] = e;
-      const count = old ? n | 0 || 1 : intAt(at, e.length < 2 ? 1 : n, 1, 64);
-      return [Array.isArray(r) ? { any: r.map((x) => shapelessRef(at, x)), label: `any of ${r.length}` } : shapelessRef(at, r), count];
+      const count = intAt(at, e.length < 2 ? 1 : n, 1, 64);
+      return [Array.isArray(r) ? { any: r.map((x) => refAt(at, x)), label: `any of ${r.length}` } : refAt(at, r), count];
     });
-    const ids = [out[0], ...inputs.flatMap(([ing]) => (typeof ing === 'number' ? [ing] : ing.any))];
-    if (old && !ids.every(isKnownItem)) {
-      console.warn(`[${mod.id}] ${where}: names no block or item (${ids.filter((id) => !isKnownItem(id)).join(', ')}); left out`);
-      return;
-    }
     RECIPES.push({ out, in: inputs, mod: mod.id });
   });
   // Shaped (1.3): the pattern and key are checked now, names once init has finished.
@@ -382,11 +393,11 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         const full = qualify(key);
         defAt(`blocks.${key}`, def);
         const shape = def.shape || 'cube';
-        const shapes = pre14 ? SHAPES : SHAPES_14;
+        const shapes = SHAPES;
         if (!shapes.includes(shape)) fail(`blocks.${key}.shape`, `must be ${shapes.slice(0, -1).join(', ')} or ${shapes.at(-1)}`);
         // 1.4: a furnace (four facings, each lit and unlit) or a storage block (the chest's screen;
         // four facings when it has a front texture). 2.5.0 ignored both keys.
-        const furnace = !pre14 && !!def.furnace, storage = !pre14 && !!def.storage;
+        const furnace = !!def.furnace, storage = !!def.storage;
         if (furnace && (storage || shape !== 'cube')) fail(`blocks.${key}.furnace`, 'cannot be combined with storage or a shape other than cube');
         if (storage && shape !== 'cube') fail(`blocks.${key}.storage`, 'cannot be combined with a shape other than cube');
         const fronted = furnace || (storage && !!(def.textures && def.textures.front));
@@ -394,8 +405,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         for (const [sfx] of forms) if (names.has(full + sfx)) throw new Error(`${full + sfx} is already registered`);
         const part = shape === 'slab' || shape === 'stairs';
         if (part && def.transparent) fail(`blocks.${key}.transparent`, 'slabs and stairs cannot be transparent');
-        // Before 1.3 neither key meant anything, so an old mod's stray `full` is ignored as it was.
-        const fullRef = shape === 'slab' || !old ? def.full : undefined;
+        const fullRef = def.full;
         if (fullRef !== undefined && shape !== 'slab') fail(`blocks.${key}.full`, 'only slabs have a full block');
         if (part && def.gravity) fail(`blocks.${key}.gravity`, 'slabs and stairs cannot fall');
         if (def.tool != null && !TOOLS.includes(def.tool)) throw new Error(`${full}: tool must be one of ${TOOLS.join(', ')}`);
@@ -422,7 +432,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
           support: cross,
           sound: SOUNDS.includes(def.sound) ? def.sound : cross ? 'grass' : 'stone',
           mod: mod.id,
-          ...(!pre14 && def.interactive ? { interactive: true } : {}),
+          ...(def.interactive ? { interactive: true } : {}),
           ...(furnace ? { use: 'furnace', data: 'furnace', interactive: true } : {}),
           ...(storage ? { use: 'chest', data: 'chest', interactive: true } : {}),
           ...(fronted ? { front: texture(tx.front || tx.side || all, full) } : {}),
@@ -534,7 +544,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         defAt(`items.${key}`, def);
         if (names.has(full)) throw new Error(`${full} is already registered`);
         let armor = null;
-        if (def.armor != null && !old) { // before 1.3 `armor` meant nothing and is ignored, as it was
+        if (def.armor != null) {
           const at = `items.${key}.armor`, a = def.armor;
           if (def.tool) fail(at, 'an item cannot be both armor and a tool');
           if (typeof a !== 'object' || Array.isArray(a)) fail(at, 'must be { slot, points, durability }');
@@ -545,7 +555,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         const id = allocate('items', full, ITEM_IDS, itemTaken);
         const item = { id, name: String(def.name || key), tile: texture(def.texture || '#ff00ff', full), stack: Math.max(1, Math.min(64, def.stack ?? 64)), mod: mod.id, key: full };
         if (def.food) { item.food = +def.food; item.sat = +(def.saturation ?? def.food * 0.6); }
-        if (def.returns !== undefined && !pre14) {
+        if (def.returns !== undefined) {
           // 1.4: what is left in the slot when one is eaten (as the game's Tomato Soup leaves a Bowl).
           const ref = def.returns;
           late(() => {
@@ -594,8 +604,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
        * recipe book can still pick this one and craft it.
        */
       add(recipe) {
-        // Before 1.3 `pattern` meant nothing: an old mod's recipe with inputs stays shapeless.
-        const isShaped = !!recipe && typeof recipe === 'object' && recipe.pattern !== undefined && !(old && recipe.inputs !== undefined);
+        const isShaped = !!recipe && typeof recipe === 'object' && recipe.pattern !== undefined;
         alive('recipes', isShaped);
         const where = `recipes[${recipeCount++}]`;
         if (!recipe || typeof recipe !== 'object') fail(where, 'must be { output, inputs } or { output, pattern, key }');
@@ -669,7 +678,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         const seedRef = def.seed, name = String(def.name || key);
         // A wild form (1.4): a plant on grass that never grows and drops the harvest, as the game's
         // Wild Wheat and the like; the mod places it where it likes from chunkGenerated.
-        const wild = !pre14 && def.wild !== undefined;
+        const wild = def.wild !== undefined;
         const wildName = `${full}~wild`;
         if (wild && names.has(wildName)) throw new Error(`${wildName} is already registered`);
         const wildDrops = wild && def.wildDrops !== undefined ? dropsAt(`${at}.wildDrops`, def.wildDrops, false) : null;
@@ -717,33 +726,18 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
     },
 
     worldgen: {
-      /** Generate ore veins in stone: { block, veinsPerChunk, minY, maxY, size, deep (1.4: the block placed instead in Deepstone) } */
-      // Rows hold heights for sea level 192. Before 1.3 heights were for the old 128-tall
-      // world and are clamped, then raised by 144; from 1.3 they are real (1-495) and checked.
+      /** Generate ore veins in stone: { block, veinsPerChunk, minY, maxY, size, deep (the block placed instead in Deepstone) }; heights 1-495 (sea level 192). */
       addOre(o) {
         alive('ores', false);
         const where = `ores[${oreCount++}]`;
-        if (o === null || o === undefined || (!old && (typeof o !== 'object' || Array.isArray(o)))) fail(where, 'must be an object');
-        if (old) {
-          late(() => {
-            EXTRA_ORES.push({
-              block: resolve(o.block),
-              count: Math.max(0, Math.min(64, o.veinsPerChunk ?? 4)),
-              minY: Math.max(1, o.minY ?? 4) + 144,
-              maxY: Math.min(127, o.maxY ?? 64) + 144,
-              size: Math.max(1, Math.min(32, o.size ?? 5)),
-              mod: mod.id,
-            });
-          });
-          return;
-        }
+        if (o === null || o === undefined || typeof o !== 'object' || Array.isArray(o)) fail(where, 'must be an object');
         const minY = intAt(`${where}.minY`, o.minY ?? 148, 1, 495);
         const maxY = intAt(`${where}.maxY`, o.maxY ?? 208, 1, 495);
         if (minY > maxY) fail(`${where}.minY`, `must not be above maxY (${maxY})`);
         const count = intAt(`${where}.veinsPerChunk`, o.veinsPerChunk ?? 4, 0, 64);
         const size = intAt(`${where}.size`, o.size ?? 5, 1, 32);
         const blockRef = o.block;
-        const deepRef = pre14 ? undefined : o.deep; // 1.4: the form placed in Deepstone; 2.5.0 ignored the key
+        const deepRef = o.deep; // the form placed in Deepstone
         late(() => {
           const block = refAt(`${where}.block`, blockRef);
           if (!isBlockId(block) || block === B.AIR) fail(`${where}.block`, 'must be a block');
@@ -766,17 +760,17 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       /**
        * Set a block (saved with the world). Returns true if it changed. 1.4: { events: true } sends
        * blockBroken for the block it replaces and blockPlaced for the new one, with `by` this mod's id,
-       * to mods written for 1.4 or later.
+       * to every mod.
        */
       setBlock(x, y, z, ref, opts = {}) {
-        const events = !pre14 && !!opts?.events; // 2.5.0 had no options here
+        const events = !!opts?.events;
         const g = need(), id = resolve(ref);
         x = fl(x); y = fl(y); z = fl(z);
         const old = events ? g.world.getBlock(x, y, z) : 0;
         if (!g.world.setBlock(x, y, z, id)) return false;
         if (events) {
-          if (old) emit('blockBroken', { x, y, z, id: old, by: mod.id }, { scripted: true });
-          if (id) emit('blockPlaced', { x, y, z, id, by: mod.id }, { scripted: true });
+          if (old) emit('blockBroken', { x, y, z, id: old, by: mod.id });
+          if (id) emit('blockPlaced', { x, y, z, id, by: mod.id });
         }
         return true;
       },
@@ -787,15 +781,14 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
        */
       breakBlock(x, y, z, opts = {}) {
         const drops = opts?.drops === undefined ? true : opts.drops;
-        // tool and events are 1.4: a mod written before it gets 2.5.0's breakBlock, which ignored them.
-        const tool = pre14 ? undefined : opts?.tool, events = !pre14 && !!opts?.events;
+        const tool = opts?.tool, events = !!opts?.events;
         if (tool !== undefined && tool !== 'held') fail('world.breakBlock', "tool must be 'held'");
         const g = need();
         x = fl(x); y = fl(y); z = fl(z);
         const id = g.world.getBlock(x, y, z);
         if (!id || BLOCKS[id].hardness < 0 || !g.world.setBlock(x, y, z, B.AIR)) return false;
         const def = BLOCKS[id];
-        if (events) emit('blockBroken', { x, y, z, id, by: mod.id }, { scripted: true });
+        if (events) emit('blockBroken', { x, y, z, id, by: mod.id });
         g.entities.spawnParticles(id, x, y, z, 8);
         g.sound('break', { mat: def.sound, pos: [x + 0.5, y + 0.5, z + 0.5] });
         const harvests = tool !== 'held' || canHarvest(def, g.heldTool());
@@ -929,7 +922,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
        * the hit and wear, as for the game's own hits of that kind; without it armor plays no part.
        */
       damage(n, opts) {
-        const cause = !pre14 && opts && typeof opts === 'object' ? opts.cause : undefined;
+        const cause = opts && typeof opts === 'object' ? opts.cause : undefined;
         if (cause === undefined) { need().player.damage(Math.max(0, n)); return; }
         if (!REDUCED.has(cause)) fail('player.damage', 'cause must be mob, fall, lava or cactus');
         need().player.damage(Math.max(0, n), null, cause);
@@ -1071,14 +1064,14 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
        * ({ x, y, z, id, item }: a bucket scooped the source at x, y, z; id is the fluid's block, item
        * the filled bucket). Scooping never sends blockBroken. All are sent in any game mode.
        * 1.4: blockBroken and blockPlaced carry `by` (null for the player, else the id of the mod whose
-       * script placed or broke it with events: those reach only mods written for 1.4 or later);
+       * script placed or broke it with events);
        * useItem has `defaultPrevented`; and 'armorChanged' ({ helmet, chestplate, leggings, boots },
        * as api.player.armor()) is sent when the pieces worn change.
        */
       on(event, fn) {
         alive('events', false);
         if (!listeners.has(event)) listeners.set(event, []);
-        listeners.get(event).push({ modId: mod.id, fn, pre14 });
+        listeners.get(event).push({ modId: mod.id, fn });
       },
     },
   };
@@ -1181,14 +1174,11 @@ function rollback(modId) {
   removeModAchievements(modId);
 }
 
-// Called by the game. A failing listener is reported once and then disabled. `scripted` (1.4):
-// the event comes from a mod's script (a block it placed or broke), and mods written before 1.4,
-// which never heard those, do not hear it.
-export function emit(event, payload, { scripted = false } = {}) {
+// Called by the game. A failing listener is reported once and then disabled.
+export function emit(event, payload) {
   const list = listeners.get(event);
   if (!list) return;
   for (let i = list.length - 1; i >= 0; i--) {
-    if (scripted && list[i].pre14) continue;
     try { list[i].fn(payload); } catch (e) {
       console.error(`[${list[i].modId}] "${event}" handler failed and was disabled:`, e);
       list.splice(i, 1);
@@ -1241,6 +1231,12 @@ export async function loadMods(mods) {
     loadedMods.push(record);
     const before = { tasks: pending.length, late: pending.lateResolve.length };
     const life = { loaded: false, dead: false };
+    if (!supportsApi(m.modApi)) {
+      record.ok = false;
+      record.error = `Made for mod API ${m.modApi || 'none given'}; this game runs mods made for mod API 2.0`;
+      console.error(`Mod ${m.id} not loaded: ${record.error}`);
+      continue;
+    }
     try {
       const api = createApi(m, m.base, pending, life);
       const ep = m.entrypoints || {};

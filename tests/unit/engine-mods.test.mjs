@@ -10,7 +10,7 @@ import { EV } from '../../src/engine/events.js';
 import { B } from '../../src/blocks.js';
 
 const Y = 193;
-const r = await loadMod('t_engine_mods', `export default (api) => { globalThis.__engineModApi = api; }`, { modApi: '^1.4.0' });
+const r = await loadMod('t_engine_mods', `export default (api) => { globalThis.__engineModApi = api; }`, { modApi: '^2.0.0' });
 const api = () => globalThis.__engineModApi;
 
 function setup() {
