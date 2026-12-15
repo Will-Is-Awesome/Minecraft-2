@@ -15,7 +15,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import http from 'node:http';
 import { WebSocketServer } from 'ws';
+import { aboutHandler, modArchives } from './about.js';
 import { Engine } from '../engine/engine.js';
 import { join } from '../save/format3.js';
 import { makeIdentity } from '../net/secure.js';
@@ -113,9 +115,13 @@ export async function start({
   connectNet(host.netLink());
   host.save(); // the folder is a whole world, and the server's key is kept, from the start
 
-  const wss = new WebSocketServer({ port, maxPayload: MAX_MESSAGE + 64 });
-  await new Promise((resolve, reject) => { wss.once('listening', resolve); wss.once('error', reject); });
-  actualPort = wss.address().port;
+  // One port: games connect over WebSocket; a friend's launcher first asks, over plain HTTP, what
+  // the server runs and for the mod files no catalog has (about.js).
+  const web = http.createServer(aboutHandler({ host, version, archives: modArchives(mods) }));
+  const wss = new WebSocketServer({ server: web, maxPayload: MAX_MESSAGE + 64 });
+  wss.on('error', () => {}); // the port's errors are the HTTP server's, handled below
+  await new Promise((resolve, reject) => { web.once('listening', resolve); web.once('error', reject); web.listen(port); });
+  actualPort = web.address().port;
   wss.on('connection', (ws, req) => {
     ws.alive = true;
     ws.on('pong', () => { ws.alive = true; });
@@ -177,6 +183,8 @@ export async function start({
           while (wss.clients.size && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
           for (const ws of wss.clients) ws.terminate();
           await new Promise((resolve) => wss.close(() => resolve()));
+          web.closeAllConnections?.();
+          await new Promise((resolve) => web.close(() => resolve()));
           onLog('Stopped');
         })();
       }
