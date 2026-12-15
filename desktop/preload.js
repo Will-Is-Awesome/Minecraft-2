@@ -39,6 +39,9 @@ contextBridge.exposeInMainWorld('blockhavenHost', {
     read: () => ipcRenderer.sendSync('blockhaven:servers-read'),
     write: (text) => ipcRenderer.sendSync('blockhaven:servers-write', text),
   },
+  // Ask the launcher to start the game again in a server's setup ({ fingerprint, address, invite });
+  // the game then quits. Returns an error message, or null when the note was left.
+  askLauncherToJoin: (request) => ipcRenderer.sendSync('blockhaven:join-request', request),
   // The achievements record for the whole installation (see src/achievement-record.js).
   achievementsFile: {
     read: () => ipcRenderer.sendSync('blockhaven:achievements-read'),

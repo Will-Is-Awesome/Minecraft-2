@@ -36,7 +36,7 @@ import { joined, onJoinedEvent } from './client/joining.js';
 import { readInvite } from './net/invite.js';
 import { OtherPlayers } from './client/players.js';
 import { Chat, renderPlayerList } from './client/chat.js';
-import { rememberServer, playerName } from './client/multiplayer.js';
+import { rememberServer, playerName, restartRequest } from './client/multiplayer.js';
 import { setupInviteFriends } from './client/invite-friends.js';
 
 const REACH = 5;
@@ -94,6 +94,26 @@ function showClosed(title, reason) {
   $('closed').hidden = false;
 }
 $('closed-back').addEventListener('click', () => { location.href = location.pathname; });
+// Refused for its game version or its mods: the launcher can start the game again with what the
+// server runs. Without a launcher that can, say where that is done.
+function offerSetup(code) {
+  const request = code === 'version' || code === 'mods' ? restartRequest(params) : null;
+  const host = window.blockhavenHost;
+  if (!request || !host) return;
+  const help = $('closed-help'), btn = $('closed-restart');
+  help.hidden = false;
+  if (!host.canAskLauncher || !host.askLauncherToJoin) {
+    help.textContent = 'Open the Block Haven launcher and press Play on this server in its Servers page: it gets the game version and mods the server runs.';
+    return;
+  }
+  help.textContent = 'The launcher can start the game again with the game version and mods this server runs.';
+  btn.hidden = false;
+  $('closed-back').className = 'secondary';
+  btn.addEventListener('click', () => {
+    const err = host.askLauncherToJoin(request);
+    if (err) { help.textContent = `That did not work (${err}). Open the launcher and press Play on this server in its Servers page.`; btn.hidden = true; }
+  });
+}
 if (joinInvite || params.has('join')) {
   $('menu').hidden = false;
   $('world-name').textContent = readInvite(joinInvite)?.server || 'Server';
@@ -102,6 +122,7 @@ if (joinInvite || params.has('join')) {
   remote = joined.remote;
   if (!remote) {
     showClosed('Could not join', joined.error || 'Could not reach the server.');
+    offerSetup(joined.code);
     await new Promise(() => {}); // the page stays on that screen
   }
   onJoinedEvent((type, data) => onEngineEvent(type, data));

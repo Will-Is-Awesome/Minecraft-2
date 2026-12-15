@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const VALUE_FLAGS = ['game-version', 'game-dir', 'player-name', 'width', 'height', 'max-memory', 'mods-manifest', 'launcher-dir'];
+const VALUE_FLAGS = ['game-version', 'game-dir', 'player-name', 'width', 'height', 'max-memory', 'mods-manifest', 'launcher-dir', 'server-address', 'server-fingerprint', 'server-invite'];
 const BOOL_FLAGS = ['fullscreen', 'safe-mode'];
 
 function parseLaunchArgs(argv) {
@@ -25,6 +25,7 @@ function parseLaunchArgs(argv) {
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : undefined;
   };
   return {
+    server: serverOf(out),
     gameVersion: out['game-version'] || null,
     gameDir: out['game-dir'] ? path.resolve(out['game-dir']) : null,
     // The launcher's own data folder (multiplayer: one identity key per launcher). Launchers
@@ -38,6 +39,25 @@ function parseLaunchArgs(argv) {
     fullscreen: !!out.fullscreen,
     safeMode: !!out['safe-mode'],
   };
+}
+
+// The server the launcher wants the game to open on (its Servers page): { address, fingerprint,
+// invite } or null. The address is host:port and nothing else, since it becomes part of a URL.
+function serverOf(out) {
+  const address = String(out['server-address'] || '').replace(/^ws:\/\//, '');
+  const fingerprint = String(out['server-fingerprint'] || '');
+  if (!/^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+):\d{1,5}$/.test(address) || !/^bh-[a-z2-7]{26}$/.test(fingerprint)) return null;
+  const invite = String(out['server-invite'] || '');
+  return { address, fingerprint, invite: /^bh-invite:[A-Za-z0-9_-]+$/.test(invite) ? invite : null };
+}
+
+/** The page query that makes the game join launch.server (src/client/joining.js reads it), or ''. */
+function joinQueryFor(launch) {
+  if (!launch.server) return '';
+  const q = new URLSearchParams({ join: `ws://${launch.server.address}`, fp: launch.server.fingerprint });
+  if (launch.server.invite) q.set('invite', launch.server.invite);
+  if (launch.playerName) q.set('name', launch.playerName);
+  return `?${q}`;
 }
 
 // What a mod folder's blockhaven.mod.json says about where it runs: its mod API range (or null)
@@ -78,4 +98,4 @@ function readModsManifest(file) {
   return { mods, errors };
 }
 
-module.exports = { parseLaunchArgs, readModsManifest };
+module.exports = { parseLaunchArgs, readModsManifest, joinQueryFor };

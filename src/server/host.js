@@ -211,20 +211,28 @@ export class Host {
     const verdict = this.check(hello, clientKey);
     if (typeof verdict === 'string') {
       this.log(`Refused ${cleanName(hello?.name) || 'a player'}: ${verdict}`);
-      conn.send({ m: 'refuse', reason: verdict });
+      // code: 'version' or 'mods' when that is what differs, so a launcher can put it right.
+      const code = hello?.m === 'hello' && !this.stopping ? this.fits(hello)?.code : undefined;
+      conn.send({ m: 'refuse', reason: verdict, ...(code ? { code } : {}) });
       await conn.end();
       return;
     }
     this.enter(session, verdict);
   }
 
+  /** null when the game saying hello is the server's version with its mods, else { code: 'version' | 'mods', reason }. */
+  fits(hello) {
+    if (hello.version !== this.info.version) return { code: 'version', reason: `This server plays Blockhaven ${this.info.version}; you have ${String(hello.version).slice(0, 40)}.` };
+    const differs = modsDiffer(this.info.mods, hello.mods, { allowClientMods: this.settings.allowClientMods, failed: this.info.failedMods || [] });
+    return differs ? { code: 'mods', reason: refusal(differs) } : null;
+  }
+
   /** Whether a hello gets in: a reason (refused) or { id, name, admin, invite }. */
   check(hello, key) {
     if (!hello || hello.m !== 'hello') return 'The game did not say hello.';
     if (this.stopping) return 'The server is closing.';
-    if (hello.version !== this.info.version) return `This server plays Blockhaven ${this.info.version}; you have ${String(hello.version).slice(0, 40)}.`;
-    const differs = modsDiffer(this.info.mods, hello.mods, { allowClientMods: this.settings.allowClientMods, failed: this.info.failedMods || [] });
-    if (differs) return refusal(differs);
+    const unfit = this.fits(hello);
+    if (unfit) return unfit.reason;
     const name = cleanName(hello.name);
     let who = null;
     if (typeof hello.localToken === 'string' && this.localTokens.delete(hello.localToken)) {

@@ -14,6 +14,25 @@ function identityPath(launcherDir, userData) {
   return path.join(launcherDir || userData, 'identity.json');
 }
 
+/**
+ * Where the servers the player joined are listed: the launcher's own list when the launcher says
+ * where its folder is (its Servers page and the game then show the same servers).
+ */
+function serversPath(launcherDir, userData) {
+  return path.join(launcherDir || userData, 'servers.json');
+}
+
+/**
+ * The note the game leaves for the launcher when it wants to be started again in a server's setup
+ * (join-request.json): the server, where it is, the invite if one is still to be used, and when.
+ * null when the request names no server.
+ */
+function joinRequestText(request, now) {
+  if (!request || typeof request.fingerprint !== 'string' || !/^bh-[a-z2-7]{26}$/.test(request.fingerprint)) return null;
+  const text = (v) => (typeof v === 'string' && v.length < 4000 ? v : null);
+  return JSON.stringify({ fingerprint: request.fingerprint, address: text(request.address), invite: text(request.invite), at: now });
+}
+
 /** A small text file's text, or null when it is missing, unreadable or too big. */
 function readSmall(file) {
   try {
@@ -42,4 +61,4 @@ function writeSmall(file, text) {
   }
 }
 
-module.exports = { identityPath, readSmall, writeSmall };
+module.exports = { identityPath, serversPath, joinRequestText, readSmall, writeSmall };

@@ -25,11 +25,36 @@ function writeServers(list) {
   try { store().write(JSON.stringify(list.slice(0, MAX_SERVERS))); } catch { /* not kept */ }
 }
 
+/**
+ * The list with this server first, joined at `now`. The launcher shares the list and writes more
+ * about a server than the game does (its other addresses, the installation it plays in): all of
+ * that is kept, except the invite, which joining has used up.
+ */
+export function mergeServer(list, { fingerprint, name, address }, now) {
+  const { invite: _used, ...known } = list.find((s) => s.fingerprint === fingerprint) || {};
+  return [{ ...known, fingerprint, name: String(name || 'Server').slice(0, 100), address, last: now }, ...list.filter((s) => s.fingerprint !== fingerprint)];
+}
+
 /** Remember a server joined (its name and the address that worked), latest first. */
 export function rememberServer({ fingerprint, name, address }) {
   if (!fingerprint || !address) return;
-  const rest = savedServers().filter((s) => s.fingerprint !== fingerprint);
-  writeServers([{ fingerprint, name: String(name || 'Server').slice(0, 100), address, last: Date.now() }, ...rest]);
+  writeServers(mergeServer(savedServers(), { fingerprint, name, address }, Date.now()));
+}
+
+/** A saved address as the URL to connect to (the launcher writes host:port, the game the URL). */
+export const wsUrl = (address) => (/^wss?:\/\//.test(address) ? address : `ws://${address}`);
+
+/**
+ * What to ask the launcher for when this game cannot join the server the page's query names
+ * (another game version or other mods): { fingerprint, address, invite }, or null when the query
+ * does not say which server it is.
+ */
+export function restartRequest(params) {
+  const inv = readInvite(params.get('invite'));
+  const fingerprint = params.get('fp') || inv?.fingerprint || null;
+  const address = (params.get('join') || '').replace(/^wss?:\/\//, '') || inv?.addresses[0] || null;
+  if (!fingerprint || !address) return null;
+  return { fingerprint, address, invite: inv ? params.get('invite') : null };
 }
 
 export function forgetServer(fingerprint) {
@@ -104,10 +129,10 @@ export function buildMultiplayer({ go }) {
     for (const s of servers) {
       const row = el('div', 'world-row');
       const info = el('div', 'world-text');
-      info.append(el('b', 'world-title', s.name), el('span', 'world-meta', `${s.address.replace(/^wss?:\/\//, '')} · joined ${new Date(s.last).toLocaleDateString()}`));
+      info.append(el('b', 'world-title', s.name), el('span', 'world-meta', `${s.address.replace(/^wss?:\/\//, '')} · ${s.last ? `joined ${new Date(s.last).toLocaleDateString()}` : 'not joined yet'}`));
       const actions = el('div', 'world-actions');
       const play = el('button', 'small primary', 'Join');
-      play.addEventListener('click', () => go(joinQuery({ url: s.address, fingerprint: s.fingerprint, name: nameBox.value || playerName() })));
+      play.addEventListener('click', () => go(joinQuery({ url: wsUrl(s.address), fingerprint: s.fingerprint, name: nameBox.value || playerName() })));
       const remove = el('button', 'small secondary', 'Remove');
       remove.addEventListener('click', () => { forgetServer(s.fingerprint); refresh(); });
       actions.append(play, remove);

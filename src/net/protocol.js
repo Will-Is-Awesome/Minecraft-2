@@ -10,7 +10,7 @@
 // server -> client
 //   welcome { server, you, name, seed, gen, spawn, time, weather, difficulty, players, viewDistance, pvp,
 //             ids, mods }                ids: the world's mod id table; mods: the server's mods
-//   refuse  { reason }                  plain words, shown to the player
+//   refuse  { reason, code? }           plain words, shown to the player; code 'version' or 'mods' when that differs
 //   edits   { cx, cz, list }            a chunk's edits, once when the client comes near it
 //   block   { x, y, z, id }             a block changed
 //   ents    { t, mobs, items, players } positions, 20 times a second

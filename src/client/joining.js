@@ -7,8 +7,8 @@ import { playerName } from './multiplayer.js';
 import { readInvite } from '../net/invite.js';
 import { setIdTable, loadMods } from '../modding.js';
 
-/** The connection once joinServer is done: { remote } when in, { error } (the reason) when not. */
-export const joined = { remote: null, error: null };
+/** The connection once joinServer is done: { remote } when in, { error, code } (the reason) when not. */
+export const joined = { remote: null, error: null, code: null };
 let listener = null;
 const early = [];
 /** fn(type, data) gets the engine's events: those that came before, then each one. */
@@ -39,5 +39,6 @@ export async function joinServer(params, mods) {
     });
   } catch (err) {
     joined.error = err.message;
+    joined.code = err.code || null; // 'version' or 'mods': the launcher can put that right
   }
 }

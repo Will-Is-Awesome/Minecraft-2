@@ -3,9 +3,9 @@ const { app, BrowserWindow, protocol, net, Menu, shell, ipcMain, utilityProcess 
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { parseLaunchArgs, readModsManifest } = require('./launch-args');
+const { parseLaunchArgs, readModsManifest, joinQueryFor } = require('./launch-args');
 const { readAchievements, writeAchievements } = require('./achievements-file');
-const { identityPath, readSmall, writeSmall } = require('./player-files');
+const { identityPath, serversPath, joinRequestText, readSmall, writeSmall } = require('./player-files');
 const { createHosting } = require('./hosting');
 
 const ROOT = path.join(__dirname, '..');
@@ -47,6 +47,8 @@ ipcMain.on('blockhaven:host-info', (event) => {
     gameVersion: launch.gameVersion || pkg.version,
     playerName: launch.playerName || 'Player',
     safeMode: launch.safeMode,
+    // A launcher that can start the game again in a server's setup (it gave --launcher-dir).
+    canAskLauncher: Boolean(launch.launcherDir),
     // Mod files are served from app://game/__mods/<id>/ (see the protocol handler below).
     mods: modsResult.mods.map((m) => ({ id: m.id, name: m.name, version: m.version, modApi: m.modApi, environment: m.environment, entrypoints: m.entrypoints, base: `app://game/__mods/${m.id}/` })),
     modErrors: modsResult.errors,
@@ -165,10 +167,18 @@ ipcMain.on('blockhaven:identity-write', (event, text) => {
   event.returnValue = writeSmall(identityPath(launch.launcherDir, app.getPath('userData')), text);
 });
 ipcMain.on('blockhaven:servers-read', (event) => {
-  event.returnValue = readSmall(path.join(app.getPath('userData'), 'servers.json'));
+  event.returnValue = readSmall(serversPath(launch.launcherDir, app.getPath('userData')));
 });
 ipcMain.on('blockhaven:servers-write', (event, text) => {
-  event.returnValue = writeSmall(path.join(app.getPath('userData'), 'servers.json'), text);
+  event.returnValue = writeSmall(serversPath(launch.launcherDir, app.getPath('userData')), text);
+});
+// This game cannot join a server (another game version, other mods): leave the launcher a note to
+// start the game again in that server's setup, and go. The launcher reads it as the game exits.
+ipcMain.on('blockhaven:join-request', (event, request) => {
+  const text = launch.launcherDir ? joinRequestText(request, Date.now()) : null;
+  const err = text ? writeSmall(path.join(launch.launcherDir, 'join-request.json'), text) : 'No launcher to ask';
+  event.returnValue = err;
+  if (!err) setImmediate(() => app.quit());
 });
 ipcMain.on('blockhaven:is-fullscreen', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
@@ -209,7 +219,8 @@ function createWindow() {
     autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(__dirname, 'preload.js') },
   });
-  win.loadURL('app://game/index.html');
+  // Started by the launcher's Servers page, the game opens joining that server.
+  win.loadURL(`app://game/index.html${joinQueryFor(launch)}`);
 
   // Remember fullscreen however it changes (the setting, F11 or the window manager).
   const fullscreenChanged = () => {

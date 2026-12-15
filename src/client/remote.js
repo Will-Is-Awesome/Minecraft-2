@@ -44,7 +44,7 @@ export class RemoteEngine {
    * host's own game. welcomed(welcome): awaited once the server let the player in, before the world
    * is made (the game loads its mods there, with the welcome's id table). sink(playerId,
    * type, data): the engine's events, as the Engine sends them. Resolves once the server welcomed
-   * the player and sent the chunk they stand in; throws Error(the server's reason) when refused.
+   * the player and sent the chunk they stand in; throws Error(the server's reason) when refused (its code is 'version' or 'mods' when that is why).
    */
   static async connect({
     url = null, conn = null, invite = null, identity, version, mods = [], name = 'Player', localToken = null,
@@ -73,7 +73,7 @@ export class RemoteEngine {
         if (i >= 0) {
           clearTimeout(timer);
           const m = queue.splice(i, 1)[0];
-          if (m.m === 'refuse') { reject(new Error(String(m.reason))); sc.close(); } else resolve(m);
+          if (m.m === 'refuse') { reject(Object.assign(new Error(String(m.reason)), { code: typeof m.code === 'string' ? m.code : null })); sc.close(); } else resolve(m);
         } else if (gone) { clearTimeout(timer); reject(new Error('The server closed the connection.')); }
       };
       wake = look;
