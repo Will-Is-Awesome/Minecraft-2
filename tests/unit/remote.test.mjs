@@ -166,3 +166,21 @@ test('a refused join throws the reason', async () => {
     }), /This server plays Blockhaven/);
   } finally { h.done(); }
 });
+
+test('a player\'s sneaking reaches the server with their movement', async () => {
+  const h = await server();
+  try {
+    const a = await joinRemote(h, 'Ada');
+    const body = a.players.get(LOCAL).body;
+    await settle();
+    const g = h.engine.modGame(a.you);
+    assert.equal(g.sneaking(), false);
+    a.act(LOCAL, { t: 'move', dt: 0.05, pos: body.pos, vel: [0, 0, 0], yaw: 0, pitch: 0, sneaking: true });
+    a.flush();
+    await until(() => g.sneaking() === true, 8000);
+    a.act(LOCAL, { t: 'move', dt: 0.05, pos: body.pos, vel: [0, 0, 0], yaw: 0, pitch: 0, sneaking: false });
+    a.flush();
+    await until(() => g.sneaking() === false, 8000);
+    a.close();
+  } finally { h.done(); }
+});

@@ -220,6 +220,7 @@ export class RemoteEngine {
     m.pos = [...a.pos];
     m.vel = [...(a.vel || [0, 0, 0])];
     m.yaw = a.yaw; m.pitch = a.pitch; m.fly = Boolean(a.fly);
+    m.sneaking = Boolean(a.sneaking); // for the server's mods (a player's stats)
     if (this.clock() - this.lastMove >= MOVE_EVERY) this.flush();
     return {};
   }

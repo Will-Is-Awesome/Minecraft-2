@@ -1105,7 +1105,7 @@ function frame(now) {
         down: active && sneaking(),
         sprint: active && sprinting(),
       });
-      engine.act(LOCAL, { t: 'move', dt, from, pos: player.pos, vel: player.vel, yaw: player.yaw, pitch: player.pitch, fly: player.fly, ...step });
+      engine.act(LOCAL, { t: 'move', dt, from, pos: player.pos, vel: player.vel, yaw: player.yaw, pitch: player.pitch, fly: player.fly, sneaking: sneaking(), ...step });
       if (player.onGround && !player.inWater) {
         stepDist += Math.hypot(player.pos[0] - from[0], player.pos[2] - from[2]);
         if (stepDist > 2.1) { stepDist = 0; audio.play('step', { mat: BLOCKS[player.groundBlock()].sound }); }

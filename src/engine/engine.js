@@ -162,6 +162,7 @@ export class Engine {
     if (typeof a.pitch === 'number') body.pitch = a.pitch;
     const flew = body.fly;
     if (typeof a.fly === 'boolean') body.fly = a.fly;
+    if (typeof a.sneaking === 'boolean') ps.sneaking = a.sneaking; // what a server's mods read
     const dt = Math.max(0, Math.min(0.25, +a.dt || 0));
     const prev = ps.lastPos;
     const across = Math.hypot(body.pos[0] - prev[0], body.pos[2] - prev[2]);
@@ -331,7 +332,7 @@ export class Engine {
       sound: (name, opts) => engine.send(playerId, EV.SOUND, { name, opts }),
       toast: (text) => engine.send(playerId, EV.TOAST, { text }),
       refresh: () => engine.send(playerId, EV.INVENTORY),
-      sneaking: () => (client.sneaking ? client.sneaking() : Boolean(ps().sneaking)), // a server's player: as their last right-click said
+      sneaking: () => (client.sneaking ? client.sneaking() : Boolean(ps().sneaking)), // a server's player: as their game last reported
       raycast: (reach) => {
         const body = ps().body;
         const h = raycast(engine.world, body.eye(), body.look(), Math.max(0, Math.min(64, reach)));
