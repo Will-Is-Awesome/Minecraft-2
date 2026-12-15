@@ -513,7 +513,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }, si
       damage(n, opts) {
         const cause = opts && typeof opts === 'object' ? opts.cause : undefined;
         if (cause === undefined) { gp().player.damage(Math.max(0, n)); return; }
-        if (!REDUCED.has(cause)) fail('player.damage', 'cause must be mob, fall, lava or cactus');
+        if (!REDUCED.has(cause) || cause === 'player') fail('player.damage', 'cause must be mob, fall, lava or cactus');
         gp().player.damage(Math.max(0, n), null, cause);
       },
       /** The selected hotbar stack: { id, count, slot } or null. */

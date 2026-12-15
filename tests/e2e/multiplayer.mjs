@@ -165,6 +165,35 @@ try {
   await closeC();
   close = prevClose;
 
+  // ---- PvP (a server setting, off by default): a click on another player's figure ----
+  for (const id of [idA, idB]) engine.act(id, { t: 'mode', mode: 'survival' });
+  const bNow = engine.players.get(idB).body.pos;
+  server.host.teleport(idA, [bNow[0], bNow[1], bNow[2] - 2.5]);
+  await until(A, ([id, at]) => {
+    const f = window.game.others?.figures.get(id);
+    return f && Math.hypot(f.pos[0] - at[0], f.pos[2] - at[2]) < 0.2 && Math.abs(window.game.player.pos[2] - (at[2] - 2.5)) < 0.3;
+  }, [idB, [...bNow]]);
+  await play(A);
+  await A.evaluate(() => { window.game.player.yaw = Math.PI; window.game.player.pitch = 0; }); // A faces B
+  const click = () => A.evaluate(() => {
+    const c = document.querySelector('canvas');
+    c.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
+    c.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true }));
+  });
+  const health = () => engine.players.get(idB).body.health;
+  const before = health();
+  engine.players.get(idB).body.invuln = 0;
+  await click();
+  await new Promise((r) => setTimeout(r, 800));
+  check('with PvP off, a click on another player does nothing', health() === before && await A.evaluate(() => window.game.remote.pvp === false), `${before} -> ${health()}`);
+  server.host.applySettings({ ...server.host.settings, pvp: true });
+  await until(A, () => window.game.remote.pvp === true);
+  engine.players.get(idB).body.invuln = 0;
+  await click();
+  const hurt = await (async () => { const end = Date.now() + 5000; while (Date.now() < end) { if (health() < before) return true; await new Promise((r) => setTimeout(r, 50)); } return false; })();
+  check('with PvP on, a click on another player hurts them', hurt, `${before} -> ${health()}; looking at ${JSON.stringify(await A.evaluate(() => window.game.lookHit()))}`);
+  server.host.applySettings({ ...server.host.settings, pvp: false });
+
   // ---- The server stops: both see it ----
   await server.stop('The server closed.');
   const closed = await Promise.all([A, B].map((p) => until(p, () => !document.getElementById('closed').hidden

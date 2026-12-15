@@ -116,7 +116,7 @@ export class Engine {
       case 'dig': return blocks.dig(this, ps, a.hit);
       case 'break': return blocks.playerBreak(this, ps, a.hit);
       case 'place': return blocks.useOn(this, ps, a.hit);
-      case 'attack': return blocks.attack(this, ps, a.mobId);
+      case 'attack': return a.playerId !== undefined ? blocks.attackPlayer(this, ps, a.playerId) : blocks.attack(this, ps, a.mobId);
       case 'use':
         ps.sneaking = Boolean(a.sneaking); // what a server's mods read as the player's sneaking
         return uses.use(this, ps, a.hit, ps.sneaking);
@@ -231,7 +231,7 @@ export class Engine {
     body.onDeath = () => {
       if (ps.screen) screens.close(this, ps);
       if (!this.rules.keepInventory) this.dropAll(ps);
-      this.send(ps.id, EV.DEATH, { cause: body.deathCause });
+      this.send(ps.id, EV.DEATH, body.deathCause === 'player' ? { cause: 'player', by: ps.hitBy } : { cause: body.deathCause });
     };
   }
 

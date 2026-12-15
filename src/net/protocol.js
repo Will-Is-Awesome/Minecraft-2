@@ -8,7 +8,7 @@
 //   bye     {}
 //   mod     { mod, name, data }         a mod's message (api.net), data JSON of at most 4096 characters
 // server -> client
-//   welcome { server, you, name, seed, gen, spawn, time, weather, difficulty, players, viewDistance,
+//   welcome { server, you, name, seed, gen, spawn, time, weather, difficulty, players, viewDistance, pvp,
 //             ids, mods }                ids: the world's mod id table; mods: the server's mods
 //   refuse  { reason }                  plain words, shown to the player
 //   edits   { cx, cz, list }            a chunk's edits, once when the client comes near it
@@ -18,7 +18,7 @@
 //   pos     { pos, vel, n }             the server moved this player (n: this placement's number; the game's
 //                                       moves carry it as `at`, and moves naming an older one are dropped)
 //   ev      { type, data }              an engine event for this player
-//   world   { time, weather, difficulty, viewDistance }
+//   world   { time, weather, difficulty, viewDistance, pvp }
 //   joined  { id, name, admin } / left { id, name, why }
 //   player  { id, name, admin }         a player's name or admin mark changed
 //   chat    { from, text }              from null: a server message

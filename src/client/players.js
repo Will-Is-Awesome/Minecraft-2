@@ -1,7 +1,7 @@
 // Other players on a server (multiplayer step 2): their figures glide to where the server says they
 // are, their footsteps are heard where they walk, and their names float over their heads (a label
 // placed every frame, hidden behind blocks by a ray cast twice a second).
-import { raycast } from '../physics.js';
+import { raycast, rayBox } from '../physics.js';
 import { B, BLOCKS, SOLID } from '../blocks.js';
 
 const GLIDE = 0.1;        // seconds to reach where the server last said
@@ -9,6 +9,7 @@ const STEP_EVERY = 2.1;   // blocks walked between footsteps (as the player's ow
 const HEAR_STEPS = 16;    // footsteps are heard this near
 const LABEL_RANGE = 48;   // names show this near
 const OCCLUDE_EVERY = 0.5;
+const FIGURE_HALF = 0.3, FIGURE_HEIGHT = 1.8;
 
 /** A player's colour from their name: [r, g, b], 0..1, the same on every game. */
 export function colorOf(name) {
@@ -104,6 +105,20 @@ export class OtherPlayers {
         f.hidden = Boolean(h && BLOCKS[h.id].opaque && h.id !== B.AIR);
       }
     }
+  }
+
+  /**
+   * The living figure a look from `eye` along `dir` lands on within maxDist: { id, t } (t: how far),
+   * or null. A figure is 0.6 wide and 1.8 tall, as the player's own body.
+   */
+  hitTest(eye, dir, maxDist) {
+    let best = null;
+    for (const f of this.figures.values()) {
+      if (f.dead) continue;
+      const t = rayBox(eye, dir, [f.pos[0] - FIGURE_HALF, f.pos[1], f.pos[2] - FIGURE_HALF], [f.pos[0] + FIGURE_HALF, f.pos[1] + FIGURE_HEIGHT, f.pos[2] + FIGURE_HALF]);
+      if (t !== null && t <= maxDist && (!best || t < best.t)) best = { id: f.id, t };
+    }
+    return best;
   }
 
   /** Put each name over its figure's head on the screen. */

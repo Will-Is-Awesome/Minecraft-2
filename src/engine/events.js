@@ -9,7 +9,7 @@ export const EV = Object.freeze({
   SCREEN: 'screen',           // { kind, pos } | { kind: null }: a screen the engine opened or closed
   HURT: 'hurt',               // { knock? }: knock, the push of a hit ([x, y, z], times 6 as Player.damage applies it)
   ARMOR_BROKE: 'armorBroke',  // { stacks }
-  DEATH: 'death',             // { cause }
+  DEATH: 'death',             // { cause, by? }: by, the name of the player whose hit it was (cause 'player')
   RESPAWN: 'respawn',         // {}
   LAND: 'land',               // { fall }
 });

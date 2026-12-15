@@ -414,7 +414,7 @@ function onDeath(cause) {
   if (ui.screen) ui.closeScreen();
   state = 'dead';
   document.exitPointerLock();
-  $('death-title').textContent = cause === 'lava' ? 'You burned' : 'You fell';
+  $('death-title').textContent = cause === 'lava' ? 'You burned' : cause === 'player' ? 'You were struck down' : 'You fell';
   $('death').hidden = false;
 }
 player.onLand = (fall) => {
@@ -861,6 +861,11 @@ function lookHit() {
   const eye = player.eye(), dir = player.look();
   const blockHit = raycast(world, eye, dir, REACH);
   const mobHit = entities.hitTest(eye, dir, REACH - 1.5);
+  // Another player's figure counts only where the server lets players hit each other; elsewhere a
+  // look goes through it to the block behind, so building beside a friend is never in the way.
+  const figHit = others && remote.pvp ? others.hitTest(eye, dir, REACH - 1.5) : null;
+  const near = Math.min(blockHit ? blockHit.t : Infinity, mobHit ? mobHit.t : Infinity);
+  if (figHit && figHit.t < near) return { playerId: figHit.id };
   if (mobHit && (!blockHit || mobHit.t < blockHit.t)) return { mob: mobHit.mob };
   return blockHit ? { block: blockHit } : null;
 }
@@ -868,8 +873,8 @@ function lookHit() {
 function tryAttack() {
   const h = lookHit();
   audio.play('swing');
-  if (!h || !h.mob || mouse.attackCd > 0) return;
-  if (engine.act(LOCAL, { t: 'attack', mobId: h.mob.id })) mouse.attackCd = 0.45;
+  if (!h || !(h.mob || h.playerId) || mouse.attackCd > 0) return;
+  if (engine.act(LOCAL, h.playerId ? { t: 'attack', playerId: h.playerId } : { t: 'attack', mobId: h.mob.id })) mouse.attackCd = 0.45;
 }
 
 const mining = newMining();

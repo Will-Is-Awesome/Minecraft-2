@@ -149,6 +149,30 @@ export function attack(engine, ps, mobId) {
   return true;
 }
 
+/**
+ * Hit another player with the held item, where the server's PvP rule is on. Both must be alive, the
+ * other in Survival and within reach. Armor takes its share, as of a creature's hit. Returns whether
+ * the hit landed.
+ */
+export function attackPlayer(engine, ps, playerId) {
+  if (!engine.rules.pvp || ps.body.dead || typeof playerId !== 'string' || playerId === ps.id) return false;
+  const other = engine.players.get(playerId);
+  if (!other || other.body.dead || !other.body.survival) return false;
+  const now = engine.clock();
+  if (now - (ps.attackAt ?? -Infinity) < ATTACK_COOLDOWN * 0.8) return false;
+  const e = ps.body.eye(), o = other.body.pos;
+  if (Math.hypot(o[0] - e[0], o[1] + 0.9 - e[1], o[2] - e[2]) > REACH + 1.5) return false;
+  ps.attackAt = now;
+  const t = heldTool(ps);
+  const dx = o[0] - ps.body.pos[0], dz = o[2] - ps.body.pos[2], l = Math.hypot(dx, dz) || 1;
+  other.hitBy = ps.name;
+  other.body.damage(t ? t.dmg : 1, [dx / l, 0, dz / l], 'player');
+  engine.broadcast(EV.SOUND, { name: 'hit', opts: { pos: [...o] } });
+  ps.body.exhaustion += 0.1;
+  if (t) useTool(engine, ps);
+  return true;
+}
+
 /** Bodies a placed block must not overlap: every player's and every creature's. */
 function blocked(engine, q, boxes) {
   for (const p of engine.players.values()) if (!p.body.dead && p.body.overlapsBlock(...q, boxes)) return true;

@@ -104,6 +104,7 @@ export class RemoteEngine {
     this.seed = welcome.seed;
     this.spawn = welcome.spawn;
     this.viewDistance = welcome.viewDistance;
+    this.pvp = welcome.pvp === true; // whether players can hit each other here (a server setting)
     this.time = welcome.time;
     this.difficulty = welcome.difficulty;
     this.world = new World(welcome.seed, {}, welcome.gen);
@@ -318,6 +319,7 @@ export class RemoteEngine {
         this.difficulty = m.difficulty;
         if (m.weather?.type) this.weather.type = m.weather.type;
         if (Number.isInteger(m.viewDistance)) this.viewDistance = m.viewDistance;
+        if (typeof m.pvp === 'boolean') this.pvp = m.pvp;
         break;
       case 'joined': this.roster.set(m.id, { id: m.id, name: m.name, admin: m.admin }); break;
       case 'left': this.roster.delete(m.id); this.others.delete(m.id); break;

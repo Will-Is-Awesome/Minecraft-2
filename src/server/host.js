@@ -247,7 +247,7 @@ export class Host {
     session.conn.send({
       m: 'welcome', server: this.info.name, you: who.id, name: rec.name, seed: e.seed, gen: e.world.settings, spawn: e.spawn,
       time: e.time, weather: e.weather.serialize(), difficulty: e.difficulty, players: this.online(),
-      viewDistance: this.viewDistance, pos: [...ps.body.pos], yaw: ps.body.yaw, pitch: ps.body.pitch,
+      viewDistance: this.viewDistance, pvp: e.rules.pvp, pos: [...ps.body.pos], yaw: ps.body.yaw, pitch: ps.body.pitch,
       ids: e.ids, mods: this.info.mods,
     });
     this.sendSelf(session, ps, true);
@@ -361,7 +361,7 @@ export class Host {
   /** Time, weather and difficulty to everyone now (they go out every second anyway). */
   sendWorld() {
     const e = this.engine;
-    const w = { m: 'world', time: e.time, weather: e.weather.serialize(), difficulty: e.difficulty, viewDistance: this.viewDistance };
+    const w = { m: 'world', time: e.time, weather: e.weather.serialize(), difficulty: e.difficulty, viewDistance: this.viewDistance, pvp: e.rules.pvp };
     for (const s of this.sessions.values()) s.conn.send(w);
   }
 
@@ -459,7 +459,7 @@ export class Host {
     const s = this.sessions.get(id);
     if (!s) return;
     if (type === EV.INVENTORY) return; // their state goes out as `self`
-    if (type === EV.DEATH) this.say(`${s.name} ${DEATH_WORDS[data?.cause] || 'died'}`);
+    if (type === EV.DEATH) this.say(`${s.name} ${data?.cause === 'player' && data.by ? `was struck down by ${data.by}` : DEATH_WORDS[data?.cause] || 'died'}`);
     if (type === EV.ACHIEVEMENT) this.say(`${s.name} earned ${achievementById(data?.id)?.name || data?.id}`);
     const at = type === EV.PARTICLES ? [data.x + 0.5, data.y + 0.5, data.z + 0.5] : type === EV.SOUND ? data.opts?.pos : null;
     if (at) {

@@ -219,3 +219,21 @@ test('a view distance the server changes while playing reaches the game', async 
     await until(() => a.viewDistance === 4);
   } finally { h.done(); }
 });
+
+test('the game knows whether the server lets players hit each other, and hears when that changes', async () => {
+  const h = await server();
+  try {
+    const a = await joinRemote(h, 'Ada');
+    assert.equal(a.pvp, false);
+    h.host.applySettings({ ...h.host.settings, pvp: true });
+    await until(() => a.pvp === true);
+    const b = await joinRemote(h, 'Bo');
+    assert.equal(b.pvp, true, 'told on joining');
+    // A hit goes to the server as an attack on that player.
+    const pa = h.engine.players.get(a.you), pb = h.engine.players.get(b.you);
+    pb.body.pos = [pa.body.pos[0] + 1.5, pa.body.pos[1], pa.body.pos[2]];
+    pb.body.invuln = 0;
+    assert.equal(a.act(LOCAL, { t: 'attack', playerId: b.you }), true);
+    await until(() => pb.body.health === 19);
+  } finally { h.done(); }
+});
