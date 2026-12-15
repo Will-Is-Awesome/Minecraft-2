@@ -99,8 +99,14 @@ of the same name in Blockhaven-Mods and Blockhaven-Modpacks: all 16 mods are 3.0
 (what a mod does for a player is done for that player; machines and waystones are the world's; the
 minimap is a client mod), and the pack is 3.0.0. Neither is published: they go out with the 2.6
 release (step 6). `tests/e2e/mods2online.mjs` plays the pack with three players on a server. Modding-Support's docs, examples and `bhmod` for 2.0 are on its branch of the same name
-(`docs/moving-to-2.0.md` is the authors' guide). The launcher passing `--launcher-dir` (one identity
-key per launcher) and the Server app come in step 5. New content moves to 2.7.
+(`docs/moving-to-2.0.md` is the authors' guide). Step 5 is three pieces. 5A (built on the branch, plan
+`docs/superpowers/plans/2026-12-15-multiplayer-5a-server-control.md`): the server keeps its settings
+in `server.json` (`src/server/settings.js`), the world has rules a server sets (PvP, keep inventory,
+mob spawning, day and weather cycles, spawn protection), the server process answers a control
+channel (`control` in `src/server/main.mjs`: status, command, settings, save, invite) and
+`src/server/worldtool.mjs` brings worlds in and out. 5B is the Server app
+(Blockhaven-Multiplayer-Server) and 5C the launcher's Servers section and `--launcher-dir` (one
+identity key per launcher). New content moves to 2.7.
 Known after step 2: the server makes new chunks on its main thread, so when many players explore new
 ground at once about 1 tick in 20 takes ~50 ms (`tests/perf/server-load.mjs`); moving generation off
 that thread is open. The server trusts players' movement more than a public server should (height,
@@ -187,6 +193,11 @@ Launcher 0.7.0:
   multiplayer hands its single list to its maker (the first to use it) and it is theirs from then on.
   Machines and waystones are everyone's; a harvester's achievement goes to who placed it. Sleeping
   and the daybreak rune change the time for everyone.
+- Server rules (multiplayer step 5A, 2026-12-15, rulings to be confirmed by the owner): on a server a
+  death drops what the player carried and wore where they died, unless the server keeps inventories
+  (single-player still keeps them, as always); the drops vanish after 5 minutes like any dropped
+  item. PvP is off unless the server turns it on. Spawn protection lets only the host and admins
+  build near the spawn; chests, doors and mods' machines still work there.
 - The server numbers each time it puts a player somewhere (`pos.n`); the game's moves name the last
   one it heard of (`move.at`) and older ones are dropped, so a teleport is never undone by movement
   on its way. Both ends must have this (the same game version is required to join anyway).
