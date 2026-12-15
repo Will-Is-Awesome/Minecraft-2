@@ -185,6 +185,82 @@ export async function start({
   };
 }
 
+const MAX_COMMAND = 300;
+
+/** What the Server app shows of a running server (nothing secret: no keys, no invite secrets). */
+function statusOf(server) {
+  const host = server.host, e = host.engine;
+  const now = host.clock();
+  const open = (i) => !i.used && !(i.expires && now > i.expires);
+  return {
+    name: host.info.name, version: host.info.version, port: server.port, fingerprint: host.fingerprint, ways: host.ways || null,
+    settings: host.settings, mods: host.info.mods || [], failedMods: host.info.failedMods || [],
+    world: { difficulty: e.difficulty, time: e.time, weather: e.weather.type, seed: e.seed },
+    online: host.online().map((p) => ({ ...p, mode: e.players.get(p.id)?.mode || 'survival' })),
+    players: Object.entries(host.server.players).map(([id, p]) => ({
+      id, name: p.name, admin: host.isAdmin(id), first: p.first ?? null, last: p.last ?? null, online: host.sessions.has(id),
+    })),
+    invites: [...host.server.invites].sort((a, b) => Number(open(b)) - Number(open(a)))
+      .map((i) => ({ name: i.name ?? null, expires: i.expires ?? null, used: i.used ?? null })),
+    saved: host.savedAt,
+  };
+}
+
+/**
+ * One message from whoever runs the server (the Server app, or the game for Invite friends), with
+ * `tell` for the answer. Every answer carries the `id` of what was asked, when it had one.
+ *   { type: 'status' }             -> { type: 'status', ...statusOf }
+ *   { type: 'command', text }      -> { type: 'command', lines }   (run as the server, an admin)
+ *   { type: 'settings', settings } -> { type: 'settings', settings, changed, restart }  (those named
+ *                                     change, cleaned; applied and written to server.json)
+ *   { type: 'save' }               -> { type: 'saved', at }
+ *   { type: 'invite', name, days } -> { type: 'invite', text }
+ *   { type: 'localToken' }         -> { type: 'localToken', token }
+ * Anything else is ignored; a known type with wrong fields, or one that fails, answers
+ * { type: 'error', error }. It never throws.
+ */
+export function control(server, msg, tell) {
+  if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
+  const id = typeof msg.id === 'string' || typeof msg.id === 'number' ? { id: msg.id } : {};
+  const answer = (m) => { try { tell({ type: m.type, ...id, ...m }); } catch { /* whoever asked went away */ } };
+  const host = server.host;
+  try {
+    switch (msg.type) {
+      case 'status': answer({ type: 'status', ...statusOf(server) }); break;
+      case 'command': {
+        if (typeof msg.text !== 'string' || !msg.text.trim() || msg.text.length > MAX_COMMAND) { answer({ type: 'error', error: 'A command is a line of text.' }); break; }
+        host.log(`> ${msg.text.trim()}`);
+        answer({ type: 'command', lines: host.command(msg.text.trim()) });
+        break;
+      }
+      case 'settings': {
+        if (!msg.settings || typeof msg.settings !== 'object' || Array.isArray(msg.settings)) { answer({ type: 'error', error: 'Settings are an object.' }); break; }
+        const r = host.applySettings({ ...host.settings, ...msg.settings });
+        host.saveServerFile();
+        answer({ type: 'settings', settings: host.settings, ...r });
+        break;
+      }
+      case 'save':
+        try { host.save(); } catch (err) { answer({ type: 'error', error: `Saving failed: ${err.message}` }); break; }
+        answer({ type: 'saved', at: host.savedAt });
+        break;
+      case 'invite':
+        answer({ type: 'invite', text: host.makeInvite({ name: typeof msg.name === 'string' ? msg.name : null, days: typeof msg.days === 'number' ? msg.days : null }) });
+        host.playersChanged();
+        break;
+      case 'localToken': answer({ type: 'localToken', token: host.localToken() }); break;
+      default: break;
+    }
+  } catch (err) {
+    answer({ type: 'error', error: String(err?.message || err) });
+  }
+}
+
+/** Tell whoever runs the server ({ type: 'players' }) each time its people or invites change; they then ask for the status. */
+export function watch(server, tell) {
+  server.host.onPlayers = () => tell({ type: 'players' });
+}
+
 function parseArgs(argv) {
   const o = {};
   for (let i = 0; i < argv.length; i++) {
@@ -237,15 +313,15 @@ async function main() {
   if (parent) {
     parent.on('message', (e) => {
       const msg = e.data || {};
-      if (msg.type === 'stop') shutdown(0, msg.reason);
-      else if (msg.type === 'invite' && server) tell({ type: 'invite', text: server.host.makeInvite({ name: msg.name, days: msg.days }) });
-      else if (msg.type === 'localToken' && server) tell({ type: 'localToken', token: server.host.localToken() });
+      if (msg.type === 'stop') shutdown(0, typeof msg.reason === 'string' ? msg.reason : undefined);
+      else if (server) control(server, msg, tell);
     });
   }
   const args = parseArgs(process.argv.slice(2));
   // As a program the server opens the router's port and announces itself on the wifi, unless its
   // settings or the command line say not to.
   server = await start({ program: true, ...args, onLog, onWays: (w) => tell({ type: 'ways', ways: w }) });
+  watch(server, tell);
   tell({ type: 'ready', port: server.port, fingerprint: server.host.fingerprint, ways: server.host.ways });
 }
 

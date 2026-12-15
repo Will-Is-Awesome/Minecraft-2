@@ -3,6 +3,7 @@
 // without case, and may have spaces: the longest name the words start with wins.
 import { cleanName } from './host.js';
 import { HOST } from '../save/format3.js';
+import { DIFFICULTIES } from '../engine/engine.js';
 
 export const HELP = [
   'Commands for admins:',
@@ -11,7 +12,12 @@ export const HELP = [
   '/time day|night|<0-1>: set the time of day',
   '/weather clear|rain|storm: set the weather',
   '/kick <name>: remove a player until they join again',
-  '/admin <name>: make a player an admin',
+  '/admin <name>: make a player an admin. /unadmin <name>: take that away',
+  '/remove <name>: take a player off the server (they need a new invite)',
+  '/invites: the invites still waiting. /revoke <name>|all: drop them',
+  '/list: who is playing',
+  '/say <text>: tell everyone',
+  '/difficulty peaceful|easy|normal|hard',
   '/rename <name> <new name>: give a player a new name',
   '/save: save the world now',
   '/help: this list',
@@ -53,6 +59,16 @@ export function runCommand(host, by, text) {
     if (hit) return [sessionOf(hit[0]), hit[1]];
     return `Nobody called ${r.split(' ')[0] || '(no name)'} is playing.`;
   };
+  // Someone who has played here, playing now or not: [id, record, after] or an answer.
+  const known = (r) => {
+    const recs = Object.entries(host.server.players);
+    const hit = nameAt(r, recs.map(([, rec]) => rec.name));
+    if (!hit) return `Nobody called ${r.split(' ')[0] || '(no name)'} has played here.`;
+    const [id, rec] = recs.find(([, x]) => x.name === hit[0]);
+    return [id, rec, hit[1]];
+  };
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const waiting = () => host.server.invites.filter((i) => !i.used && !(i.expires && host.clock() > i.expires));
   const e = host.engine;
   switch (verb) {
     case 'help': return HELP;
@@ -110,15 +126,71 @@ export function runCommand(host, by, text) {
       return [];
     }
     case 'admin': {
-      const p = player(rest);
+      const p = known(rest);
       if (typeof p === 'string') return [p];
-      const [s] = p;
-      const rec = host.server.players[s.id];
-      if (rec.admin) return [`${s.name} is an admin already.`];
+      const [id, rec] = p;
+      if (host.isAdmin(id)) return [`${rec.name} is an admin already.`];
       rec.admin = true;
-      host.playerChanged(s.id);
-      host.say(`${s.name} is now an admin.`);
+      host.playerChanged(id);
+      host.say(`${rec.name} is now an admin.`);
       return [];
+    }
+    case 'unadmin': {
+      const p = known(rest);
+      if (typeof p === 'string') return [p];
+      const [id, rec] = p;
+      if (id === HOST) return ['The host is always an admin.'];
+      if (!rec.admin) return [`${rec.name} is not an admin.`];
+      rec.admin = false;
+      host.playerChanged(id);
+      return [`${rec.name} is no longer an admin.`];
+    }
+    case 'remove': {
+      const p = known(rest);
+      if (typeof p === 'string') return [p];
+      const [id, rec] = p;
+      if (id === HOST) return ['You can\'t remove the host.'];
+      if (id === by.id) return ['You can\'t remove yourself.'];
+      const s = host.sessions.get(id);
+      if (s) host.kick(s, by.name);
+      // Their key is forgotten, so the name is free; what they carried stays in the world's files.
+      delete host.server.players[id];
+      host.playersChanged();
+      return [`${rec.name} was taken off the server. They need a new invite to come back.`];
+    }
+    case 'invites': {
+      const list = waiting();
+      if (!list.length) return ['No invites are waiting.'];
+      const days = (i) => (i.expires ? `${plural(Math.max(1, Math.ceil((i.expires - host.clock()) / 86400000)), 'day')} left` : 'no end');
+      return ['Invites waiting:', ...list.map((i) => `${i.name || '(any name)'}: ${days(i)}`)];
+    }
+    case 'revoke': {
+      if (!rest) return ['Say whose invite, e.g. /revoke Sam, or /revoke all.'];
+      const all = rest.toLowerCase() === 'all';
+      const drop = new Set(waiting().filter((i) => all || (i.name || '').toLowerCase() === rest.toLowerCase()));
+      if (!drop.size) return [all ? 'No invites are waiting.' : `No invite is waiting for ${rest}.`];
+      const name = [...drop][0].name;
+      host.server.invites = host.server.invites.filter((i) => !drop.has(i));
+      host.playersChanged();
+      return [`Dropped ${plural(drop.size, 'invite')}${all ? '' : ` for ${name}`}.`];
+    }
+    case 'list': {
+      const on = host.online();
+      const max = host.settings.maxPlayers;
+      return [on.length ? `${on.length} of ${max} playing: ${on.map((p) => (p.admin ? `${p.name} (admin)` : p.name)).join(', ')}` : `0 of ${max} playing.`];
+    }
+    case 'say':
+      if (!rest) return ['Say what to tell everyone, e.g. /say Back soon.'];
+      host.say(rest);
+      return [];
+    case 'difficulty': {
+      const level = rest.toLowerCase();
+      if (!Object.hasOwn(DIFFICULTIES, level)) return ['Say peaceful, easy, normal or hard, e.g. /difficulty easy.'];
+      e.difficulty = level;
+      // A difficulty the settings name follows, so starting the server again does not put the old one back.
+      if (host.settings.difficulty) host.settings = { ...host.settings, difficulty: level };
+      host.sendWorld();
+      return [`The difficulty is now ${level}.`];
     }
     case 'rename': {
       const known = Object.values(host.server.players).map((r) => r.name);

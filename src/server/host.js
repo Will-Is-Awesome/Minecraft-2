@@ -108,6 +108,8 @@ export class Host {
     this.localTokens = new Set();
     this.ticks = 0;
     this.stopping = false;
+    this.savedAt = 0;          // when the world was last written (ms)
+    this.onPlayers = null;     // called when who is on the server, or what is known of them, changed
     engine.sink = (id, type, data) => this.event(id, type, data);
     engine.mayBuild = (ps, x, y, z) => this.mayBuild(ps, x, y, z);
     engine.world.onSet = (x, y, z, id) => this.blockSet(x, y, z, id);
@@ -122,7 +124,7 @@ export class Host {
 
   /** The players playing now: [{ id, name, admin }]. */
   online() {
-    return [...this.sessions.values()].map((s) => ({ id: s.id, name: s.name, admin: Boolean(this.server.players[s.id]?.admin) }));
+    return [...this.sessions.values()].map((s) => ({ id: s.id, name: s.name, admin: this.isAdmin(s.id) }));
   }
 
   /** server.json as it should be written. */
@@ -256,6 +258,7 @@ export class Host {
     session.handle = (m) => this.message(session, m);
     session.conn.onClose(() => this.leave(session, 'left'));
     this.say(`${rec.name} joined`);
+    this.playersChanged();
     if (this.settings.welcome) this.tell(session, this.settings.welcome);
     emitServer('playerJoined', { player: ps });
   }
@@ -282,6 +285,7 @@ export class Host {
       this.say(why === 'kicked' ? `${session.name} was removed${session.kickedBy ? ` by ${session.kickedBy}` : ''}` : `${session.name} left`);
     } else this.log(`${session.name} left`);
     if (close) session.conn.close();
+    this.playersChanged();
   }
 
   // ---------- Messages ----------
@@ -350,8 +354,12 @@ export class Host {
   /** A server message to one player. */
   tell(session, text) { session.conn.send({ m: 'chat', from: null, text }); }
 
+  /** Tell whoever runs the server (the Server app) that its people or invites changed. */
+  playersChanged() { if (this.onPlayers) { try { this.onPlayers(); } catch { /* the app went away */ } } }
+
   /** A player's name or admin mark changed: everyone playing hears it. */
   playerChanged(id) {
+    this.playersChanged();
     const rec = this.server.players[id];
     if (!rec) return;
     const msg = { m: 'player', id, name: rec.name, admin: this.isAdmin(id) };
@@ -626,8 +634,12 @@ export class Host {
   save() {
     if (!this.folder) return;
     this.engine.saveParts((parts) => writeFolder(this.folder, parts));
-    writeServerFile(this.folder, this.serverFile());
+    this.saveServerFile();
+    this.savedAt = this.clock();
   }
+
+  /** Write server.json alone (settings, players and invites changed, not the world). */
+  saveServerFile() { if (this.folder) writeServerFile(this.folder, this.serverFile()); }
 
   /** Tell everyone the server is closing, save, and close every connection. */
   async stop(reason = 'The server closed.') {

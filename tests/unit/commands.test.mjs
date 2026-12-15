@@ -125,3 +125,73 @@ test('an admin cannot remove the host', async () => {
   await ticks(h, 3);
   assert.ok(h.engine.players.has(host.you), 'the host is still playing');
 });
+
+// ---------- More commands (step 5): the Server app's console runs these as the server ----------
+test('/list says who is playing', async () => {
+  const { h } = await three();
+  assert.deepEqual(h.host.command('list'), ['3 of 10 playing: Hana (admin), Ada, Bo']);
+});
+
+test('/unadmin takes the admin mark away, also from someone who is away, never from the host', async () => {
+  const { h, a, b } = await three();
+  h.host.command('/admin Ada');
+  assert.equal(h.host.server.players[a.you].admin, true);
+  a.sc.send({ m: 'bye' });
+  await until(() => !h.host.sessions.has(a.you));
+  assert.deepEqual(h.host.command('/unadmin ada'), ['Ada is no longer an admin.']);
+  assert.equal(h.host.server.players[a.you].admin, false);
+  assert.deepEqual(h.host.command('/unadmin Ada'), ['Ada is not an admin.']);
+  assert.deepEqual(h.host.command('/unadmin Hana'), ['The host is always an admin.']);
+  assert.deepEqual(h.host.command('/unadmin Zed'), ['Nobody called Zed has played here.']);
+  // /admin works for someone who is away too.
+  assert.deepEqual(h.host.command('/admin Ada'), []);
+  assert.equal(h.host.server.players[a.you].admin, true);
+  assert.ok(b.you);
+});
+
+test('/remove takes a player off the server: they need a new invite, and their name is free', async () => {
+  const { h, a, b } = await three();
+  assert.deepEqual(h.host.command('/remove Bo'), ['Bo was taken off the server. They need a new invite to come back.']);
+  await until(() => !h.host.sessions.has(b.you));
+  await until(() => b.of('closing').length === 1);
+  assert.equal(h.host.server.players[b.you], undefined);
+  const back = await join(h, 'Bo', { identity: b.identity, invite: false });
+  assert.match(back.last('refuse').reason, /need an invite/);
+  const other = await join(h, 'Bo');
+  assert.ok(other.you, 'the name is free for another player');
+  assert.deepEqual(h.host.command('/remove Hana'), ['You can\'t remove the host.']);
+  assert.deepEqual(h.host.command('/remove Zed'), ['Nobody called Zed has played here.']);
+  assert.ok(a.you);
+});
+
+test('/invites lists the invites still waiting and /revoke drops them', async () => {
+  let now = 1e12;
+  const h = await setup({ clock: () => now });
+  assert.deepEqual(h.host.command('/invites'), ['No invites are waiting.']);
+  h.host.makeInvite({ name: 'Sam', days: 3 });
+  h.host.makeInvite({ days: 1 });
+  h.host.makeInvite({ name: 'Old', days: 1 });
+  now += 1.5 * 24 * 3600 * 1000; // the one-day invites have run out
+  assert.deepEqual(h.host.command('/invites'), ['Invites waiting:', 'Sam: 2 days left']);
+  h.host.makeInvite({ days: 1 });
+  assert.deepEqual(h.host.command('/invites'), ['Invites waiting:', 'Sam: 2 days left', '(any name): 1 day left']);
+  assert.deepEqual(h.host.command('/revoke sam'), ['Dropped 1 invite for Sam.']);
+  assert.deepEqual(h.host.command('/revoke Sam'), ['No invite is waiting for Sam.']);
+  assert.deepEqual(h.host.command('/revoke'), ['Say whose invite, e.g. /revoke Sam, or /revoke all.']);
+  assert.deepEqual(h.host.command('/revoke all'), ['Dropped 1 invite.']);
+  assert.deepEqual(h.host.command('/invites'), ['No invites are waiting.']);
+});
+
+test('/say tells everyone, and /difficulty changes it for the world', async () => {
+  const { h, a } = await three();
+  assert.deepEqual(h.host.command('/say Back in five minutes'), []);
+  await wait(a, /^Back in five minutes$/);
+  assert.deepEqual(h.host.command('/say'), ['Say what to tell everyone, e.g. /say Back soon.']);
+  assert.deepEqual(h.host.command('/difficulty hard'), ['The difficulty is now hard.']);
+  assert.equal(h.engine.difficulty, 'hard');
+  assert.deepEqual(h.host.command('/difficulty brutal'), ['Say peaceful, easy, normal or hard, e.g. /difficulty easy.']);
+  // A difficulty the settings name follows the command, so a restart does not put the old one back.
+  h.host.applySettings({ ...h.host.settings, difficulty: 'easy' });
+  h.host.command('/difficulty normal');
+  assert.equal(h.host.settings.difficulty, 'normal');
+});
