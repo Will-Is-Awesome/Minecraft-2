@@ -24,7 +24,8 @@ npm start                     # the game in Electron
   sounds rendered offline).
 - Multiplayer: `tests/e2e/multiplayer.mjs` (three games in one browser on a server in the test
   process) and, by hand, `xvfb-run -a node tests/e2e/invite-friends.electron.mjs` (the desktop app's
-  Invite friends; `run.mjs` skips `*.electron.mjs`). Run a server by hand:
+  Invite friends; `run.mjs` skips `*.electron.mjs`) and `xvfb-run -a node tests/e2e/join-from-launcher.electron.mjs`
+  (started by the launcher into a server that refuses it). Run a server by hand:
   `node src/server/main.mjs --world <folder> [--port 47474] [--flat] [--no-upnp] [--no-announce]`.
   Bring a world in or out: `node src/server/worldtool.mjs import|export --from <..> --to <new folder>
   [--player <name>]` (prints one line of JSON).
@@ -63,7 +64,8 @@ npm start                     # the game in Electron
   `src/server/` (Node only): `main.mjs` (the server process), `host.js` (players, what each is sent,
   invites, `server.json`), `settings.js` (a server's settings, cleaned and kept in `server.json`;
   every default is how Invite friends behaves), `commands.js` (admin commands), `folder.js` (world
-  folders), `ways.js` (addresses, UPnP, wifi announcements), `worldtool.mjs`. `control` in `main.mjs`
+  folders), `ways.js` (addresses, UPnP, wifi announcements), `worldtool.mjs`, `about.js` (the same
+  port answers `GET /about`, signed, and `GET /mods/<id>` for the launcher). `control` in `main.mjs`
   is what the Server app sends a running server (status, command, settings, save, invite); a new
   setting needs a default in `settings.js`, a line in `Host.applySettings` and a control test. `src/client/`: `remote.js` (`RemoteEngine`, the engine's
   surface over a connection), `players.js`, `chat.js`, `multiplayer.js` (the title's Multiplayer

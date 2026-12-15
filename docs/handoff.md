@@ -25,7 +25,7 @@ All under `github.com/Will-Is-Awesome`.
 | `Minecraft-2-Modding-Support` | `bhmod` CLI, schemas, templates, examples, public mod docs. | Docs are read from `main` |
 | `Blockhaven-Mods` | The 16 Haven Unbound mods and their catalog (`repository/`). | `repository/` changes on `main` |
 | `Blockhaven-Modpacks` | The Haven Unbound pack and its catalog. | `repository/` changes on `main` |
-| `Blockhaven-Multiplayer-Server` | Empty so far (README only). | - |
+| `Blockhaven-Multiplayer-Server` | The Server app (on its branch `claude/project-thread-0kpgr7`; `main` is still the README). | `version` in `package.json` changes on `main` (the first merge releases 0.1.0) |
 
 How they connect:
 
@@ -104,9 +104,17 @@ release (step 6). `tests/e2e/mods2online.mjs` plays the pack with three players 
 in `server.json` (`src/server/settings.js`), the world has rules a server sets (PvP, keep inventory,
 mob spawning, day and weather cycles, spawn protection), the server process answers a control
 channel (`control` in `src/server/main.mjs`: status, command, settings, save, invite) and
-`src/server/worldtool.mjs` brings worlds in and out. 5B is the Server app
-(Blockhaven-Multiplayer-Server) and 5C the launcher's Servers section and `--launcher-dir` (one
-identity key per launcher). New content moves to 2.7.
+`src/server/worldtool.mjs` brings worlds in and out. 5B (built on the branch of the same name in Blockhaven-Multiplayer-Server, not merged: its first
+merge to `main` releases the app as 0.1.0) is the Server app: an Electron app that makes, runs and
+looks after servers, each a launcher installation in the app's own folder, with ways in, invites,
+players, settings, mods, worlds in and out, backups, a tray icon and its own updates. 5C (built on
+the branches in the game and the launcher): a server answers `GET /about` on its port (what it
+runs, signed with its key) and `GET /mods/<id>` (its mod files); the launcher's Servers page takes
+an invite, asks the server what it runs, keeps a hidden installation per server with exactly its
+game version and mods (asking once before taking a mod that is the host's own file), and starts the
+game with `--launcher-dir` and `--server-*` so it joins by itself. The launcher and the game share
+`<launcher folder>/servers.json` and one identity key. A game refused for its version or mods
+leaves `join-request.json` and quits; the launcher starts it again in the server's setup. New content moves to 2.7.
 Known after step 2: the server makes new chunks on its main thread, so when many players explore new
 ground at once about 1 tick in 20 takes ~50 ms (`tests/perf/server-load.mjs`); moving generation off
 that thread is open. The server trusts players' movement more than a public server should (height,
