@@ -53,6 +53,9 @@ export class Engine {
     this.difficulty = DIFFICULTIES[save?.difficulty] ? save.difficulty : DIFFICULTIES[entry?.difficulty] ? entry.difficulty : 'normal';
     this.time = save?.time ?? 0.03;
     this.weather = new Weather(save?.weather, this.world.sea);
+    // Rules a server can set (its settings). These are how single-player has always played, and
+    // single-player never changes them.
+    this.rules = { pvp: false, keepInventory: true, mobSpawning: true, dayCycle: true, weatherCycle: true };
     this.players = new Map();
     // Mods (2.0): their block and item ids in this world, and what they keep (api.storage) by mod id;
     // a mod's data stays whether or not it is loaded.
@@ -225,8 +228,21 @@ export class Engine {
     };
     body.onDeath = () => {
       if (ps.screen) screens.close(this, ps);
+      if (!this.rules.keepInventory) this.dropAll(ps);
       this.send(ps.id, EV.DEATH, { cause: body.deathCause });
     };
+  }
+
+  /** Everything a player carries and wears falls where they are (a death where inventories are not kept). */
+  dropAll(ps) {
+    const [x, y, z] = ps.body.pos;
+    const out = (s) => { if (s) this.entities.spawnItem(s.id, s.count, x, y + 0.6, z, s.dur); };
+    for (const list of [ps.inv.slots, ps.inv.armor, ps.grid.cells, ps.tableGrid.cells]) {
+      for (let i = 0; i < list.length; i++) { out(list[i]); list[i] = null; }
+    }
+    out(ps.cursor);
+    ps.cursor = null;
+    this.send(ps.id, EV.INVENTORY);
   }
 
   /** Count something a player did toward achievements. */
@@ -392,15 +408,15 @@ export class Engine {
    */
   tick(dt) {
     const day = this.daylight();
-    this.time = (this.time + dt / DAY_LENGTH) % 1;
+    if (this.rules.dayCycle) this.time = (this.time + dt / DAY_LENGTH) % 1;
     const players = [...this.players.values()];
     this.world.tick(dt);
     this.world.tickFurnaces(dt);
     for (const ps of players) if (ps.screen) screens.check(this, ps);
     this.world.randomTicksAt(dt, players.map((ps) => [Math.floor(ps.body.pos[0]) >> 4, Math.floor(ps.body.pos[2]) >> 4]), Math.random);
-    this.entities.update(dt, { day, peaceful: this.difficulty === 'peaceful', mobDamage: DIFFICULTIES[this.difficulty].mobDamage });
+    this.entities.update(dt, { day, peaceful: this.difficulty === 'peaceful', spawning: this.rules.mobSpawning, mobDamage: DIFFICULTIES[this.difficulty].mobDamage });
     // Rain and snow are drawn by each player's game; in step 1 the weather follows the first player.
-    if (players.length) this.weather.update(dt, players[0].body.eye());
+    if (players.length) this.weather.update(dt, players[0].body.eye(), this.rules.weatherCycle);
     this.observe();
     this.placeTimer += dt;
     if (this.placeTimer >= 1) {

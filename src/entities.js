@@ -194,7 +194,7 @@ export class EntityManager {
       this.spawnTimer = 1;
       // Around one player each second, picked at random.
       const p = players.length > 1 ? players[Math.floor(Math.random() * players.length)] : players[0];
-      if (p) this.trySpawn(ctx, p);
+      if (p && ctx.spawning !== false) this.trySpawn(ctx, p);
     }
 
     // ---- Creatures ----

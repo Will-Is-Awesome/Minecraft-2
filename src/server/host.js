@@ -45,6 +45,7 @@ const DEATH_WORDS = {
 const NET_ACTIONS = new Set(['select', 'dig', 'break', 'place', 'attack', 'use', 'bucket', 'eatStart', 'eat',
   'pick', 'throw', 'move', 'respawn', 'screen.open', 'screen.close', 'slot', 'book', 'creative.take']);
 
+const RULE_KEYS = ['pvp', 'keepInventory', 'mobSpawning', 'dayCycle', 'weatherCycle'];
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 const secret = () => randomBytes(18).toString('base64url');
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -145,6 +146,10 @@ export class Host {
     }
     if (changed.includes('name')) this.info.name = clean.name || this.worldName;
     if (changed.includes('viewDistance')) this.setView(clean.viewDistance);
+    const e = this.engine;
+    for (const k of RULE_KEYS) e.rules[k] = clean[k];
+    if (clean.difficulty) e.difficulty = clean.difficulty;
+    if (clean.defaultMode) e.newMode = clean.defaultMode;
     return { changed, restart: changed.filter((k) => RESTART_KEYS.includes(k)) };
   }
 

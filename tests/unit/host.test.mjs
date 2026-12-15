@@ -496,3 +496,17 @@ test('settings are kept in server.json, and screen-only mods are let in by their
   const b = await join(strict, 'Bo', { hello: { mods: [{ id: 'map', name: 'Map', version: '1.0.0', environment: 'client' }] } });
   assert.equal(b.you, undefined);
 });
+
+test('a server\'s settings are its world\'s rules: by default a death drops what the player carried', async () => {
+  const h = await setup();
+  assert.deepEqual(h.engine.rules, { pvp: false, keepInventory: false, mobSpawning: true, dayCycle: true, weatherCycle: true });
+  h.engine.difficulty = 'easy';
+  h.host.applySettings({ ...h.host.settings, pvp: true, keepInventory: true, mobSpawning: false, dayCycle: false, weatherCycle: false, difficulty: 'hard', defaultMode: 'creative' });
+  assert.deepEqual(h.engine.rules, { pvp: true, keepInventory: true, mobSpawning: false, dayCycle: false, weatherCycle: false });
+  assert.equal(h.engine.difficulty, 'hard');
+  const a = await join(h, 'Ada');
+  assert.equal(h.engine.players.get(a.you).mode, 'creative', 'new players start in the default mode');
+  // With no difficulty or mode set, the world's own stay.
+  h.host.applySettings({ ...h.host.settings, difficulty: null, defaultMode: null });
+  assert.equal(h.engine.difficulty, 'hard');
+});
