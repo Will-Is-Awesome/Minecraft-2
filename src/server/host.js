@@ -53,6 +53,22 @@ const r2 = (v) => Math.round(v * 100) / 100;
 const finite3 = (v) => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
 const chunkOf = (pos) => [Math.floor(pos[0]) >> 4, Math.floor(pos[2]) >> 4];
 
+const whole3 = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isInteger);
+/**
+ * A block hit from a player's game, checked: whole cell numbers, a block id, a face ([0, 1, 0] and
+ * the like). Returns it clean ({ hit, id, normal, point, box }) or null. Nothing a game sends is
+ * used as a position before this: a string there would be one cell to the world and another to a
+ * distance check.
+ */
+export function cleanHit(h) {
+  if (!h || typeof h !== 'object') return null;
+  const hit = Array.isArray(h.hit) ? h.hit : [h.x, h.y, h.z];
+  const n = h.normal;
+  if (!whole3(hit) || !Number.isInteger(h.id) || !whole3(n) || n.some((c) => c < -1 || c > 1) || Math.abs(n[0]) + Math.abs(n[1]) + Math.abs(n[2]) > 1) return null;
+  const box = Array.isArray(h.box) && h.box.length === 2 && h.box.every(finite3) ? [[...h.box[0]], [...h.box[1]]] : null;
+  return { hit: [...hit], id: h.id, normal: [...n], point: finite3(h.point) ? [...h.point] : null, box };
+}
+
 /** A player's name as the server keeps it: no control characters, at most 20 characters. */
 export function cleanName(name) {
   return String(name ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 20);
@@ -395,6 +411,11 @@ export class Host {
     if (!a || typeof a !== 'object' || !NET_ACTIONS.has(a.t)) return;
     const ps = this.engine.players.get(session.id);
     if (!ps) return;
+    if (a.hit !== undefined && a.hit !== null) {
+      const hit = cleanHit(a.hit);
+      if (!hit) return;
+      a = { ...a, hit };
+    }
     if (a.t.startsWith('screen.')) session.screenActed = true;
     if (a.t === 'move') {
       if (!finite3(a.pos) || (a.vel !== undefined && !finite3(a.vel))) return;

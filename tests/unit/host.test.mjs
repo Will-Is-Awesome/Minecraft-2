@@ -594,3 +594,29 @@ test('past the protected distance everyone builds, and with no protection the sp
   h.host.applySettings({ ...h.host.settings, spawnProtection: 0 });
   assert.equal(await tryBreak(2), true, 'no protection: the spawn is open');
 });
+
+test('a tampered game\'s odd block positions do not get around spawn protection', async () => {
+  const { h, b, y } = await protectedSpawn();
+  const ps = h.engine.players.get(b.you), w = h.engine.world;
+  // A block standing at x = 0, two blocks from the player, with air beside it.
+  w.setBlock(0, y + 1, 2, B.COBBLE);
+  ps.inv.slots[0] = { id: B.COBBLE, count: 5 };
+  ps.selected = 0;
+  // 0 + '1' is '01': the world reads that as cell 1, a distance check as 10.5.
+  send(b, { t: 'place', hit: { x: 0, y: y + 1, z: 2, id: B.COBBLE, normal: ['1', 0, 0] } });
+  send(b, { t: 'place', hit: { hit: [0, y + 1, 2], id: B.COBBLE, normal: ['1', 0, 0] } });
+  send(b, { t: 'place', hit: { x: 0, y: y + 1, z: 2, id: B.COBBLE, normal: [0, 0, 40] } });
+  await settle();
+  assert.equal(w.getBlock(1, y + 1, 2), B.AIR, 'nothing placed beside it');
+  send(b, { t: 'break', hit: { x: '0', y: y + 1, z: 2, id: B.COBBLE, normal: [0, 1, 0] } });
+  send(b, { t: 'break', hit: { x: 0.5, y: y + 1, z: 2, id: B.COBBLE, normal: [0, 1, 0] } });
+  send(b, { t: 'break', hit: { x: 0, y: y + 1, z: 2, id: B.COBBLE, normal: 'up' } });
+  send(b, { t: 'break', hit: 7 });
+  ps.inv.slots[0] = { id: I.WATER_BUCKET, count: 1 };
+  send(b, { t: 'bucket', hit: { x: 0, y: y + 1, z: 2, id: B.COBBLE, normal: ['1', 0, 0] } });
+  send(b, { t: 'use', hit: { x: 0, y: y + 1, z: 2, id: B.COBBLE, normal: ['1', 0, 0], point: 'x', box: { a: 1 } } });
+  await settle();
+  assert.equal(w.getBlock(0, y + 1, 2), B.COBBLE, 'not broken');
+  assert.equal(w.getBlock(1, y + 1, 2), B.AIR, 'nothing poured');
+  assert.ok(h.host.sessions.has(b.you), 'and the server carries on');
+});
