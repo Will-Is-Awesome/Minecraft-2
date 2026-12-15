@@ -106,7 +106,8 @@ function offerSetup(code) {
     help.textContent = 'Open the Block Haven launcher and press Play on this server in its Servers page: it gets the game version and mods the server runs.';
     return;
   }
-  help.textContent = 'The launcher can start the game again with the game version and mods this server runs.';
+  // The launcher may have closed itself after starting the game: then it acts on this when it is opened.
+  help.textContent = 'The launcher can start the game again with the game version and mods this server runs. The game closes; if the launcher is not open, open it and it carries on from there.';
   btn.hidden = false;
   $('closed-back').className = 'secondary';
   btn.addEventListener('click', () => {

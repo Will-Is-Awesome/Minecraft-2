@@ -51,7 +51,7 @@ try {
   page = await app.firstWindow();
   await page.waitForSelector('#closed:not([hidden])', { timeout: 60000 });
   seen = await page.evaluate(() => ({ button: !document.getElementById('closed-restart').hidden, text: document.getElementById('closed-restart').textContent, help: document.getElementById('closed-help').textContent }));
-  check('started by the launcher, it offers to restart with the server\'s setup', seen.button && /Restart with this server's setup/.test(seen.text), seen.help);
+  check('started by the launcher, it offers to restart with the server\'s setup', seen.button && /Restart with this server's setup/.test(seen.text) && /if the launcher is not open, open it/.test(seen.help), seen.help);
   await page.screenshot({ path: path.join(os.tmpdir(), 'join-refused.png') }).catch(() => {});
   await page.click('#closed-restart').catch(() => {});
   const file = path.join(launcherDir, 'join-request.json');
