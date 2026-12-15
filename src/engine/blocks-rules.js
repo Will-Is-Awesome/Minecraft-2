@@ -74,6 +74,13 @@ const RIPE_CROPS = new Set(CROPS.filter((c) => c.ripe).map((c) => c.key));
 export const harvestKey = (def) => (def.crop && def.crop.next === null && RIPE_CROPS.has(def.crop.key) ? def.crop.key : null);
 
 /** Start digging the block hit (the clock for the survival break check). */
+/**
+ * Whether a player may not change the block at x, y, z (a server's spawn protection, engine.mayBuild).
+ * Asked for a player's own building: breaking, placing, tilling, pouring and scooping. Doors, chests
+ * and what mods do are not asked about.
+ */
+export const denied = (engine, ps, x, y, z) => Boolean(ps && engine.mayBuild && !engine.mayBuild(ps, x, y, z));
+
 export function dig(engine, ps, h) {
   const b = toHit(h);
   ps.mineStart = b ? { key: b.hit.join(','), at: engine.clock() } : null;
@@ -86,6 +93,7 @@ export function playerBreak(engine, ps, h) {
   const [x, y, z] = b.hit;
   const id = engine.world.getBlock(x, y, z);
   if (id !== b.id || !inReach(ps, x, y, z)) return false;
+  if (denied(engine, ps, x, y, z)) return false;
   const def = BLOCKS[id];
   if (def.hardness < 0) return false;
   if (ps.body.survival) {
@@ -251,6 +259,7 @@ export function placeBlock(engine, ps, b, id, look, by = null) {
   }
   if (def.hang && !hangsFrom(world.getBlock(p[0], p[1] + 1, p[2]))) return false;
   if (def.crop && !isFarmland(world.getBlock(p[0], p[1] - 1, p[2]))) return false; // crops are planted on farmland only
+  if (by === null && (denied(engine, ps, ...p) || (pl.also && denied(engine, ps, ...pl.also.p)))) return false;
   const before = world.getBlock(...p);
   if (!world.setBlock(...p, pl.id)) return false;
   if (pl.also && !world.setBlock(...pl.also.p, pl.also.id)) { world.setBlock(...p, before); return false; }
@@ -288,6 +297,7 @@ export function useOn(engine, ps, h) {
   if (heldTool(ps)?.type === 'hoe') {
     // Aiming at a plant (tall grass) tills the ground under it; the plant goes.
     const under = REPLACEABLE[b.id] && !isFluid(b.id) ? 1 : 0;
+    if (denied(engine, ps, x, y - under, z)) return false;
     if (!tillAt(engine.world, x, y - under, z)) return false;
     useTool(engine, ps);
     engine.broadcast(EV.SOUND, { name: 'dig', opts: { mat: 'dirt', pos: b.hit } });

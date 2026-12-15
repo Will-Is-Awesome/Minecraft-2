@@ -55,6 +55,8 @@ export class Engine {
     this.weather = new Weather(save?.weather, this.world.sea);
     // Rules a server can set (its settings). These are how single-player has always played, and
     // single-player never changes them.
+    // (ps, x, y, z) -> whether the player may build there; a server's spawn protection sets it.
+    this.mayBuild = null;
     this.rules = { pvp: false, keepInventory: true, mobSpawning: true, dayCycle: true, weatherCycle: true };
     this.players = new Map();
     // Mods (2.0): their block and item ids in this world, and what they keep (api.storage) by mod id;

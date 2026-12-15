@@ -3,12 +3,12 @@
 // the player's state (`ps`); hits arrive as plain objects (see blocks-rules.js toHit).
 import { BLOCKS, B, isBlockId } from '../blocks.js';
 import { ITEMS, I, isFood, pickItem } from '../items.js';
-import { raycast } from '../physics.js';
-import { scoop, pour } from '../buckets.js';
+import { raycast, raycastSource } from '../physics.js';
+import { scoop, pour, pourCell } from '../buckets.js';
 import { WH } from '../consts.js';
 import { emitServer as emitModEvent } from '../modding.js';
 import { EV } from './events.js';
-import { REACH, toHit, fromHit, inReach, toggleBlock } from './blocks-rules.js';
+import { REACH, toHit, fromHit, inReach, toggleBlock, denied } from './blocks-rules.js';
 
 export const EAT_SECONDS = 1.4;
 // An `eat` counts once this share of EAT_SECONDS has passed since `eatStart`.
@@ -49,6 +49,8 @@ export function useBucket(engine, ps, b) {
   if (!it || ps.body.dead) return false;
   const world = engine.world, body = ps.body, inv = ps.inv;
   if (it.scoops) {
+    const src = raycastSource(world, body.eye(), body.look(), REACH);
+    if (src && denied(engine, ps, src.x, src.y, src.z)) return false;
     const got = scoop(world, body.eye(), body.look(), REACH);
     if (!got) return false;
     // Mods hear of the scooped source (in any mode): never as blockBroken, no fluid is broken as a block.
@@ -63,6 +65,7 @@ export function useBucket(engine, ps, b) {
   } else {
     const target = b === undefined ? raycast(world, body.eye(), body.look(), REACH) : b;
     if (target && !inReach(ps, ...target.hit)) return false;
+    if (target && Array.isArray(target.hit) && Array.isArray(target.normal) && denied(engine, ps, ...pourCell(world, target))) return false;
     const p = pour(world, target, it.pours);
     if (!p) return false;
     // Mods hear of the poured source as of any placed block (water from the palette sends the same).

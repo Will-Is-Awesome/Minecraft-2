@@ -34,6 +34,7 @@ const MAX_MESSAGES_PER_SECOND = 400;
 const DAY_MS = 24 * 3600 * 1000;
 const CHAT_LINES = 8;            // chat lines a player may send in CHAT_WINDOW_MS
 const CHAT_WINDOW_MS = 4000;
+const DENIED_TOAST_MS = 3000;    // a player refused at the spawn is told why this often at most
 
 // How a death is told to everyone: "<name> <words>".
 const DEATH_WORDS = {
@@ -108,6 +109,7 @@ export class Host {
     this.ticks = 0;
     this.stopping = false;
     engine.sink = (id, type, data) => this.event(id, type, data);
+    engine.mayBuild = (ps, x, y, z) => this.mayBuild(ps, x, y, z);
     engine.world.onSet = (x, y, z, id) => this.blockSet(x, y, z, id);
   }
 
@@ -405,7 +407,7 @@ export class Host {
     const before = a.t === 'move' ? [...ps.body.pos] : null;
     const stuck = before ? ps.body.collides() : false;
     let r;
-    try { r = this.engine.act(session.id, a); } catch (err) { this.log(`${session.name}: ${a.t} failed: ${err.message}`); return; }
+    try { r = this.engine.act(session.id, a); } catch (err) { this.log(`${session.name}: ${a.t} failed: ${err.message}`); return; } finally { this.sendDenied(session); }
     // A step into a solid block (one another player just put there, before this game heard of it)
     // is refused, unless the player was already inside one (sand fell on them).
     if (a.t === 'move' && !(r && r.pos) && !stuck && ps.body.collides()) {
@@ -415,6 +417,33 @@ export class Host {
       r = { pos: before };
     }
     if (a.t === 'move' && r && r.pos) this.sendPos(session, ps, [0, 0, 0]);
+  }
+
+  /**
+   * Spawn protection: within the setting's distance of the world's spawn (across, at any height)
+   * only the host and admins build. A refusal is noted, so the player's game is shown the block as
+   * it is (it may have drawn the change already) and told why.
+   */
+  mayBuild(ps, x, y, z) {
+    const r = this.settings.spawnProtection;
+    if (!r || this.isAdmin(ps.id)) return true;
+    const [sx, sz] = this.engine.spawn;
+    if (Math.abs(x + 0.5 - sx) > r || Math.abs(z + 0.5 - sz) > r) return true;
+    const s = this.sessions.get(ps.id);
+    if (s) (s.denied ||= []).push([x, y, z]);
+    return false;
+  }
+
+  /** After an action: the cells a player was refused go back to their game, with the reason at most every 3 seconds. */
+  sendDenied(session) {
+    const cells = session.denied;
+    if (!cells) return;
+    session.denied = null;
+    for (const [x, y, z] of cells) session.conn.send({ m: 'block', x, y, z, id: this.engine.world.getBlock(x, y, z) });
+    const now = this.clock();
+    if (session.deniedAt != null && now - session.deniedAt < DENIED_TOAST_MS) return;
+    session.deniedAt = now;
+    session.conn.send({ m: 'ev', type: EV.TOAST, data: { text: 'Only admins can build near the spawn' } });
   }
 
   /** Tell a player's game where the server has put them. Each placement is numbered: the game's moves name the last one it heard of. */

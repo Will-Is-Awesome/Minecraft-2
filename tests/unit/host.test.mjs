@@ -3,6 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { B } from '../../src/blocks.js';
+import { I } from '../../src/items.js';
+import { EV } from '../../src/engine/events.js';
 import { setup, join, ticks, until, pair } from './hosthelp.mjs';
 import { makeIdentity } from '../../src/net/secure.js';
 import { readInvite } from '../../src/net/invite.js';
@@ -509,4 +511,86 @@ test('a server\'s settings are its world\'s rules: by default a death drops what
   // With no difficulty or mode set, the world's own stay.
   h.host.applySettings({ ...h.host.settings, difficulty: null, defaultMode: null });
   assert.equal(h.engine.difficulty, 'hard');
+});
+
+// ---------- Spawn protection (step 5) ----------
+async function protectedSpawn(radius = 8) {
+  const h = await setup({ settings: { spawnProtection: radius } });
+  const a = await join(h, 'Ada'), b = await join(h, 'Bo');
+  h.host.server.players[a.you].admin = true;
+  for (const c of [a, b]) h.engine.act(c.you, { t: 'mode', mode: 'creative' });
+  await ticks(h, 30);
+  const [x, y, z] = underFeet(h.engine, b.you);
+  return { h, a, b, x, y, z, id: h.engine.world.getBlock(x, y, z) };
+}
+const toasts = (c) => c.of('ev').filter((m) => m.type === EV.TOAST).map((m) => m.data.text);
+
+test('near the spawn only admins break blocks; the others\' game is shown the block again and told why, not every time', async () => {
+  const { h, a, b, x, y, z, id } = await protectedSpawn();
+  const hit = { hit: [x, y, z], id, normal: [0, 1, 0] };
+  send(b, { t: 'break', hit });
+  send(b, { t: 'break', hit });
+  await settle();
+  assert.equal(h.engine.world.getBlock(x, y, z), id, 'the block stays');
+  assert.ok(b.of('block').some((m) => m.x === x && m.y === y && m.z === z && m.id === id), 'their game is shown the block as it is');
+  assert.deepEqual(toasts(b), ['Only admins can build near the spawn']);
+  assert.equal(a.of('block').length, 0, 'nobody else hears of it');
+  send(a, { t: 'break', hit });
+  await settle();
+  assert.equal(h.engine.world.getBlock(x, y, z), B.AIR, 'an admin breaks it');
+});
+
+test('near the spawn the others cannot place, pour or till either, but they open chests', async () => {
+  const { h, b, x, y, z, id } = await protectedSpawn();
+  const ps = h.engine.players.get(b.you);
+  const top = { hit: [x + 1, y, z], id: h.engine.world.getBlock(x + 1, y, z), normal: [0, 1, 0] };
+  ps.inv.slots[0] = { id: B.COBBLE, count: 5 };
+  ps.selected = 0;
+  send(b, { t: 'place', hit: top });
+  await settle();
+  assert.equal(h.engine.world.getBlock(x + 1, y + 1, z), B.AIR, 'nothing placed');
+  assert.ok(b.of('block').some((m) => m.x === x + 1 && m.y === y + 1 && m.z === z && m.id === B.AIR), 'their game is shown the cell is empty');
+  ps.inv.slots[0] = { id: I.WATER_BUCKET, count: 1 };
+  send(b, { t: 'bucket', hit: top });
+  send(b, { t: 'use', hit: top });
+  await settle();
+  assert.equal(h.engine.world.getBlock(x + 1, y + 1, z), B.AIR, 'nothing poured');
+  h.engine.world.setBlock(x + 1, y, z, B.GRASS);
+  ps.inv.slots[0] = { id: I.HOE_WOOD, count: 1, dur: 30 };
+  send(b, { t: 'place', hit: { ...top, id: B.GRASS } });
+  await settle();
+  assert.equal(h.engine.world.getBlock(x + 1, y, z), B.GRASS, 'nothing tilled');
+  h.engine.world.setBlock(x + 2, y + 1, z, B.CHEST);
+  send(b, { t: 'screen.open', kind: 'chest', pos: [x + 2, y + 1, z] });
+  await settle();
+  assert.equal(ps.screen?.kind, 'chest');
+  assert.equal(id, h.engine.world.getBlock(x, y, z));
+  // The same actions as an admin do happen (so the checks above are of the protection).
+  h.host.server.players[b.you].admin = true;
+  send(b, { t: 'screen.close' });
+  send(b, { t: 'place', hit: { ...top, id: B.GRASS } });
+  await settle();
+  assert.notEqual(h.engine.world.getBlock(x + 1, y, z), B.GRASS, 'an admin tills');
+  ps.inv.slots[0] = { id: I.WATER_BUCKET, count: 1 };
+  send(b, { t: 'bucket', hit: { hit: [x - 1, y, z], id: h.engine.world.getBlock(x - 1, y, z), normal: [0, 1, 0] } });
+  await settle();
+  assert.equal(h.engine.world.getBlock(x - 1, y + 1, z), B.WATER, 'an admin pours');
+});
+
+test('past the protected distance everyone builds, and with no protection the spawn is open', async () => {
+  const { h, b, y } = await protectedSpawn(8);
+  const ps = h.engine.players.get(b.you);
+  const sx = Math.floor(h.engine.spawn[0]), sz = Math.floor(h.engine.spawn[1]);
+  const at = (d) => { ps.body.pos = [sx + d + 0.5, y + 1, sz + 0.5]; return [sx + d, y, sz]; };
+  const tryBreak = async (d) => {
+    const [x, , z] = at(d);
+    await ticks(h, 30);
+    send(b, { t: 'break', hit: { hit: [x, y, z], id: h.engine.world.getBlock(x, y, z), normal: [0, 1, 0] } });
+    await settle();
+    return h.engine.world.getBlock(x, y, z) === B.AIR;
+  };
+  assert.equal(await tryBreak(8), false, '8 blocks from the spawn is protected');
+  assert.equal(await tryBreak(9), true, '9 blocks is not');
+  h.host.applySettings({ ...h.host.settings, spawnProtection: 0 });
+  assert.equal(await tryBreak(2), true, 'no protection: the spawn is open');
 });
