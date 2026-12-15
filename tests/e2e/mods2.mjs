@@ -53,7 +53,7 @@ const MODS2 = Object.keys(man).sort();
 if (!MODS2.length) { console.log('no 3.x mods yet'); process.exit(0); }
 console.log(`game ${VERSION}: ${MODS2.length} 3.x mods: ${MODS2.join(', ')}`);
 const ONLY = process.env.MODS2_ONLY ? process.env.MODS2_ONLY.split(',').map((s) => s.trim()) : null;
-const want = (id) => (id === 'base' || id === 'all' || MODS2.includes(id)) && (!ONLY || ONLY.includes(id));
+const want = (id) => (id === 'base' || id === 'all' || id === 'oldworld' || MODS2.includes(id)) && (!ONLY || ONLY.includes(id));
 
 /** The ids plus their required dependencies, in load order (dependencies first). */
 function loadSet(ids) {
@@ -2431,5 +2431,106 @@ if (MODS2.length === 16 && want('all')) {
     check('all 16: no problems after the section', noProblems(g), problems(g).join('; '));
   });
 }
+
+// ---------- oldworld: what the mods kept "for the player" in a world from before multiplayer still serves its maker ----------
+// A 2.1.x world's mod store (one player, no names) is planted as the brassworks 2.0.0-world test
+// does: a last waystone, six of the seven flowers picked, one wisp of credit, and a harvester
+// nobody owns. Mods 3.0 keep these per player; the world's maker must not lose any of them.
+if (want('oldworld') && ['runic_arcana', 'verdant_wilds', 'wayfarer_stones', 'brassworks'].every((id) => MODS2.includes(id))) {
+  const STONE_AT = [8, 430, 8], HARV = [12, 430, 12], PAD = [4, 430, 4], PAD2 = [4, 430, 1];
+  const SIX = ['lavender', 'bluebell', 'marigold', 'snowdrop', 'heather', 'marsh_iris'];
+  const old = {
+    runic_arcana: { wispCredit: 1 },
+    verdant_wilds: { picked: SIX },
+    wayfarer_stones: { stones: [{ x: STONE_AT[0], y: STONE_AT[1], z: STONE_AT[2], name: 'Old Stone', target: null }], last: STONE_AT.join() },
+    brassworks: { machines: { [HARV.join()]: { type: 'harvester', buf: {}, fuel: 0, depth: 0, t: 0, done: false } } },
+  };
+  const init = `(() => {
+    const real = Storage.prototype.getItem;
+    let done = false;
+    Storage.prototype.getItem = function (key) {
+      const v = real.call(this, key);
+      if (done || typeof key !== 'string' || !key.startsWith('blockhaven-mod-store2:')) return v;
+      done = true;
+      return JSON.stringify({ mods: ${JSON.stringify(old)} });
+    };
+  })()`;
+  await withMods(['runic_arcana', 'verdant_wilds', 'wayfarer_stones', 'brassworks'], async (g, ids) => {
+    const page = g.page;
+    const J = (x) => JSON.stringify(x);
+    const kept = () => page.evaluate(() => structuredClone(window.game.engine.modData));
+    const name = await page.evaluate(() => window.game.engine.players.get('local').name);
+    const built = await page.evaluate(async ({ ids, STONE_AT, HARV, PAD, PAD2 }) => {
+      const { world, player } = window.game;
+      player.mode = 'survival'; player.fly = true; player.vel = [0, 0, 0]; player.pos = [STONE_AT[0] + 0.5, STONE_AT[1] + 3, STONE_AT[2] + 0.5];
+      for (let i = 0; i < 600 && !world.getChunk(0, 0); i++) await new Promise((r) => requestAnimationFrame(r));
+      if (!world.getChunk(0, 0)) return false;
+      world.setBlock(...STONE_AT, ids['wayfarer_stones:waystone']);
+      world.setBlock(...HARV, ids['brassworks:crop_harvester']);
+      world.setBlock(HARV[0] + 2, HARV[1] - 1, HARV[2], ids.FARMLAND);
+      world.setBlock(HARV[0] + 2, HARV[1], HARV[2], ids.WHEAT_CROP_3);
+      world.setBlock(...PAD, ids.STONE);
+      world.setBlock(...PAD2, ids.STONE);
+      return true;
+    }, { ids, STONE_AT, HARV, PAD, PAD2 });
+
+    // The return scroll, read far away, goes to the stone the maker last used.
+    const back = await page.evaluate(({ ids }) => {
+      const game = window.game, { player, inv } = game;
+      player.fly = true; player.vel = [0, 0, 0];
+      player.pos = [player.pos[0] + 30, player.pos[1] + 20, player.pos[2] + 30]; player.pitch = 1.4;
+      inv.slots.fill(null);
+      inv.slots[game.ui.game.getSelected()] = { id: ids['wayfarer_stones:return_scroll'], count: 2 };
+      game.useHeld();
+      return { pos: player.pos.slice(), left: inv.countOf(ids['wayfarer_stones:return_scroll']) };
+    }, { ids });
+    const k1 = await kept();
+    check('oldworld: a return scroll takes the maker to the waystone they last used before multiplayer, and that stone is now theirs by name',
+      built && Math.abs(back.pos[0] - (STONE_AT[0] + 0.5)) < 0.01 && Math.abs(back.pos[1] - (STONE_AT[1] + 1)) < 0.01 && back.left === 1 && k1.wayfarer_stones[`last:${name}`] === STONE_AT.join(),
+      J({ built, back, kept: k1.wayfarer_stones }));
+
+    // One wisp of credit from the old world: the light wand lights one wisp for nothing, and no more.
+    const WISP = ids['runic_arcana:wisp_light'];
+    const w1 = await page.evaluate(`(${useOnSrc})(${J(PAD)}, ${ids['runic_arcana:wand_light']}, 1)`);
+    const lit1 = await page.evaluate((p) => window.game.world.getBlock(p[0], p[1] + 1, p[2]), PAD);
+    const w2 = await page.evaluate(`(${useOnSrc})(${J(PAD2)}, ${ids['runic_arcana:wand_light']}, 1)`);
+    const lit2 = await page.evaluate((p) => window.game.world.getBlock(p[0], p[1] + 1, p[2]), PAD2);
+    const k2 = await kept();
+    check('oldworld: the maker\'s one wisp of credit lights one wisp without a shard; the next needs a shard',
+      lit1 === WISP && lit2 !== WISP && k2.runic_arcana.wispCredit === 0 && k2.runic_arcana[`wispCredit:${name}`] === 0, J({ w1, w2, lit1, lit2, kept: k2.runic_arcana }));
+
+    // Six flowers picked before: the seventh earns Field Botanist, and the old list is taken over
+    // (so a friend who joins later starts their own).
+    const bot = await page.evaluate(({ lily, grass }) => {
+      const { world, player, breakBlock } = window.game;
+      player.mode = 'survival';
+      const p = player.pos.map(Math.floor), q = [p[0] + 2, p[1] + 6, p[2]];
+      world.setBlock(q[0], q[1] - 1, q[2], grass);
+      world.setBlock(...q, lily);
+      const before = window.game.achievements.tracker.has('verdant_wilds:field_botanist');
+      breakBlock({ hit: q, id: lily, normal: [0, 1, 0] });
+      return { before, earned: window.game.achievements.tracker.has('verdant_wilds:field_botanist') };
+    }, { lily: ids['verdant_wilds:fire_lily'], grass: ids.GRASS });
+    const k3 = await kept();
+    check('oldworld: with six flowers picked before multiplayer, the seventh earns the maker Field Botanist; the old list becomes theirs alone',
+      !bot.before && bot.earned && k3.verdant_wilds[`picked:${name}`]?.length === 7 && J(k3.verdant_wilds.picked) === '[]', J({ bot, kept: k3.verdant_wilds }));
+
+    // A harvester from before multiplayer has no owner: alone in the world, its maker earns
+    // Clockwork Harvest from it however far away they stand.
+    const harv = await page.evaluate(async ({ HARV, ids }) => {
+      const { emitServer } = await import('/src/modding.js');
+      const { world, player } = window.game;
+      player.fly = true; player.vel = [0, 0, 0]; player.pos = [HARV[0] + 40.5, HARV[1] + 3, HARV[2] + 0.5];
+      const before = window.game.achievements.tracker.has('brassworks:clockwork_harvest');
+      for (let i = 0; i < 2; i++) emitServer('tick', { dt: 4.5 });
+      return { before, loaded: world.isLoaded?.(HARV[0], HARV[2]) ?? Boolean(world.getChunk(0, 0)), crop: world.getBlock(HARV[0] + 2, HARV[1], HARV[2]), want: ids.WHEAT_CROP_0,
+        earned: window.game.achievements.tracker.has('brassworks:clockwork_harvest') };
+    }, { HARV, ids });
+    check('oldworld: a harvester nobody owns (from before multiplayer) earns its maker Clockwork Harvest from 40 blocks away',
+      !harv.before && harv.crop === harv.want && harv.earned, J(harv));
+    check('oldworld: no problems after the section', noProblems(g), problems(g).join('; '));
+  }, { init });
+}
+
 
 summary();

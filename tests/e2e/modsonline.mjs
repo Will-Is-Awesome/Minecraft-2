@@ -90,10 +90,11 @@ try {
   const answers = await Promise.all([A, B].map((p) => p.evaluate(() => window.__api20.heard.find(([n]) => n === 'answer')?.[1]?.you)));
   check('each game\'s mod asked the server and got its own answer', answers[0] === 'Ada' && answers[1] === 'Bo', JSON.stringify(answers));
   await play(B);
-  const panels = await Promise.all([A, B].map((p) => p.evaluate(() => {
+  // Panels show while playing, from the next frame on: wait for it rather than look at once.
+  const panels = await Promise.all([A, B].map((p) => until(p, () => {
     const el = document.querySelector('#mod-panels .mod-panel[data-mod="api20"]');
     return !!el && el.getClientRects().length > 0 && el.querySelector('.mod-text')?.textContent === 'API 2.0';
-  })));
+  }, null, 5000)));
   check('the panel shows on each player\'s own screen', panels.every(Boolean), JSON.stringify(panels));
   await shot(A, 'modsonline-a.png', ' (A, with the mod\'s panel and lamp)');
   check('no page errors', errors.every((e) => e.length === 0), JSON.stringify(errors).slice(0, 300));

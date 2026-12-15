@@ -16,7 +16,7 @@ import { startPages, startServer, check, summary, shot } from './lib.mjs';
 import { B } from '../../src/blocks.js';
 import { I } from '../../src/items.js';
 import { breakBlock, toHit } from '../../src/engine/blocks-rules.js';
-import { emitServer } from '../../src/modding.js';
+import { emitServer, setModLog } from '../../src/modding.js';
 import { EV } from '../../src/engine/events.js';
 
 const MODS = process.env.BLOCKHAVEN_MODS;
@@ -46,6 +46,9 @@ const hostScript = (ids) => `(() => {
 })();`;
 
 const server = await startServer({ mods: manifest, gen: null, seed: 5 });
+// What the server would log about a mod's handler failing (a failed handler is switched off for good).
+const modErrors = [];
+setModLog((text) => modErrors.push(String(text)));
 const q = (name) => `?join=${encodeURIComponent(server.url)}&invite=${encodeURIComponent(server.invite(name))}&name=${name}`;
 let close = async () => {};
 try {
@@ -238,7 +241,24 @@ try {
   check('Ada and Bo have the minimap panel, Cy (without the mod) has none', panels[0] && panels[1] && !panels[2], J(panels));
   await shot(Bp, 'mods2online-b.png', ' (Bo, with the minimap)');
   const loaded = await Promise.all([A, Bp, C].map((p) => p.evaluate(async () => (await import('/src/modding.js')).loadedMods.filter((m) => !m.ok).map((m) => `${m.id}: ${m.error}`))));
-  check('no mod failed in any game, and no page errors', loaded.every((l) => l.length === 0) && errors.every((e) => e.length === 0), J({ loaded, errors }).slice(0, 600));
+  // ---- A bandage heals who used it, and a player leaving while theirs still works breaks nothing ----
+  const BANDAGE = mid('survivalist_kit:bandage');
+  const psC = engine.players.get(idC);
+  engine.act(idC, { t: 'mode', mode: 'survival' });
+  for (const ps of [psA, psB, psC]) { ps.body.health = 10; ps.body.hunger = 10; } // too hungry to heal by themselves
+  give(psA, { id: BANDAGE, count: 2 });
+  give(psC, { id: BANDAGE, count: 1 });
+  use(psA, null);
+  use(psC, null);
+  const atOnce = [psA.body.health, psB.body.health, psC.body.health];
+  await C.context().close(); // Cy leaves with health still to come from the bandage
+  const cyLeft = await waitFor(() => server.host.online().length === 2, 10000);
+  const mended = await waitFor(() => psA.body.health >= 14, 15000);
+  check('Ada\'s bandage heals Ada at once and over time, not Bo; Cy leaves with a bandage still working and nothing on the server fails',
+    atOnce[0] === 12 && atOnce[1] === 10 && atOnce[2] === 12 && cyLeft && mended && psB.body.health === 10 && modErrors.length === 0,
+    J({ atOnce, cyLeft, ada: psA.body.health, bo: psB.body.health, modErrors }));
+  check('no mod failed in any game, no page errors, and no mod handler failed on the server',
+    loaded.every((l) => l.length === 0) && errors.every((e) => e.length === 0) && modErrors.length === 0, J({ loaded, errors, modErrors }).slice(0, 600));
 } finally {
   await close().catch(() => {});
   await server.stop();

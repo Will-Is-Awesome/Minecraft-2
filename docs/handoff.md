@@ -182,6 +182,15 @@ Launcher 0.7.0:
 - Editing an installation's version applies the mod plan before saving the version, so a failure
   leaves the old version with the old mods.
 
+- Haven Unbound 3.0 (multiplayer step 4, 2026-12-15, rulings to be confirmed by the owner): what a
+  mod keeps for one player is kept under that player's name (`last:Ada`); a world from before
+  multiplayer hands its single list to its maker (the first to use it) and it is theirs from then on.
+  Machines and waystones are everyone's; a harvester's achievement goes to who placed it. Sleeping
+  and the daybreak rune change the time for everyone.
+- The server numbers each time it puts a player somewhere (`pos.n`); the game's moves name the last
+  one it heard of (`move.at`) and older ones are dropped, so a teleport is never undone by movement
+  on its way. Both ends must have this (the same game version is required to join anyway).
+
 ## Known and left as is
 
 Small things found in review and deliberately not fixed. Fix them if they come up in play.
