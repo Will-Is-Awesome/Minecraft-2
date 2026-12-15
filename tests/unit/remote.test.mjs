@@ -209,3 +209,13 @@ test('after the server puts a player somewhere, their moves name that placement'
     a.close();
   } finally { h.done(); }
 });
+
+test('a view distance the server changes while playing reaches the game', async () => {
+  const h = await server();
+  try {
+    const a = await joinRemote(h, 'Ada');
+    assert.equal(a.viewDistance, 2);
+    h.host.applySettings({ ...h.host.settings, viewDistance: 4 });
+    await until(() => a.viewDistance === 4);
+  } finally { h.done(); }
+});

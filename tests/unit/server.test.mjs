@@ -181,3 +181,46 @@ test('a mod that did not load on the server is named when its player is refused'
     assert.match(c.refuse?.reason ?? '', /^This server runs different mods\. t_broken did not load on the server \(.*cannot start.*\)\.$/);
   } finally { await server.stop(); }
 });
+
+// ---------- Settings (step 5) ----------
+test('a server starts with the settings in its server.json; what it is told at the start wins', async () => {
+  const dir = tmp();
+  const first = await start({ world: dir, port: 0, version: VERSION, onLog: quiet, seed: 11, gen: { type: 'flat' } });
+  const free = first.port;
+  first.host.applySettings({ ...first.host.settings, port: free, viewDistance: 3, name: 'The Den', maxPlayers: 4 });
+  await first.stop();
+  const file = JSON.parse(fs.readFileSync(path.join(dir, 'server.json'), 'utf8'));
+  assert.equal(file.settings.name, 'The Den');
+  const again = await start({ world: dir, version: VERSION, onLog: quiet });
+  try {
+    assert.equal(again.port, free, 'the port from the settings');
+    assert.equal(again.host.viewDistance, 3);
+    assert.equal(again.host.info.name, 'The Den');
+    assert.equal(again.host.settings.maxPlayers, 4);
+  } finally { await again.stop(); }
+  const told = await start({ world: dir, port: 0, name: 'Tonight', view: 5, version: VERSION, onLog: quiet });
+  try {
+    assert.notEqual(told.port, free);
+    assert.equal(told.host.viewDistance, 5);
+    assert.equal(told.host.info.name, 'Tonight');
+    assert.equal(told.host.settings.name, 'The Den', 'what it was told is not written over the settings');
+  } finally { await told.stop(); }
+});
+
+test('a server.json with broken settings starts a server with sane ones', async () => {
+  const dir = tmp();
+  const first = await start({ world: dir, port: 0, version: VERSION, onLog: quiet, seed: 11, gen: { type: 'flat' } });
+  await first.stop();
+  const p = path.join(dir, 'server.json');
+  const file = JSON.parse(fs.readFileSync(p, 'utf8'));
+  file.settings = { maxPlayers: -1, viewDistance: 9999, name: 7, port: 'x', saveEvery: 0 };
+  fs.writeFileSync(p, JSON.stringify(file));
+  const lines = [];
+  const again = await start({ world: dir, port: 0, version: VERSION, onLog: (l) => lines.push(l) });
+  try {
+    assert.equal(again.host.settings.maxPlayers, 1);
+    assert.equal(again.host.viewDistance, 12);
+    assert.equal(again.host.settings.saveEvery, 10);
+    assert.ok(!lines.some((l) => /error|fail/i.test(l)), lines.join('\n'));
+  } finally { await again.stop(); }
+});

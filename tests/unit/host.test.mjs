@@ -436,3 +436,63 @@ test('a player with the same mods joins and the welcome carries the id table', a
   assert.deepEqual(a.welcome.ids.blocks, { 'gears:cog': 70 });
   assert.deepEqual(a.welcome.mods, mods);
 });
+
+// ---------- Settings (step 5) ----------
+test('a full server refuses the next player, by its max players setting', async () => {
+  const h = await setup({ settings: { maxPlayers: 1 } });
+  const a = await join(h, 'Ada');
+  assert.ok(a.you);
+  const b = await join(h, 'Bo');
+  assert.equal(b.you, undefined);
+  assert.equal(b.last('refuse').reason, 'The server is full (1 players).');
+});
+
+test('a joining player is given the welcome message', async () => {
+  const h = await setup({ settings: { welcome: 'Hi' } });
+  const a = await join(h, 'Ada');
+  await settle();
+  assert.ok(a.of('chat').some((m) => m.from === null && m.text === 'Hi'));
+  const plain = await setup();
+  const b = await join(plain, 'Bo');
+  await settle();
+  assert.deepEqual(b.of('chat').map((m) => m.text), ['Bo joined']);
+});
+
+test('an invite lasts as long as the invite days setting, unless it names its own', async () => {
+  let now = 1e12;
+  const h = await setup({ settings: { inviteDays: 2 }, clock: () => now });
+  assert.equal(readInvite(h.host.makeInvite()).expires, now + 2 * 24 * 3600 * 1000);
+  assert.equal(readInvite(h.host.makeInvite({ days: 5 })).expires, now + 5 * 24 * 3600 * 1000);
+});
+
+test('settings change while people play: nobody is kicked, and what changed is named', async () => {
+  const h = await setup();
+  const a = await join(h, 'Ada'), b = await join(h, 'Bo');
+  const r = h.host.applySettings({ ...h.host.settings, maxPlayers: 1, port: 50000, viewDistance: 3 });
+  assert.deepEqual(r.changed.sort(), ['maxPlayers', 'port', 'viewDistance']);
+  assert.deepEqual(r.restart, ['port']);
+  assert.equal(h.host.sessions.size, 2);
+  assert.equal(h.host.settings.maxPlayers, 1);
+  assert.equal(h.host.viewDistance, 3);
+  await ticks(h, 21);
+  assert.equal(a.last('world').viewDistance, 3, 'games hear the new cap');
+  const c = await join(h, 'Cy');
+  assert.equal(c.last('refuse').reason, 'The server is full (1 players).');
+  assert.ok(b.you);
+  assert.deepEqual(h.host.applySettings(h.host.settings), { changed: [], restart: [] });
+  // Junk is cleaned, not trusted.
+  h.host.applySettings({ maxPlayers: 'lots', viewDistance: 9999 });
+  assert.equal(h.host.settings.maxPlayers, 10);
+  assert.equal(h.host.viewDistance, 12);
+});
+
+test('settings are kept in server.json, and screen-only mods are let in by their setting', async () => {
+  const h = await setup({ settings: { allowClientMods: true, name: 'The Den' } });
+  assert.equal(h.host.serverFile().settings.allowClientMods, true);
+  assert.equal(h.host.info.name, 'The Den');
+  const a = await join(h, 'Ada', { hello: { mods: [{ id: 'map', name: 'Map', version: '1.0.0', environment: 'client' }] } });
+  assert.ok(a.you, 'a screen-only mod is allowed');
+  const strict = await setup();
+  const b = await join(strict, 'Bo', { hello: { mods: [{ id: 'map', name: 'Map', version: '1.0.0', environment: 'client' }] } });
+  assert.equal(b.you, undefined);
+});

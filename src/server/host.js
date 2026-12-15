@@ -19,8 +19,8 @@ import { EV } from '../engine/events.js';
 import { LIT } from '../world.js';
 import { HOST } from '../save/format3.js';
 import { writeFolder, readPlayer, writePlayer, readServerFile, writeServerFile } from './folder.js';
+import { cleanSettings, RESTART_KEYS } from './settings.js';
 
-export const MAX_PLAYERS = 10;
 const HEAR = 32;                 // sounds and particles with a place reach players this near
 const EDITS_PER_TICK = 8;        // chunks' edits sent to a player per tick
 const GEN_PER_TICK = 4;          // chunks the server makes ready per tick (all players)
@@ -78,23 +78,28 @@ export class Host {
    * info: { name, version, mods, failedMods } (mods: [{ id, name, version, environment }] the server runs; failedMods: [{ id, name, error }] it could not load). identity: the server's key pair (secure.js makeIdentity).
    * clock: milliseconds. log(line). viewDistance: chunks. addresses(): where friends can reach the
    * server (for invites). records: saved player records by id, for players not playing now.
+   * settings: the server's settings (settings.js; default: those in server.json). info.name is the
+   * world's own name. `name` and `viewDistance`, when given, are used for this run instead of the
+   * settings' (Invite friends gives the name itself).
    */
   constructor({
-    engine, folder = null, info, identity, clock = () => Date.now(), log = () => {}, viewDistance = 8,
-    addresses = () => [`localhost:${PORT}`], records = {}, server = null,
+    engine, folder = null, info, identity, clock = () => Date.now(), log = () => {}, viewDistance = null,
+    addresses = () => [`localhost:${PORT}`], records = {}, server = null, settings = null, name = null,
   }) {
     this.engine = engine;
     this.folder = folder;
     this.info = { name: 'Blockhaven world', mods: [], ...info };
+    this.worldName = this.info.name;
+    this.given = { name: name || null, viewDistance };
     this.identity = identity;
     this.clock = clock;
     this.log = log;
-    this.viewDistance = Math.max(2, Math.min(16, viewDistance | 0));
-    this.simDistance = Math.min(this.viewDistance, SIM_MAX);
     this.addresses = addresses;
     this.fingerprint = fingerprintOf(createHash('sha256').update(unb64(identity.publicKey)).digest());
     const saved = server || (folder ? readServerFile(folder) : null) || {};
     this.server = { players: { ...(saved.players || {}) }, invites: [...(saved.invites || [])] };
+    this.settings = null;
+    this.applySettings(settings || saved.settings);
     this.records = new Map(Object.entries(records || {}));
     this.sessions = new Map(); // id -> session of a player playing now
     this.pending = new Set();  // connections still in the handshake or hello
@@ -119,7 +124,37 @@ export class Host {
 
   /** server.json as it should be written. */
   serverFile() {
-    return { players: this.server.players, invites: this.server.invites, identity: this.identity };
+    return { players: this.server.players, invites: this.server.invites, identity: this.identity, settings: this.settings };
+  }
+
+  // ---------- Settings ----------
+  /**
+   * Take new settings (cleaned here; anything is accepted). What can change while people play does:
+   * nobody is kicked by a lower player limit, and games hear a new view distance within a second.
+   * Returns { changed: [keys], restart: [those that wait for the server to start again] }.
+   */
+  applySettings(next) {
+    const clean = cleanSettings(next);
+    const first = !this.settings;
+    const changed = first ? [] : Object.keys(clean).filter((k) => clean[k] !== this.settings[k]);
+    this.settings = clean;
+    // What the server was told at its start holds until that setting itself is changed.
+    if (first) {
+      this.info.name = this.given.name || clean.name || this.worldName;
+      this.setView(this.given.viewDistance ?? clean.viewDistance);
+    }
+    if (changed.includes('name')) this.info.name = clean.name || this.worldName;
+    if (changed.includes('viewDistance')) this.setView(clean.viewDistance);
+    return { changed, restart: changed.filter((k) => RESTART_KEYS.includes(k)) };
+  }
+
+  /** How far players are sent the world (chunks). */
+  setView(chunks) {
+    const vd = Math.max(2, Math.min(16, chunks | 0));
+    if (vd === this.viewDistance) return;
+    this.viewDistance = vd;
+    this.simDistance = Math.min(vd, SIM_MAX);
+    if (this.sessions) for (const s of this.sessions.values()) s.doneAt = null;
   }
 
   // ---------- Joining ----------
@@ -163,7 +198,7 @@ export class Host {
     if (!hello || hello.m !== 'hello') return 'The game did not say hello.';
     if (this.stopping) return 'The server is closing.';
     if (hello.version !== this.info.version) return `This server plays Blockhaven ${this.info.version}; you have ${String(hello.version).slice(0, 40)}.`;
-    const differs = modsDiffer(this.info.mods, hello.mods, { allowClientMods: this.server.allowClientMods === true, failed: this.info.failedMods || [] });
+    const differs = modsDiffer(this.info.mods, hello.mods, { allowClientMods: this.settings.allowClientMods, failed: this.info.failedMods || [] });
     if (differs) return refusal(differs);
     const name = cleanName(hello.name);
     let who = null;
@@ -184,7 +219,7 @@ export class Host {
       } else return 'You need an invite to join this server. Ask the host for one.';
     }
     if (this.sessions.has(who.id)) return 'You are already playing on this server.';
-    if (this.sessions.size >= MAX_PLAYERS) return `The server is full (${MAX_PLAYERS} players).`;
+    if (this.sessions.size >= this.settings.maxPlayers) return `The server is full (${this.settings.maxPlayers} players).`;
     return who;
   }
 
@@ -214,6 +249,7 @@ export class Host {
     session.handle = (m) => this.message(session, m);
     session.conn.onClose(() => this.leave(session, 'left'));
     this.say(`${rec.name} joined`);
+    if (this.settings.welcome) this.tell(session, this.settings.welcome);
     emitServer('playerJoined', { player: ps });
   }
 
@@ -318,7 +354,7 @@ export class Host {
   /** Time, weather and difficulty to everyone now (they go out every second anyway). */
   sendWorld() {
     const e = this.engine;
-    const w = { m: 'world', time: e.time, weather: e.weather.serialize(), difficulty: e.difficulty };
+    const w = { m: 'world', time: e.time, weather: e.weather.serialize(), difficulty: e.difficulty, viewDistance: this.viewDistance };
     for (const s of this.sessions.values()) s.conn.send(w);
   }
 
@@ -535,9 +571,10 @@ export class Host {
   }
 
   // ---------- Invites ----------
-  /** A one-time invite, for a name if given, good for `days`. Returns the bh-invite text. */
-  makeInvite({ name = null, days = 7 } = {}) {
+  /** A one-time invite, for a name if given, good for `days` (default: the invite days setting). Returns the bh-invite text. */
+  makeInvite({ name = null, days = null } = {}) {
     const text = secret();
+    days = Number.isFinite(days) && days > 0 ? Math.min(days, 365) : this.settings.inviteDays;
     const expires = this.clock() + days * DAY_MS;
     this.server.invites.push({ hash: sha(text), name: name ? cleanName(name) || null : null, expires, used: null });
     return makeInvite({ server: this.info.name, addresses: this.addresses(), fingerprint: this.fingerprint, secret: text, expires });

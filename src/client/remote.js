@@ -317,6 +317,7 @@ export class RemoteEngine {
         this.time = m.time;
         this.difficulty = m.difficulty;
         if (m.weather?.type) this.weather.type = m.weather.type;
+        if (Number.isInteger(m.viewDistance)) this.viewDistance = m.viewDistance;
         break;
       case 'joined': this.roster.set(m.id, { id: m.id, name: m.name, admin: m.admin }); break;
       case 'left': this.roster.delete(m.id); this.others.delete(m.id); break;

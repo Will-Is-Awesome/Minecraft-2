@@ -18,7 +18,7 @@
 //   pos     { pos, vel, n }             the server moved this player (n: this placement's number; the game's
 //                                       moves carry it as `at`, and moves naming an older one are dropped)
 //   ev      { type, data }              an engine event for this player
-//   world   { time, weather, difficulty }
+//   world   { time, weather, difficulty, viewDistance }
 //   joined  { id, name, admin } / left { id, name, why }
 //   player  { id, name, admin }         a player's name or admin mark changed
 //   chat    { from, text }              from null: a server message

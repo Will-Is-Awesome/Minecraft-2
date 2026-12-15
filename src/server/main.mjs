@@ -25,6 +25,7 @@ import { Host } from './host.js';
 import { setIdTable, connectServer, connectNet, loadMods, emitServer, setModLog, modOfError } from '../modding.js';
 import { modList } from '../net/mods.js';
 import { readFolder, readServerFile } from './folder.js';
+import { cleanSettings } from './settings.js';
 import * as ways from './ways.js';
 
 const TICK = 0.05;
@@ -63,15 +64,23 @@ export function gameVersion() {
  * Start a server on a world folder (made when it has no world: from `seed` and `gen`).
  * addresses: where friends can reach it, as a list or (port) => list (default: the ways in, see
  * ways.js). upnp: ask the router to open the port. announce: say so on the home wifi. onWays(status).
+ * port, name, view and saveEvery default to the settings in the folder's server.json (settings.js);
+ * so do upnp and announce when `program` is set (the server run as a program), else they are off.
+ * What is given here is used for this run and not written over the settings.
  * Returns { port, host, stop(reason) }.
  */
 export async function start({
-  world, port = PORT, name = null, view = 8, version = gameVersion(), onLog = (line) => console.log(line),
-  seed = null, gen = null, addresses = null, saveEvery = 30, upnp = false, announce = false, onWays = null, mods = null,
+  world, port = null, name = null, view = null, version = gameVersion(), onLog = (line) => console.log(line),
+  seed = null, gen = null, addresses = null, saveEvery = null, upnp = null, announce = null, onWays = null, mods = null,
+  program = false,
 } = {}) {
   if (!world) throw new Error('A world folder is needed (--world <folder>)');
   const parts = readFolder(world);
   const saved = readServerFile(world) || {};
+  const settings = cleanSettings(saved.settings);
+  port ??= settings.port;
+  upnp ??= program ? settings.upnp : false;
+  announce ??= program ? settings.announce : false;
   const identity = saved.identity || await makeIdentity();
   // Mods' ids come from the world (new ones are written into it), so every game on it agrees; they
   // load before the world is made, as their ores and blocks are part of it.
@@ -94,8 +103,8 @@ export async function start({
     return out.length ? out : [`localhost:${actualPort}`];
   };
   const host = new Host({
-    engine, folder: world, identity, log: onLog, viewDistance: view, records: parts?.players || {},
-    info: { name: name || parts?.world.name || path.basename(path.resolve(world)), version, mods: running, failedMods: failed },
+    engine, folder: world, identity, log: onLog, viewDistance: view, name, records: parts?.players || {}, settings,
+    info: { name: parts?.world.name || path.basename(path.resolve(world)), version, mods: running, failedMods: failed },
     addresses: () => (typeof addresses === 'function' ? addresses(actualPort) : addresses || own()),
   });
   host.ways = status;
@@ -130,9 +139,13 @@ export async function start({
     while (behind >= TICK && n < MAX_CATCH_UP) { host.tick(TICK); emitServer('tick', { dt: TICK }); behind -= TICK; n++; }
     if (behind >= TICK) behind = 0; // too far behind: the world slows down rather than racing
   }, TICK * 1000);
+  // Saved every `saveEvery` seconds (the setting, which can change while the server runs).
+  let savedAt = Date.now();
   const saver = setInterval(() => {
+    if (Date.now() - savedAt < (saveEvery ?? host.settings.saveEvery) * 1000) return;
+    savedAt = Date.now();
     try { host.save(); } catch (err) { onLog(`Saving failed: ${err.message}`); }
-  }, saveEvery * 1000);
+  }, 1000);
   emitServer('ready', {});
   onLog(`${host.info.name}: listening on port ${actualPort}`);
   for (const a of list) onLog(`${a.kind === 'wifi' ? 'Home wifi' : 'Tailscale'}: ${a.label}:${actualPort}`);
@@ -230,8 +243,9 @@ async function main() {
     });
   }
   const args = parseArgs(process.argv.slice(2));
-  // As a program the server opens the router's port and announces itself on the wifi, unless told not to.
-  server = await start({ upnp: true, announce: true, ...args, onLog, onWays: (w) => tell({ type: 'ways', ways: w }) });
+  // As a program the server opens the router's port and announces itself on the wifi, unless its
+  // settings or the command line say not to.
+  server = await start({ program: true, ...args, onLog, onWays: (w) => tell({ type: 'ways', ways: w }) });
   tell({ type: 'ready', port: server.port, fingerprint: server.host.fingerprint, ways: server.host.ways });
 }
 
