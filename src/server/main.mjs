@@ -1,7 +1,7 @@
 // The server process (multiplayer step 2): one world folder, its Engine and a Host, behind a
 // WebSocket server. The game starts it for Invite friends; the Server app will start the same file.
 //
-//   node src/server/main.mjs --world <folder> [--port 47474] [--name <text>] [--view 8] [--seed N] [--flat]
+//   node src/server/main.mjs --world <folder> [--port 47474] [--name <text>] [--view 8] [--seed N] [--flat | --type <world type>]
 //                            [--no-upnp] [--no-announce] [--mods <launcher mods manifest>]
 //
 // --mods: the mods the launcher resolved (as it gives the game, docs/launch-contract.md in the
@@ -195,7 +195,7 @@ function statusOf(server) {
   return {
     name: host.info.name, version: host.info.version, port: server.port, fingerprint: host.fingerprint, ways: host.ways || null,
     settings: host.settings, mods: host.info.mods || [], failedMods: host.info.failedMods || [],
-    world: { difficulty: e.difficulty, time: e.time, weather: e.weather.type, seed: e.seed },
+    world: { difficulty: e.difficulty, time: e.time, weather: e.weather.type, seed: e.seed, type: e.world.settings?.type || 'standard' },
     online: host.online().map((p) => ({ ...p, mode: e.players.get(p.id)?.mode || 'survival' })),
     players: Object.entries(host.server.players).map(([id, p]) => ({
       id, name: p.name, admin: host.isAdmin(id), first: p.first ?? null, last: p.last ?? null, online: host.sessions.has(id),
@@ -271,6 +271,7 @@ function parseArgs(argv) {
     else if (a === '--view') o.view = Number(argv[++i]);
     else if (a === '--seed') o.seed = Number(argv[++i]);
     else if (a === '--flat') o.gen = { type: 'flat' };
+    else if (a === '--type') o.gen = { type: argv[++i] }; // a world type of the game's (gensettings.js), for a new world
     else if (a === '--game-version') o.version = argv[++i];
     else if (a === '--no-upnp') o.upnp = false;
     else if (a === '--no-announce') o.announce = false;
@@ -280,8 +281,14 @@ function parseArgs(argv) {
 }
 
 async function main() {
-  const parent = process.parentPort || null; // an Electron utility process
-  const tell = (msg) => { if (parent) parent.postMessage(msg); };
+  // Whoever started the server and steers it: an Electron utility process's parent (the game, the
+  // Server app), or a Node parent that forked it.
+  const parent = process.parentPort || null;
+  const nodeParent = !parent && typeof process.send === 'function';
+  const tell = (msg) => {
+    if (parent) parent.postMessage(msg);
+    else if (nodeParent && process.connected) process.send(msg, (err) => { if (err) { /* the parent went away */ } });
+  };
   const onLog = (text) => { console.log(text); tell({ type: 'log', text }); };
   let server = null, closing = false;
   const shutdown = async (code, reason) => {
@@ -310,17 +317,26 @@ async function main() {
   process.on('SIGINT', () => shutdown(0));
   process.on('SIGTERM', () => shutdown(0));
   if (process.send) process.on('disconnect', () => shutdown(0, 'The host left.'));
-  if (parent) {
-    parent.on('message', (e) => {
-      const msg = e.data || {};
-      if (msg.type === 'stop') shutdown(0, typeof msg.reason === 'string' ? msg.reason : undefined);
-      else if (server) control(server, msg, tell);
-    });
-  }
+  const heard = (msg) => {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'stop') shutdown(0, typeof msg.reason === 'string' ? msg.reason : undefined);
+    else if (server) control(server, msg, tell);
+  };
+  if (parent) parent.on('message', (e) => heard(e.data));
+  else if (nodeParent) process.on('message', heard);
   const args = parseArgs(process.argv.slice(2));
   // As a program the server opens the router's port and announces itself on the wifi, unless its
   // settings or the command line say not to.
-  server = await start({ program: true, ...args, onLog, onWays: (w) => tell({ type: 'ways', ways: w }) });
+  try {
+    server = await start({ program: true, ...args, onLog, onWays: (w) => tell({ type: 'ways', ways: w }) });
+  } catch (err) {
+    // Whoever started it is told why in plain words ({ type: 'failed', error }), then it ends.
+    const error = err?.code === 'EADDRINUSE' ? `Port ${err.port ?? args.port} is already in use on this computer.` : String(err?.message || err);
+    console.error(error);
+    tell({ type: 'failed', error });
+    setTimeout(() => process.exit(1), 100);
+    return;
+  }
   watch(server, tell);
   tell({ type: 'ready', port: server.port, fingerprint: server.host.fingerprint, ways: server.host.ways });
 }

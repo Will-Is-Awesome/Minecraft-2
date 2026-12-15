@@ -144,3 +144,46 @@ test('the app is told when the people on the server change', async () => {
     await until(() => pushed.filter((m) => m.type === 'players').length === 3);
   } finally { await server.stop(); }
 });
+
+test('run by plain Node (not Electron) the server takes the same messages from its parent', async () => {
+  const { fork } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const main = fileURLToPath(new URL('../../src/server/main.mjs', import.meta.url));
+  const dir = tmp();
+  const child = fork(main, ['--world', dir, '--port', '0', '--type', 'flat', '--seed', '77', '--no-upnp', '--no-announce', '--game-version', VERSION], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+  const got = [];
+  child.on('message', (m) => got.push(m));
+  const exited = new Promise((r) => child.once('exit', r));
+  try {
+    await until(() => got.some((m) => m.type === 'ready'), 20000);
+    const ready = got.find((m) => m.type === 'ready');
+    assert.ok(ready.port > 0 && ready.fingerprint);
+    child.send({ type: 'status', id: 1 });
+    await until(() => got.some((m) => m.type === 'status'));
+    const s = got.find((m) => m.type === 'status');
+    assert.equal(s.id, 1);
+    assert.equal(s.port, ready.port);
+    assert.deepEqual([s.world.seed, s.world.type], [77, 'flat']);
+    child.send({ type: 'stop', reason: 'Done' });
+    assert.equal(await exited, 0);
+    assert.ok(fs.existsSync(path.join(dir, 'world.json')), 'saved on the way out');
+  } finally { child.kill(); }
+});
+
+test('a server that cannot start says why in plain words before it ends', async () => {
+  const { fork } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const net = await import('node:net');
+  const main = fileURLToPath(new URL('../../src/server/main.mjs', import.meta.url));
+  const taken = net.createServer();
+  await new Promise((r) => taken.listen(0, r));
+  const port = taken.address().port;
+  const child = fork(main, ['--world', tmp(), '--port', String(port), '--type', 'flat', '--no-upnp', '--no-announce'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+  const got = [];
+  child.on('message', (m) => got.push(m));
+  try {
+    const code = await new Promise((r) => child.once('exit', r));
+    assert.equal(code, 1);
+    assert.deepEqual(got.filter((m) => m.type === 'failed'), [{ type: 'failed', error: `Port ${port} is already in use on this computer.` }]);
+  } finally { child.kill(); taken.close(); }
+});
