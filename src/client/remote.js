@@ -118,6 +118,7 @@ export class RemoteEngine {
     this.entities = new EntityManager(this.world, () => [ps.body], { play() {} });
     this.entities.mirror = true;
     this.roster = new Map((welcome.players || []).map((p) => [p.id, p])); // who is playing
+    this.posN = 0; // the number of the server's last placement of this player (see 'pos')
     this.others = new Map(); // other players near: id -> { pos, yaw, pitch, held, flags }
     this.edited = new Set(); // chunks whose edits have arrived
     this.editWaiters = [];
@@ -221,6 +222,7 @@ export class RemoteEngine {
     m.vel = [...(a.vel || [0, 0, 0])];
     m.yaw = a.yaw; m.pitch = a.pitch; m.fly = Boolean(a.fly);
     m.sneaking = Boolean(a.sneaking); // for the server's mods (a player's stats)
+    m.at = this.posN; // the last placement by the server this game heard of
     if (this.clock() - this.lastMove >= MOVE_EVERY) this.flush();
     return {};
   }
@@ -308,6 +310,7 @@ export class RemoteEngine {
         body.vel = [...(m.vel || [0, 0, 0])];
         body.fallDist = 0;
         this.move = null; // what was walked before the correction no longer counts
+        if (Number.isInteger(m.n)) this.posN = m.n; // moves from here on name this placement
         break;
       case 'ev': this.event(m.type, m.data || {}); break;
       case 'world':

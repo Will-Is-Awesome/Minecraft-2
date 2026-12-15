@@ -94,8 +94,11 @@ branch (plan `docs/superpowers/plans/2026-12-14-multiplayer-3-mod-api-2.md`): a 
 a server side and a client side, players are handles, `api.net` carries messages between the sides,
 mod data and the id table live in the world, a server checks players' mods and sends its ids, and
 Invite friends runs the host's mods. Game 2.6 refuses 1.x mods with the reason, so the published
-Haven Unbound mods (1.4) don't load on this branch until step 4 moves them to 2.0 (Haven Unbound
-3.0). Modding-Support's docs, examples and `bhmod` for 2.0 are on its branch of the same name
+Haven Unbound mods (1.4) don't load on this branch. Step 4, Haven Unbound 3.0, is built on branches
+of the same name in Blockhaven-Mods and Blockhaven-Modpacks: all 16 mods are 3.0.0 on mod API 2.0
+(what a mod does for a player is done for that player; machines and waystones are the world's; the
+minimap is a client mod), and the pack is 3.0.0. Neither is published: they go out with the 2.6
+release (step 6). `tests/e2e/mods2online.mjs` plays the pack with three players on a server. Modding-Support's docs, examples and `bhmod` for 2.0 are on its branch of the same name
 (`docs/moving-to-2.0.md` is the authors' guide). The launcher passing `--launcher-dir` (one identity
 key per launcher) and the Server app come in step 5. New content moves to 2.7.
 Known after step 2: the server makes new chunks on its main thread, so when many players explore new

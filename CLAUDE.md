@@ -12,12 +12,14 @@ npm run test:e2e              # every e2e file in turn; takes well over 10 minut
 npm start                     # the game in Electron
 ```
 
-- `tests/e2e/mods.mjs` and `mods2.mjs` need a Blockhaven-Mods checkout.
+- `tests/e2e/mods.mjs`, `mods2.mjs` and `mods2online.mjs` need a Blockhaven-Mods checkout.
   `BLOCKHAVEN_MODS_REPO=<mods>/repository node tests/e2e/mods.mjs` checks that the published
   Haven Unbound files (made for mod API 1.x) are refused and the game still starts.
-  `BLOCKHAVEN_MODS=<mods>/mods node tests/e2e/mods2.mjs` tests the 2.x sources (about 210 checks;
-  `MODS2_ONLY=brassworks,base` runs only those sections); they are made for mod API 1.4, so it fails
-  and `run.mjs` skips it until multiplayer step 4 moves them to mod API 2.0.
+  `BLOCKHAVEN_MODS=<mods>/mods node tests/e2e/mods2.mjs` tests the 3.x sources in single-player
+  (about 210 checks, well over 10 minutes; `MODS2_ONLY=brassworks,base` runs only those sections),
+  and `BLOCKHAVEN_MODS=<mods>/mods node tests/e2e/mods2online.mjs` all 16 on a server with three
+  players. `run.mjs` runs both when `BLOCKHAVEN_MODS` is set. A mod keeps its data in the world
+  (`engine.modData`), not in browser storage.
 - Lighting: `tests/unit/light.test.mjs` (how sky light spreads) and `tests/e2e/light.mjs` (held light, block
   sounds rendered offline).
 - Multiplayer: `tests/e2e/multiplayer.mjs` (three games in one browser on a server in the test

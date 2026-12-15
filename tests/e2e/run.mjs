@@ -6,10 +6,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
-// mods.mjs needs a Blockhaven-Mods checkout. mods2.mjs tests the Haven Unbound 2.x mods, which are
-// made for mod API 1.4: game 2.6 refuses them until step 4 of multiplayer moves them to mod API 2.0.
-const skip = new Set(['lib.mjs', 'run.mjs', 'mods.mjs', 'mods2.mjs']);
-if (fs.existsSync(path.join(dir, 'mods2.mjs'))) console.log('skipping mods2.mjs: the Haven Unbound mods move to mod API 2.0 in multiplayer step 4');
+// mods.mjs, mods2.mjs and mods2online.mjs need a Blockhaven-Mods checkout: mods.mjs is run by hand
+// (BLOCKHAVEN_MODS_REPO); the other two run here when BLOCKHAVEN_MODS names its mods/ folder.
+const skip = new Set(['lib.mjs', 'run.mjs', 'mods.mjs']);
+if (!process.env.BLOCKHAVEN_MODS) {
+  for (const f of ['mods2.mjs', 'mods2online.mjs']) skip.add(f);
+  console.log('skipping mods2.mjs and mods2online.mjs: set BLOCKHAVEN_MODS to <Blockhaven-Mods>/mods to run them');
+}
 // *.electron.mjs files drive the desktop app and are run by hand (under xvfb-run on Linux).
 const files = fs.readdirSync(dir).filter((f) => f.endsWith('.mjs') && !f.endsWith('.electron.mjs') && !skip.has(f)).sort();
 const failed = [];

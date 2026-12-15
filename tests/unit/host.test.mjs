@@ -258,6 +258,29 @@ test('a step into a block the game did not know of yet is refused', async () => 
   assert.equal(a.of('pos').length, n, 'not refused');
 });
 
+test('a move made before the game heard it was put elsewhere does not undo that', async () => {
+  // A mod teleports a player (a lift, a waystone) while their game's movement is still arriving.
+  const h = await setup();
+  const a = await join(h, 'Ada');
+  const body = h.engine.players.get(a.you).body;
+  const old = [...body.pos];
+  const there = [old[0], old[1] + 12, old[2]]; // straight up: no step is too fast across
+  h.host.teleport(a.you, there);
+  send(a, { t: 'move', dt: 0.05, pos: old, vel: [0, 0, 0] }); // walked before the game knew
+  await settle();
+  assert.deepEqual([...body.pos], there);
+  const told = a.last('pos');
+  assert.deepEqual(told.pos, there);
+  assert.ok(Number.isInteger(told.n) && told.n > 0, 'the placement is numbered');
+  send(a, { t: 'move', dt: 0.05, pos: old, vel: [0, 0, 0], at: told.n - 1 }); // another late one
+  await settle();
+  assert.deepEqual([...body.pos], there);
+  // Once the game has heard (its moves name the placement), it moves on from there.
+  send(a, { t: 'move', dt: 0.05, pos: [there[0] + 0.1, there[1], there[2]], vel: [2, 0, 0], at: told.n });
+  await settle();
+  assert.ok(Math.abs(body.pos[0] - (there[0] + 0.1)) < 1e-9);
+});
+
 // ---------- Invite rules (Task 8) ----------
 
 const helloWith = (secret, extra = {}) => ({ invite: false, hello: { invite: secret, ...extra } });

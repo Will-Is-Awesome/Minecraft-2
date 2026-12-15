@@ -1,6 +1,7 @@
-// The 2.x Haven Unbound mods in the real game.
+// The Haven Unbound mods (3.x, mod API 2.0) in the real game, single-player: both sides of every
+// mod run in the page. With two players on a server: mods2online.mjs.
 // BLOCKHAVEN_MODS=/path/to/mods node tests/e2e/mods2.mjs
-// Takes the mods in that folder whose version is 2.x (the published 1.0.0 ones have mods.mjs).
+// Takes the mods in that folder whose version is 3.x (the published 1.x and 2.x files have mods.mjs).
 //
 // How to add a section (one per task; append it above the summary() call at the bottom):
 //
@@ -46,11 +47,11 @@ for (const id of fs.readdirSync(MODS).sort()) {
   const f = path.join(MODS, id, 'blockhaven.mod.json');
   if (!fs.existsSync(f)) continue;
   const m = JSON.parse(fs.readFileSync(f, 'utf8'));
-  if (/^2\./.test(String(m.version))) man[id] = m;
+  if (/^3\./.test(String(m.version))) man[id] = m;
 }
 const MODS2 = Object.keys(man).sort();
-if (!MODS2.length) { console.log('no 2.x mods yet'); process.exit(0); }
-console.log(`game ${VERSION}: ${MODS2.length} 2.x mods: ${MODS2.join(', ')}`);
+if (!MODS2.length) { console.log('no 3.x mods yet'); process.exit(0); }
+console.log(`game ${VERSION}: ${MODS2.length} 3.x mods: ${MODS2.join(', ')}`);
 const ONLY = process.env.MODS2_ONLY ? process.env.MODS2_ONLY.split(',').map((s) => s.trim()) : null;
 const want = (id) => (id === 'base' || id === 'all' || MODS2.includes(id)) && (!ONLY || ONLY.includes(id));
 
@@ -80,7 +81,7 @@ async function withMods(ids, fn, { init = null } = {}) {
   const order = loadSet(ids);
   const host = (base) => ({
     // As the desktop game passes them: modApi read from each mod's blockhaven.mod.json.
-    mods: order.map((id) => ({ id, name: man[id].name, version: man[id].version, modApi: man[id].modApi, base: `${base}_mods/${id}/`, entrypoints: man[id].entrypoints })),
+    mods: order.map((id) => ({ id, name: man[id].name, version: man[id].version, modApi: man[id].modApi, environment: man[id].environment, base: `${base}_mods/${id}/`, entrypoints: man[id].entrypoints })),
     playerName: 'Tester',
     gameVersion: VERSION,
   });
@@ -960,7 +961,7 @@ if (want('hearthside_kitchen')) {
     // the wild form within a 2-second step, and then stays when a block next to it changes; a ripe
     // bush planted on farmland stays a crop.
     const old = await page.evaluate(async ({ ids, ripeId, wildId }) => {
-      const { emit } = await import('/src/modding.js');
+      const { emitServer: emit } = await import('/src/modding.js');
       const { world, player } = window.game;
       const p0 = player.pos.map(Math.floor);
       const q = [p0[0] + 4, p0[1] + 3, p0[2] + 4], f = [q[0] + 3, q[1], q[2]];
@@ -1351,10 +1352,7 @@ if (want('wayfarer_stones')) {
         const placed = id !== undefined && game.placeBlock({ hit: [x, y, z], normal: [0, 1, 0], id: ids.STONE, point: [x + 0.5, y + 1, z + 0.5] }, id);
         at.push({ placed, p: [x, y + 1, z], got: world.getBlock(x, y + 1, z), biome: BIOME_NAMES[world.biomeAt(x, z)] });
       }
-      let saved = null;
-      for (let i = 0; i < localStorage.length; i++) {
-        try { const v = JSON.parse(localStorage.getItem(localStorage.key(i))); if (v && v.mods && v.mods.wayfarer_stones) saved = v.mods.wayfarer_stones; } catch { /* not JSON */ }
-      }
+      const saved = structuredClone(window.game.engine.modData.wayfarer_stones ?? null); // what the mod keeps (2.0: with the world)
       return { at, saved };
     }, ids);
     const names = (stones.saved?.stones || []).map((s) => s.name);
@@ -1370,9 +1368,9 @@ if (want('wayfarer_stones')) {
       id: (n) => n, events: { on: (ev, fn) => { handlers[ev] = fn; } },
       storage: { get: (k, d) => (k in kept ? kept[k] : d), set: (k, v) => { kept[k] = v; } },
       world: { biome: () => 'amber_woods' }, biomes: { info: (k) => (k === 'amber_woods' ? { key: k, name: 'Stand-in Name' } : null) },
-      ui: { toast: () => {}, sound: () => {} }, achievements: { has: () => false, grant: () => true },
+      side: 'server',
     });
-    handlers.blockPlaced({ x: 1, y: 2, z: 3, id: 'wayfarer_stones:waystone' });
+    handlers.blockPlaced({ x: 1, y: 2, z: 3, id: 'wayfarer_stones:waystone', player: null });
     check('wayfarer_stones: a waystone takes its name from api.biomes.info (stand-in api: "Stand-in Name", not "Amber Woods")',
       kept.stones?.[0]?.name === 'Stand-in Name', J(kept));
 
@@ -1410,10 +1408,7 @@ if (want('wayfarer_stones')) {
       game.inv.slots.fill(null);
       game.useHeld();
       const pos = player.pos.slice();
-      let saved = null;
-      for (let i = 0; i < localStorage.length; i++) {
-        try { const v = JSON.parse(localStorage.getItem(localStorage.key(i))); if (v && v.mods && v.mods.wayfarer_stones) saved = v.mods.wayfarer_stones; } catch { /* not JSON */ }
-      }
+      const saved = structuredClone(window.game.engine.modData.wayfarer_stones ?? null); // what the mod keeps (2.0: with the world)
       return { pos, toast: document.getElementById('block-name').textContent, stones: (saved?.stones || []).map((s) => [s.x, s.y, s.z]) };
     }, { A, Bst });
     check('wayfarer_stones: travelling to a waystone that is gone is refused with a message; the player stays and its entry is dropped',
@@ -1615,7 +1610,7 @@ if (want('brassworks')) {
     const M = (k) => ids[`brassworks:${k}`];
     const J = (x) => JSON.stringify(x);
     const ticks = (n, dt) => page.evaluate(async ({ n, dt }) => {
-      const { emit } = await import('/src/modding.js');
+      const { emitServer: emit } = await import('/src/modding.js');
       for (let i = 0; i < n; i++) emit('tick', { dt });
     }, { n, dt });
     const box = (p) => page.evaluate(`(${boxSrc})(${J(p)})`);
@@ -1641,7 +1636,7 @@ if (want('brassworks')) {
     });
     check('brassworks: registers its four (generator, drill rig, harvester, brass gear)',
       J(reg) === J(['brass_gear', 'cobble_generator', 'crop_harvester', 'drill_rig']), J(reg));
-    check('brassworks: depends on deepvein_ores ^2.0.0 only', J(man.brassworks.dependencies) === J({ deepvein_ores: '^2.0.0' }) && !man.brassworks.optionalDependencies,
+    check('brassworks: depends on deepvein_ores ^3.0.0 only', J(man.brassworks.dependencies) === J({ deepvein_ores: '^3.0.0' }) && !man.brassworks.optionalDependencies,
       J({ dependencies: man.brassworks.dependencies, optional: man.brassworks.optionalDependencies }));
 
     const BR = ids['deepvein_ores:brass_ingot'], G = M('brass_gear'), C = ids.COBBLE, N = ids.BRONZE_INGOT;
@@ -1829,10 +1824,7 @@ if (want('brassworks')) {
       await ticks(20, 2);
       const after = await page.evaluate(({ ws }) => {
         const { world } = window.game;
-        let saved = null;
-        for (let i = 0; i < localStorage.length; i++) {
-          try { const v = JSON.parse(localStorage.getItem(localStorage.key(i))); if (v && v.mods && v.mods.wayfarer_stones) saved = v.mods.wayfarer_stones; } catch { /* not JSON */ }
-        }
+        const saved = structuredClone(window.game.engine.modData.wayfarer_stones ?? null); // what the mod keeps (2.0: with the world)
         return { above: world.getBlock(ws.stone[0], ws.stone[1] + 1, ws.stone[2]), stone: world.getBlock(...ws.stone), entries: (saved?.stones || []).map((s) => [s.x, s.y, s.z]) };
       }, { ws });
       check('brassworks: a drill above a wayfarer_stones waystone digs down to it and stops; the waystone and its entry stay',
@@ -1896,13 +1888,10 @@ if (want('brassworks')) {
       world.setBlock(...POS.drill, ids['brassworks:drill_rig']);
       return true;
     }, { POS, ids });
-    await page.evaluate(async () => { const { emit } = await import('/src/modding.js'); for (let i = 0; i < 2; i++) emit('tick', { dt: 2 }); });
+    await page.evaluate(async () => { const { emitServer: emit } = await import('/src/modding.js'); for (let i = 0; i < 2; i++) emit('tick', { dt: 2 }); });
     const r = await page.evaluate(({ POS }) => {
       const held = (p) => { const d = window.game.world.dataAt(...p); const o = {}; for (const s of d?.slots || []) if (s) o[s.id] = (o[s.id] || 0) + s.count; return o; };
-      let saved = null;
-      for (let i = 0; i < localStorage.length; i++) {
-        try { const v = JSON.parse(localStorage.getItem(localStorage.key(i))); if (v && v.mods && v.mods.brassworks) saved = v.mods.brassworks; } catch { /* not JSON */ }
-      }
+      const saved = structuredClone(window.game.engine.modData.brassworks ?? null); // what the mod keeps (2.0: with the world)
       return { gen: held(POS.gen), drill: held(POS.drill), saved: saved && saved.machines };
     }, { POS });
     const gk = POS.gen.join(), dk = POS.drill.join();
@@ -2377,7 +2366,7 @@ if (want('feller_and_vein')) {
     // A log another mod's script breaks (blockBroken with `by`, mod API 1.4) fells nothing, even with
     // an axe in hand: only the player's own cut does.
     const scripted = await page.evaluate(async (ids) => {
-      const { emit } = await import('/src/modding.js');
+      const { emitServer: emit } = await import('/src/modding.js');
       const { world, player, inv } = window.game;
       player.mode = 'survival';
       const p0 = player.pos.map(Math.floor), x = p0[0] + 20, y = p0[1] + 60, z = p0[2] + 20;
@@ -2387,7 +2376,7 @@ if (want('feller_and_vein')) {
       inv.slots.fill(null);
       for (let i = 0; i < 9; i++) inv.slots[i] = { id: ids.AXE_IRON, count: 1, dur: 200 };
       world.setBlock(x, y, z, 0);
-      emit('blockBroken', { x, y, z, id: ids.LOG, by: 'some_mod' }, { scripted: true });
+      emit('blockBroken', { x, y, z, id: ids.LOG, by: 'some_mod', player: null });
       let logs = 0;
       for (let dy = 1; dy <= 5; dy++) if (world.getBlock(x, y + dy, z) === ids.LOG) logs++;
       return { logs };

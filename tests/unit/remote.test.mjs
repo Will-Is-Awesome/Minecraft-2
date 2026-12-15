@@ -184,3 +184,28 @@ test('a player\'s sneaking reaches the server with their movement', async () => 
     a.close();
   } finally { h.done(); }
 });
+
+test('after the server puts a player somewhere, their moves name that placement', async () => {
+  const h = await server();
+  try {
+    const a = await joinRemote(h, 'Ada');
+    const body = a.players.get(LOCAL).body;
+    await settle();
+    const ps = h.engine.players.get(a.you);
+    const there = [ps.body.pos[0] + 20, ps.body.pos[1] + 12, ps.body.pos[2]];
+    h.host.teleport(a.you, there);
+    // Movement still on its way must not bring the player back.
+    a.act(LOCAL, { t: 'move', dt: 0.05, pos: [...body.pos], vel: [0, 0, 0], yaw: 0, pitch: 0 });
+    a.flush();
+    await until(() => Math.abs(a.players.get(LOCAL).body.pos[0] - there[0]) < 1e-6, 8000);
+    assert.deepEqual([...ps.body.pos], there);
+    const b2 = a.players.get(LOCAL).body;
+    const moves = [], send = a.conn.send.bind(a.conn);
+    a.conn.send = (m) => { if (m.m === 'act' && m.a.t === 'move') moves.push(m.a); send(m); };
+    a.act(LOCAL, { t: 'move', dt: 0.05, pos: [b2.pos[0] + 0.1, b2.pos[1], b2.pos[2]], vel: [2, 0, 0], yaw: 0, pitch: 0 });
+    a.flush();
+    await until(() => Math.abs(ps.body.pos[0] - (there[0] + 0.1)) < 1e-6, 8000);
+    assert.ok(moves.length >= 1 && moves.every((m) => Number.isInteger(m.at) && m.at > 0), JSON.stringify(moves));
+    a.close();
+  } finally { h.done(); }
+});

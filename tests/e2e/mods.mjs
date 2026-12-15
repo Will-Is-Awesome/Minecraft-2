@@ -2,9 +2,9 @@
 // are each refused with the reason, and the game still starts. As the launcher passes them:
 // BLOCKHAVEN_MODS_REPO=/path/to/repository node tests/e2e/mods.mjs  (each published 1.0.0 file,
 //   <repository>/mods/<id>/<id>-1.0.0.bhmod, is unpacked into a temporary folder)
-// BLOCKHAVEN_MODS=/path/to/mods node tests/e2e/mods.mjs  (mod folders: the 2.x sources, until
-//   step 4 of multiplayer moves them to mod API 2.0)
-// The full checks of the 2.x mods are mods2.mjs (skipped by run.mjs until then).
+// BLOCKHAVEN_MODS=/path/to/mods node tests/e2e/mods.mjs  (folders of mods made for 1.x, such as
+//   the 2.1.x sources from Blockhaven-Mods' history)
+// The Haven Unbound 3.x mods (mod API 2.0) are tested by mods2.mjs and mods2online.mjs.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

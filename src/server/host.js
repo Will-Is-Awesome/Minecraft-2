@@ -128,7 +128,7 @@ export class Host {
    * handshake and the hello.
    */
   connect(raw, from = null) {
-    const session = { from, id: null, name: null, conn: null, key: null, sent: new Set(), doneAt: null, fields: {}, ach: null, posRef: null, entsShown: false, since: 0, count: 0, acts: 0, screenActed: false };
+    const session = { from, id: null, name: null, conn: null, key: null, sent: new Set(), doneAt: null, fields: {}, ach: null, posRef: null, posN: 0, entsShown: false, since: 0, count: 0, acts: 0, screenActed: false };
     const fromHere = from == null ? 0 : [...this.pending].filter((p) => p.from === from).length;
     if (this.stopping || this.pending.size >= MAX_PENDING || fromHere >= MAX_PENDING_FROM_ONE) { try { raw.close(); } catch { /* gone */ } return session; }
     this.pending.add(session);
@@ -353,6 +353,14 @@ export class Host {
       if (ps.mode !== 'creative') a.fly = false;
       for (const k of ['yaw', 'pitch', 'dt', 'moved', 'landedFall']) if (a[k] !== undefined && !Number.isFinite(a[k])) delete a[k];
     }
+    if (a.t === 'move') {
+      // The server put the player somewhere new (a mod's teleport, a respawn) and their game has
+      // not heard yet: say so now, and drop movement made before it heard (it names an older
+      // placement), or the late step would carry the player back.
+      if (ps.body.pos !== session.posRef) this.sendPos(session, ps);
+      if ((a.at | 0) !== session.posN) return;
+      delete a.at;
+    }
     const before = a.t === 'move' ? [...ps.body.pos] : null;
     const stuck = before ? ps.body.collides() : false;
     let r;
@@ -365,10 +373,14 @@ export class Host {
       ps.lastPos = [...before];
       r = { pos: before };
     }
-    if (a.t === 'move' && r && r.pos) {
-      session.posRef = ps.body.pos;
-      session.conn.send({ m: 'pos', pos: [...ps.body.pos], vel: [0, 0, 0] });
-    }
+    if (a.t === 'move' && r && r.pos) this.sendPos(session, ps, [0, 0, 0]);
+  }
+
+  /** Tell a player's game where the server has put them. Each placement is numbered: the game's moves name the last one it heard of. */
+  sendPos(session, ps, vel = ps.body.vel) {
+    session.posRef = ps.body.pos;
+    session.posN++;
+    session.conn.send({ m: 'pos', pos: [...ps.body.pos], vel: [...vel], n: session.posN });
   }
 
   // ---------- What players are sent ----------
@@ -469,7 +481,7 @@ export class Host {
       const ps = this.engine.players.get(s.id);
       if (!ps) continue;
       // The server put the player somewhere new (respawn, teleport).
-      if (ps.body.pos !== s.posRef) { s.posRef = ps.body.pos; s.conn.send({ m: 'pos', pos: [...ps.body.pos], vel: [...ps.body.vel] }); }
+      if (ps.body.pos !== s.posRef) this.sendPos(s, ps);
       this.sendEdits(s, ps);
       this.sendEnts(s, ps);
       if (this.ticks % 2 === 0) this.sendSelf(s, ps);

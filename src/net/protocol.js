@@ -15,7 +15,8 @@
 //   block   { x, y, z, id }             a block changed
 //   ents    { t, mobs, items, players } positions, 20 times a second
 //   self    { ...PlayerState fields }   the player's own state, when it changes
-//   pos     { pos, vel }                the server moved this player
+//   pos     { pos, vel, n }             the server moved this player (n: this placement's number; the game's
+//                                       moves carry it as `at`, and moves naming an older one are dropped)
 //   ev      { type, data }              an engine event for this player
 //   world   { time, weather, difficulty }
 //   joined  { id, name, admin } / left { id, name, why }

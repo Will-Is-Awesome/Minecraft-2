@@ -151,7 +151,7 @@ if (!remote) {
   // A world from another installation or a server may number a mod's blocks differently: say so.
   idClash = [...new Set(idClashes(idTable(), engine.ids).map((k) => k.split(':')[0]))];
   engine.ids = mergeIdTables(idTable(), engine.ids);
-  const old = save && !save.modData ? worlds.takeOldModStore(worldId) : null;
+  const old = !save?.modData ? worlds.takeOldModStore(worldId) : null; // a world last saved by 2.5 (or never saved)
   if (old) { engine.modData = old; oldModStore = true; }
 }
 const playEngineEvent = (type, data) => {
@@ -1213,7 +1213,8 @@ requestAnimationFrame(frame);
 // The running game, for the mod API (see modding.js). The client side is this player's own game:
 // the world it draws, its player and what it shows. In single-player the server side is the engine,
 // as this player (LOCAL); on a server it is the server's.
-const myState = () => engine.players.get(remote ? remote.you : LOCAL);
+// (`ps` is this player's state either way: the engine's own, or the copy the server keeps up to date.)
+const myState = () => ps;
 const modClient = {
   worldId,
   get world() { return world; },
