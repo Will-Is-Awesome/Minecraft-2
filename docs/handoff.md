@@ -79,6 +79,12 @@ on 2.5.1 press "Match mods to this version" once to get 2.1.0.
 
 ### Multiplayer (game 2.6.0, under way)
 
+2026-12-16: steps 1 to 5 are built, and the owner asked for a snapshot of everything: the game as
+`2.6.0-snapshot.1` (seen only by players who turned snapshots on), the launcher as
+`0.9.0-snapshot.1` and the Server app as `0.1.0-snapshot.1` (GitHub pre-releases: downloaded by
+hand, never offered to installed copies as an update). The 3.0.0 mods and pack are merged as
+sources and not published until the owner says.
+
 Design approved by the owner on 2026-12-12: `docs/superpowers/specs/2026-12-12-multiplayer-design.md`
 (server engine, network play, invites, ways in, mod API 2.0, Haven Unbound 3.0, Server app, launcher
 Servers section). Built in steps, one plan each. Step 1, the engine split, is built and tested on branch
