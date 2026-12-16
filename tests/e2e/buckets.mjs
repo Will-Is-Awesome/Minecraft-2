@@ -178,10 +178,10 @@ check('an empty bucket on flowing water picks nothing up', flowId !== ids.WATER 
 
 // ---------- a mod's preventDefault stops a bucket ----------
 await page.evaluate(async () => {
-  const src = 'export default (api) => { api.events.on("useItem", (e) => { if (window.blockBuckets) e.preventDefault(); }); };';
+  const src = 'export default (api) => { if (api.side === "server") api.events.on("useItem", (e) => { if (window.blockBuckets) e.preventDefault(); }); };';
   const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
   const { loadMods } = await import('/src/modding.js');
-  await loadMods([{ id: 'bucket_guard', name: 'Bucket guard', version: '1.0.0', base: location.href, entrypoints: { main: url } }]);
+  await loadMods([{ id: 'bucket_guard', name: 'Bucket guard', version: '1.0.0', modApi: '^2.0.0', base: location.href, entrypoints: { main: url } }]);
   window.blockBuckets = true;
 });
 await stand([P[0] + 0.5, P[1] + 0.01, P[2] + 0.5], 0, -1.55);

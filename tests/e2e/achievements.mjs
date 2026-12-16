@@ -406,17 +406,17 @@ check('in Creative the torch was placed', await page.evaluate(([x, y, z]) => win
 await openInv();
 await page.click('#inv-hotbar .slot:nth-child(2)');
 await closeInv();
-// 400 frames of movement, 2 blocks at a time (back and forth, so the player stays near).
+// 400 steps of movement, half a block at a time (back and forth, so the player stays near), reported
+// to the engine as the game reports each frame's step.
 await page.evaluate(() => {
-  const p = window.game.player;
-  const update = p.update;
-  window.moved = 0;
-  p.update = function (...a) { update.apply(this, a); this.pos[0] += window.moved++ % 2 ? -2 : 2; };
-  window.unwrapMove = () => { p.update = update; };
+  const g = window.game, p = g.player;
+  for (let i = 0; i < 400; i++) {
+    const from = [...p.pos];
+    p.pos[0] += i % 2 ? -0.5 : 0.5;
+    g.engine.act('local', { t: 'move', dt: 0.05, from, pos: p.pos, moved: 0.5, landedFall: 0 });
+  }
+  window.unwrapMove = () => {};
 });
-const m0 = Date.now();
-await page.waitForFunction(() => window.moved >= 400, null, { timeout: 240000, polling: 100 });
-console.log(`  (400 frames took ${Date.now() - m0} ms)`);
 await page.evaluate((home) => { window.unwrapMove(); const p = window.game.player; p.pos = [...home]; p.vel = [0, 0, 0]; }, home);
 await page.evaluate((ids) => {
   const g = window.game;
@@ -721,7 +721,9 @@ const T = await startGame({ query: '', title: true, init: `try { if (!sessionSto
   const page = T.page;
   const titleOrder = await page.evaluate(() => [...document.querySelectorAll('#t-main .title-buttons button')].map((b) => b.id));
   check('the title has Achievements between Singleplayer and Settings',
-    titleOrder.indexOf('t-achievements') === titleOrder.indexOf('t-single') + 1 && titleOrder.indexOf('t-open-settings') === titleOrder.indexOf('t-achievements') + 1, titleOrder.join());
+    // Multiplayer (2.6) sits beside Singleplayer.
+    titleOrder.indexOf('t-multi') === titleOrder.indexOf('t-single') + 1
+    && titleOrder.indexOf('t-achievements') === titleOrder.indexOf('t-multi') + 1 && titleOrder.indexOf('t-open-settings') === titleOrder.indexOf('t-achievements') + 1, titleOrder.join());
   const readT = () => page.evaluate(() => {
     const root = document.getElementById('t-ach-screen');
     const row = (id) => { const r = root.querySelector(`.ach-row[data-id="${id}"]`); return r && { cls: r.className, name: r.querySelector('.ach-name').firstChild.textContent, text: r.querySelector('.ach-text').textContent, tag: r.querySelector('.ach-tag')?.textContent || '' }; };
@@ -815,7 +817,7 @@ const T = await startGame({ query: '', title: true, init: `try { if (!sessionSto
 }
 await T.close();
 
-// ---------- a mod's own achievements (API 1.3) ----------
+// ---------- a mod's own achievements (API 1.3, on player handles since 2.0) ----------
 // A probe mod registers Pearl Diver and a hidden Baron (its name is markup, which must show as
 // text) and hands grant and has out on window.__probe. The host is set by an init script unless
 // localStorage has 'e2e-nomods', so the same world can be opened again without the mod.
@@ -825,10 +827,14 @@ await T.close();
   fs.writeFileSync(path.join(dir, 'probe', 'main.js'), `export default function (api) {
   api.achievements.register('pearl', { name: 'Pearl Diver', hint: 'Smelt a pearl.' });
   api.achievements.register('baron', { name: '<b>Baron</b>', hint: 'Hold the high ground.', hidden: true });
-  window.__probe = { grant: (key) => api.achievements.grant(key), has: (key) => api.achievements.has(key) };
+  // 2.0: achievements belong to a player: the server side grants them on the player's handle.
+  if (api.side === 'server') {
+    const me = () => api.players.list()[0];
+    window.__probe = { grant: (key) => me().achievements.grant(key), has: (key) => me().achievements.has(key) };
+  }
 }\n`);
   const hostInit = `(() => { if (localStorage.getItem('e2e-nomods')) return;
-    window.blockhavenHost = { mods: [{ id: 'probe', name: 'Probe', version: '1.0.0', modApi: '^1.3.0', base: location.origin + '/_mods/probe/', entrypoints: { main: 'main.js' } }], playerName: 'Tester' }; })();`;
+    window.blockhavenHost = { mods: [{ id: 'probe', name: 'Probe', version: '1.0.0', modApi: '^2.0.0', base: location.origin + '/_mods/probe/', entrypoints: { main: 'main.js' } }], playerName: 'Tester' }; })();`;
   const panelOf = (pg, sel) => pg.evaluate((sel) => {
     const root = document.querySelector(sel);
     const rows = [...root.querySelectorAll('.ach-row')];

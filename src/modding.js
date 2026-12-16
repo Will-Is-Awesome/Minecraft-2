@@ -13,14 +13,54 @@ import { BIOME_KEYS, BIOME_NAMES, BIOMES, UNDER_NAMES } from './biomes.js';
 import { WH } from './consts.js';
 import { blockDrops } from './blocks.js';
 import { EXTRA_TILES, TILE, MAX_TILE } from './textures.js';
-import { modTier, CROPS } from './content.js';
+import { CROPS } from './content.js';
 import { FACINGS } from './shapes.js';
 import { REDUCED } from './armor.js';
 import { tickCrop } from './farming.js';
-import { modStoreKey } from './worlds.js';
 import { removeModAchievements, registerAchievement, achievementById, UNDER_KEYS } from './achievements.js';
 
-export const MOD_API_VERSION = '1.4.0';
+export const MOD_API_VERSION = '2.0.0';
+
+// Does a mod's modApi range (as the launcher reads it: ^, ~, >=, >, <=, <, =, x-ranges, spaces for
+// "and", || for "or") include this game's API? No readable range means no.
+const parseV = (t) => {
+  const m = /^v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?$/.exec(t);
+  if (!m) return null;
+  return [1, 2, 3].map((i) => (m[i] === undefined || /[xX*]/.test(m[i]) ? null : +m[i]));
+};
+const cmp = (a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
+function comparator(c, v) {
+  const m = /^(\^|~|>=|<=|>|<|=)?\s*(.+)$/.exec(c);
+  if (!m) return false;
+  const p = parseV(m[2]);
+  if (!p) return false;
+  const lo = p.map((n) => n ?? 0);
+  const op = m[1] || '';
+  if (op === '' || op === '=') {
+    if (p[0] === null) return true;
+    if (p[1] === null) return v[0] === p[0];
+    if (p[2] === null) return v[0] === p[0] && v[1] === p[1];
+    return cmp(v, p) === 0;
+  }
+  if (op === '>=') return cmp(v, lo) >= 0;
+  if (op === '>') return cmp(v, lo) > 0;
+  if (op === '<=') return cmp(v, lo) <= 0;
+  if (op === '<') return cmp(v, lo) < 0;
+  if (op === '~') return cmp(v, lo) >= 0 && v[0] === lo[0] && (p[1] === null || v[1] === lo[1]);
+  // ^: the same leftmost non-zero part.
+  if (cmp(v, lo) < 0) return false;
+  if (lo[0] > 0 || p[1] === null) return v[0] === lo[0];
+  if (lo[1] > 0 || p[2] === null) return v[0] === 0 && v[1] === lo[1];
+  return cmp(v, lo) === 0;
+}
+export function supportsApi(range, version = MOD_API_VERSION) {
+  if (typeof range !== 'string' || !range.trim()) return false;
+  const v = parseV(version).map((n) => n ?? 0);
+  return range.split('||').some((alt) => {
+    const parts = alt.trim().replace(/(>=|<=|>|<|=|\^|~)\s+/g, '$1').split(/\s+/).filter(Boolean);
+    return parts.length > 0 && parts.every((c) => comparator(c, v));
+  });
+}
 
 // Ids handed to mods, in order. Blocks: 64..255, then 24576..65535 (the world stores 16-bit
 // block ids). Items: 1024..16383, then 65536 and up. Textures: the rest of the atlas.
@@ -33,8 +73,7 @@ const ID_KEY = 'blockhaven-mod-ids-v2';
 const KEY_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const TOOLS = ['pickaxe', 'axe', 'shovel', 'sword'];
 const ITEM_TOOLS = [...TOOLS, 'hoe']; // an item's tool.type (hoe from 1.3); a block's tool is one of TOOLS
-const SHAPES = ['cube', 'cross', 'slab', 'stairs'];
-const SHAPES_14 = [...SHAPES, 'pillar']; // pillar from 1.4
+const SHAPES = ['cube', 'cross', 'slab', 'stairs', 'pillar'];
 // The blocks a slab or stairs registers (1.3): [name suffix, fields]. The first is the one
 // returned, in the creative palette and dropped by the others.
 const FORMS = {
@@ -63,53 +102,117 @@ const LOOK_VECS = { n: [0, 0, -1], s: [0, 0, 1], e: [1, 0, 0], w: [-1, 0, 0] };
 const growCrop = (world, x, y, z, rnd) => tickCrop(world, x, y, z, rnd);
 const SOUNDS = ['stone', 'dirt', 'grass', 'sand', 'wood', 'glass', 'snow'];
 const UI_SOUNDS = ['place', 'break', 'swing', 'hit', 'eat', 'burp', 'splash', 'thunder', 'hurt'];
-const STORE_KEY = 'blockhaven-mod-store2';
 
-// Which API a mod was written for: the first version number in its declared modApi range
-// (the desktop game reads it from the mod's blockhaven.mod.json). No readable range means
-// before 1.3. A mod written before 1.3 keeps the old meanings: tool tiers 1-3 (3 = skyglass,
-// read through modTier) and ore heights for the old 128-tall world (144 is added).
-const writtenBefore = (mod, minor) => {
-  const m = typeof mod.modApi === 'string' ? /(\d+)\.(\d+)/.exec(mod.modApi) : null;
-  if (!m) return true;
-  const [a, b] = [+m[1], +m[2]];
-  return a < 1 || (a === 1 && b < minor);
+// ---------- sides (mod API 2.0) ----------
+// A mod's script runs on the server side (the engine: the world's rules and every player) and on the
+// client side (a player's own game: its screen, keys and the world it draws). A process has one or
+// both: a server process the server side, a game on a server the client side, single-player both.
+// Each side has its listeners and its connection; main.js (or the server) connects them.
+const SIDES = {
+  server: { listeners: new Map(), game: null }, // event -> [{ modId, fn }]
+  client: { listeners: new Map(), game: null },
 };
-export const writtenBefore13 = (mod) => writtenBefore(mod, 3);
-// The same rule for 1.4: a mod written before 1.4 gets exactly what game 2.5.0 gave it. Keys new in
-// 1.4 that 2.5.0 ignored stay ignored, values 2.5.0 refused stay refused, and blocks a script places
-// or breaks never send it events.
-export const writtenBefore14 = (mod) => writtenBefore(mod, 4);
+let processSides = ['server'];
+/** The events each side sends. chunkGenerated goes to the side that makes the process's world. */
+const SIDE_EVENTS = {
+  server: new Set(['ready', 'tick', 'blockBroken', 'blockPlaced', 'useItem', 'craft', 'smelt', 'bucketFilled', 'armorChanged', 'playerJoined', 'playerLeft', 'chunkGenerated']),
+  client: new Set(['ready', 'tick', 'chunkGenerated']),
+};
+/** The server side's connection: what the engine gives mods (engine.modGame). Unit tests may connect a stand-in. */
+export function connectServer(g) { SIDES.server.game = g; }
+/** The client side's connection: { world, player, inv, selected(), raycast(reach), sneaking(), toast, sound, panel, tileColor, getTime(), worldId }. */
+export function connectClient(g) { SIDES.client.game = g; }
+const needSide = (side) => {
+  const g = SIDES[side].game;
+  if (!g) throw new Error('The world is not loaded yet: use the world and player API from the "ready" event or later');
+  return g;
+};
+// ---------- a mod's handlers that fail ----------
+// A handler that throws, or returns a promise that rejects (an async handler), is reported once and
+// disabled; nothing a mod's handler does may stop the game or a server.
+let modLog = (text, err) => console.error(text, err);
+/** Where handler failures are reported: fn(text, error). The server sends them to its log. */
+export function setModLog(fn) { modLog = fn || ((text, err) => console.error(text, err)); }
+function runHandler(list, entry, what, args) {
+  if (entry.dead) return;
+  const drop = (e) => {
+    if (entry.dead) return;
+    entry.dead = true;
+    const k = list.indexOf(entry);
+    if (k >= 0) list.splice(k, 1);
+    modLog(`[${entry.modId}] ${what} handler failed and was disabled: ${e?.message ?? e}`, e);
+  };
+  try {
+    const out = entry.fn(...args);
+    if (out && typeof out.then === 'function') out.then(null, drop);
+  } catch (e) { drop(e); }
+}
+// Each loaded mod's folder URL, to tell a mod's error (from a timer, say) from the game's.
+const modBases = new Map(); // base URL -> mod id
+/** The id of the mod whose script an error came from (by its stack), or null. */
+export function modOfError(err) {
+  const stack = err && typeof err === 'object' && typeof err.stack === 'string' ? err.stack : '';
+  if (!stack) return null;
+  for (const [base, id] of modBases) if (stack.includes(base)) return id;
+  return null;
+}
 
-// The running game (world, player, inventory, ...). main.js connects it once
-// the world exists; until then the world/player API throws a clear error.
-let game = null;
-export function connectGame(g) { game = g; }
-const need = () => {
-  if (!game) throw new Error('The world is not loaded yet: use the world and player API from the "ready" event or later');
-  return game;
-};
+// ---------- messages between the sides (api.net, 2.0) ----------
+// A mod's message goes to the same mod's handlers for that name on the other side. The link
+// carries it: the host (server process), the remote engine (a game on a server) or localNet
+// (single-player). Data is JSON of at most MAX_NET_DATA characters, checked on send and on receipt.
+export const MAX_NET_DATA = 4096;
+const NET = { server: new Map(), client: new Map() }; // 'mod\nname' -> [{ modId, fn }]
+let netLink = null;
+/** Connect the messages' carrier: { toServer(mod, name, data), toClient(playerId | null (everyone), mod, name, data) }. */
+export function connectNet(link) { netLink = link; }
+// The data as it travels (a copy), or undefined when it is not JSON of at most MAX_NET_DATA characters.
+function netCopy(data) {
+  let text;
+  try { text = JSON.stringify(data); } catch { return undefined; }
+  if (typeof text !== 'string' || text.length > MAX_NET_DATA) return undefined;
+  return JSON.parse(text);
+}
+/**
+ * A message arrived for `side` (from the wire or the local loop): mod and name must be text and
+ * data within the limit, else it is dropped. On the server side `ps` is the sender (a PlayerState).
+ */
+export function receiveNet(side, mod, name, data, ps = null) {
+  if (typeof mod !== 'string' || typeof name !== 'string') return;
+  const list = NET[side]?.get(`${mod}\n${name}`);
+  if (!list || !list.length) return;
+  const copy = netCopy(data);
+  if (copy === undefined && data !== undefined) return;
+  if (side === 'server' && !ps) return;
+  for (const entry of [...list].reverse()) {
+    runHandler(list, entry, `net "${name}"`, [copy, side === 'server' ? handleFor.get(entry.modId)?.(ps) ?? null : undefined]);
+  }
+}
+/** Single-player's carrier: both sides in this page, delivered a microtask later. me(): the player's PlayerState. */
+export function localNet(me) {
+  return {
+    toServer: (mod, name, data) => queueMicrotask(() => receiveNet('server', mod, name, data, me())),
+    toClient: (playerId, mod, name, data) => queueMicrotask(() => receiveNet('client', mod, name, data)),
+  };
+}
+
+// Each mod's handle maker (2.0): a PlayerState in a server event's `player` becomes that mod's handle.
+const handleFor = new Map(); // modId -> (ps) => handle
+const isPlayerState = (v) => !!v && typeof v === 'object' && 'inv' in v && 'body' in v && 'tracker' in v;
+const genSide = () => (processSides.includes('server') ? 'server' : 'client');
 const fl = Math.floor;
 
-// Per-world storage shared by all mods: each saved world has its own (see worlds.js).
-let store = null;
-let storeKey = null;
+// What mods keep (2.0): the world's modData on the server side (engine.modData), saved with it.
 function modStore(modId) {
-  const g = need();
-  const key = g.worldId ? modStoreKey(g.worldId) : STORE_KEY;
-  if (!store || storeKey !== key) {
-    storeKey = key;
-    try { store = JSON.parse(localStorage.getItem(key)); } catch { store = null; }
-    if (!store || typeof store !== 'object' || !store.mods) store = { seed: g.world.seed, mods: {} };
-  }
-  return (store.mods[modId] ||= {});
+  const data = needSide('server').modData;
+  if (!data) throw new Error('This world keeps no mod data');
+  return (data[modId] ||= {});
 }
-function saveStore() { try { localStorage.setItem(storeKey, JSON.stringify(store)); } catch { /* storage full */ } }
 
 // World generation hook: world.js calls this for each newly populated chunk.
 GEN_HOOKS.push((raw) => {
-  if (!listeners.get('chunkGenerated')?.length) return;
-  emit('chunkGenerated', {
+  if (!SIDES[genSide()].listeners.get('chunkGenerated')?.length) return;
+  emitTo(genSide(), 'chunkGenerated', {
     ...raw,
     setBlock: (x, y, z, ref) => raw.setBlock(fl(x), fl(y), fl(z), resolve(ref)),
     getBlock: (x, y, z) => raw.getBlock(fl(x), fl(y), fl(z)),
@@ -117,7 +220,6 @@ GEN_HOOKS.push((raw) => {
   });
 });
 
-const listeners = new Map(); // event -> [{ modId, fn, pre14 }]
 const undoers = new Map();   // modId -> [fn], run if the mod is rolled back
 const names = new Map();     // 'mod:key' -> id, for everything mods registered
 const tileOf = new Map();    // 'mod:texture' -> atlas tile index
@@ -125,15 +227,57 @@ export const loadedMods = []; // { id, name, version, ok, error }
 
 // Block and item ids are saved in worlds, so a mod's things keep the same ids
 // between sessions. The table lives next to the save in localStorage.
-let idTable;
+// 2.0: a server gives the world's table (setIdTable) and allocation reads and writes that instead.
+let table;
+let tableGiven = false;
 function ids() {
-  if (!idTable) {
-    try { idTable = JSON.parse(localStorage.getItem(ID_KEY)) || {}; } catch { idTable = {}; }
-    idTable.blocks ||= {}; idTable.items ||= {};
+  if (!table) {
+    try { table = JSON.parse(localStorage.getItem(ID_KEY)) || {}; } catch { table = {}; }
+    table.blocks ||= {}; table.items ||= {};
   }
-  return idTable;
+  return table;
 }
-function saveIds() { try { localStorage.setItem(ID_KEY, JSON.stringify(ids())); } catch { /* storage full */ } }
+/**
+ * Allocate ids from this table ({ blocks, items }, kept and written to) instead of the installation's.
+ * Call before loadMods. null: the installation's again.
+ */
+export function setIdTable(t) {
+  table = t || null;
+  if (table) { table.blocks ||= {}; table.items ||= {}; }
+  tableGiven = Boolean(t);
+}
+/** The id table in use. */
+export function idTable() { return ids(); }
+/**
+ * The installation's table with a world's entries for keys it lacks (the installation's win, as its
+ * mods loaded with them). A world entry whose id the installation gives another key is left out,
+ * so no two keys share an id.
+ */
+export function mergeIdTables(mine, world) {
+  const part = (m = {}, w = {}) => {
+    const used = new Set(Object.values(m));
+    const out = { ...m };
+    for (const [k, id] of Object.entries(w)) if (!(k in out) && !used.has(id)) { out[k] = id; used.add(id); }
+    return out;
+  };
+  return { blocks: part(mine?.blocks, world?.blocks), items: part(mine?.items, world?.items) };
+}
+/**
+ * Keys a world numbers differently from the installation: the same key on another id, or a key on
+ * an id the installation gives another key. Their blocks and items in that world may show as others.
+ */
+export function idClashes(mine, world) {
+  const out = [];
+  for (const t of ['blocks', 'items']) {
+    const m = mine?.[t] || {}, w = world?.[t] || {};
+    const owner = new Map(Object.entries(m).map(([k, id]) => [id, k]));
+    for (const [k, id] of Object.entries(w)) {
+      if ((k in m && m[k] !== id) || (!(k in m) && owner.has(id))) out.push(k);
+    }
+  }
+  return out.sort();
+}
+function saveIds() { if (tableGiven) return; try { localStorage.setItem(ID_KEY, JSON.stringify(ids())); } catch { /* storage full */ } }
 
 function allocate(table, key, ranges, inUse) {
   const t = ids()[table];
@@ -192,9 +336,8 @@ function hashStr(str) {
 
 // ---------- the API given to each mod ----------
 // `life` is this load of the mod: { loaded, dead }, set by loadMods once it has loaded or failed.
-function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
-  const old = writtenBefore13(mod);
-  const pre14 = writtenBefore14(mod);
+function createApi(mod, base, pending, life = { loaded: false, dead: false }, side = 'server', twin = false) {
+  const need = () => needSide(side);
   // Shared by every section: errors read "<mod id>: <where>: <problem>".
   const fail = (where, problem) => { throw new Error(`${mod.id}: ${where}: ${problem}`); };
   /**
@@ -206,9 +349,18 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
     if (life.dead) throw new Error(`${mod.id}: this mod failed to load`);
     if (isNew && life.loaded) fail(section, 'register while the mod loads');
   };
-  /** A definition must be an object: before 1.3 only null was refused (it failed with a TypeError then). */
+  /**
+   * The second side in a process with both (single-player) registers nothing: the first side's
+   * registration stands, and this returns its id. It must name the same thing.
+   */
+  const twinId = (where, full) => {
+    const id = names.get(full);
+    if (id === undefined) fail(where, `"${full.slice(mod.id.length + 1)}" was not registered on the server side; register the same things on both sides`);
+    return id;
+  };
+  /** A definition must be an object. */
   const defAt = (where, def) => {
-    if (def === null || (!old && (typeof def !== 'object' || Array.isArray(def)))) fail(where, 'must be an object');
+    if (def === null || typeof def !== 'object' || Array.isArray(def)) fail(where, 'must be an object');
   };
   const refAt = (where, ref) => {
     let id;
@@ -227,7 +379,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
     if (!undoers.has(mod.id)) undoers.set(mod.id, []);
     undoers.get(mod.id).push(fn);
   };
-  const tierOf = (where, t, min) => (old ? modTier(t | 0 || min) : intAt(where, t ?? min, min, 7));
+  const tierOf = (where, t, min) => intAt(where, t ?? min, min, 7);
   let oreCount = 0;
   const qualify = (key) => {
     if (typeof key !== 'string' || !KEY_RE.test(key)) throw new Error(`Invalid key "${key}" (use lowercase letters, digits and _)`);
@@ -257,31 +409,20 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       return { any: ids, label: `any of ${ids.length}` };
     };
   };
-  // Shapeless, as before 1.3: checked and resolved once init has finished; counts stay lenient.
-  // A mod written before 1.3 keeps the old name check too: any id resolves, so air or a number
-  // nothing has still loads the mod, as before 1.3. Such a recipe is left out (warned): the
-  // screens cannot draw an item that does not exist. An unknown name is still an error.
-  const shapelessRef = old ? (where, ref) => {
-    try { return resolve(ref); } catch (e) { return fail(where, e.message); }
-  } : refAt;
+  // Shapeless: checked and resolved once init has finished.
   const addShapeless = (where, recipe) => late(() => {
     const [outRef, outN] = outputAt(`${where}.output`, recipe.output);
-    // Counts: lenient before 1.3; from 1.3 whole numbers 1-64, the output's within its stack.
-    const out = [shapelessRef(`${where}.output`, outRef), old ? outN | 0 || 1 : countAt(`${where}.output`, recipe.output, outN)];
-    if (!old) intAt(`${where}.output`, out[1], 1, Math.min(64, stackLimit(out[0])));
+    // Counts: whole numbers 1-64, the output's within its stack.
+    const out = [refAt(`${where}.output`, outRef), countAt(`${where}.output`, recipe.output, outN)];
+    intAt(`${where}.output`, out[1], 1, Math.min(64, stackLimit(out[0])));
     if (!Array.isArray(recipe.inputs)) fail(`${where}.inputs`, 'must be a list of [name, count]');
     const inputs = recipe.inputs.map((e, j) => {
       const at = `${where}.inputs[${j}]`;
       if (!Array.isArray(e)) fail(at, 'must be [name, count]');
       const [r, n] = e;
-      const count = old ? n | 0 || 1 : intAt(at, e.length < 2 ? 1 : n, 1, 64);
-      return [Array.isArray(r) ? { any: r.map((x) => shapelessRef(at, x)), label: `any of ${r.length}` } : shapelessRef(at, r), count];
+      const count = intAt(at, e.length < 2 ? 1 : n, 1, 64);
+      return [Array.isArray(r) ? { any: r.map((x) => refAt(at, x)), label: `any of ${r.length}` } : refAt(at, r), count];
     });
-    const ids = [out[0], ...inputs.flatMap(([ing]) => (typeof ing === 'number' ? [ing] : ing.any))];
-    if (old && !ids.every(isKnownItem)) {
-      console.warn(`[${mod.id}] ${where}: names no block or item (${ids.filter((id) => !isKnownItem(id)).join(', ')}); left out`);
-      return;
-    }
     RECIPES.push({ out, in: inputs, mod: mod.id });
   });
   // Shaped (1.3): the pattern and key are checked now, names once init has finished.
@@ -324,8 +465,8 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       const rgb = hexColor(spec);
       if (rgb) EXTRA_TILES.set(tile, colorTile(rgb, hashStr(spec)));
       else {
-        EXTRA_TILES.set(tile, colorTile([255, 0, 255], 1)); // placeholder until the image loads
-        pending.push(imageTile(url(spec)).then((px) => EXTRA_TILES.set(tile, px), (e) => { throw new Error(`${name}: could not load texture ${spec} (${e.message || e})`); }));
+        EXTRA_TILES.set(tile, colorTile([255, 0, 255], 1)); // placeholder until the image loads (only where something draws)
+        if (processSides.includes('client')) pending.push(imageTile(url(spec)).then((px) => EXTRA_TILES.set(tile, px), (e) => { throw new Error(`${name}: could not load texture ${spec} (${e.message || e})`); }));
       }
     }
     return tile;
@@ -346,10 +487,131 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
     });
   };
 
+  // 1.4's api.player members, working on the player game gp() gives (2.0: a handle's player, or the
+  // client's own).
+  const playerMembers = (gp) => ({
+      position: () => [...gp().player.pos],
+      eye: () => gp().player.eye(),
+      /** Unit vector the player is looking along. */
+      look: () => gp().player.look(),
+      teleport(x, y, z) {
+        const p = gp().player;
+        p.pos = [+x, +y, +z]; p.vel = [0, 0, 0]; p.fallDist = 0;
+      },
+      /** The block the player is looking at within `reach`: { x, y, z, id, normal } or null. */
+      raycast: (reach = 5) => gp().raycast(reach),
+      stats() {
+        const p = gp().player;
+        return { health: p.health, hunger: p.hunger, saturation: p.saturation, air: p.air, mode: p.mode, onGround: p.onGround, sneaking: gp().sneaking(), velocity: [...p.vel] };
+      },
+      heal(n) { const p = gp().player; p.health = Math.min(20, p.health + Math.max(0, n)); },
+      feed(food, saturation = food * 0.6) { gp().player.eat(Math.max(0, food), Math.max(0, saturation)); },
+      /**
+       * Hurt the player. 1.4: { cause } one of 'mob', 'fall', 'lava', 'cactus' lets worn armor reduce
+       * the hit and wear, as for the game's own hits of that kind; without it armor plays no part.
+       */
+      damage(n, opts) {
+        const cause = opts && typeof opts === 'object' ? opts.cause : undefined;
+        if (cause === undefined) { gp().player.damage(Math.max(0, n)); return; }
+        if (!REDUCED.has(cause) || cause === 'player') fail('player.damage', 'cause must be mob, fall, lava or cactus');
+        gp().player.damage(Math.max(0, n), null, cause);
+      },
+      /** The selected hotbar stack: { id, count, slot } or null. */
+      heldItem() {
+        const g = gp(), s = g.inv.slots[g.selected()];
+        return s ? { id: s.id, count: s.count, slot: g.selected() } : null;
+      },
+      /** How many of an item the player carries. */
+      count: (ref) => gp().inv.countOf(resolve(ref)),
+      /** Give items; whatever doesn't fit drops at the player's feet. */
+      give(ref, n = 1) {
+        const g = gp(), id = resolve(ref);
+        const left = g.inv.add(id, n | 0);
+        if (left > 0) g.entities.spawnItem(id, left, ...g.player.pos);
+        g.refresh();
+      },
+      /** Take items if the player has enough (always succeeds in creative). Returns true if taken. */
+      take(ref, n = 1) {
+        const g = gp(), id = resolve(ref);
+        if (!g.player.survival) return true;
+        if (g.inv.countOf(id) < n) return false;
+        g.inv.remove(id, n); g.refresh();
+        return true;
+      },
+      /**
+       * The worn armor (1.4): { helmet, chestplate, leggings, boots }, each { id, count, durability }
+       * or null; durability is what is left, or null for a piece that does not wear.
+       */
+      armor: () => armorOf(gp().inv.armor),
+      /** Wear down the held tool by n uses. */
+      wearTool: (n = 1) => gp().wearTool(n),
+  });
+
+  // 2.0: on a client api.player is you, reading only; on the server there is no "the player".
+  const READ_PLAYER = ['position', 'eye', 'look', 'raycast', 'stats', 'heldItem', 'count', 'armor'];
+  const clientPlayer = () => {
+    const all = playerMembers(need), out = {};
+    for (const k of Object.keys(all)) {
+      out[k] = READ_PLAYER.includes(k) ? all[k] : () => { throw new Error(`${mod.id}: player.${k} works only on the server side (use the event's player there)`); };
+    }
+    return out;
+  };
+  const serverPlayer = () => {
+    const out = {};
+    for (const k of Object.keys(playerMembers(need))) {
+      out[k] = () => { throw new Error(`${mod.id}: api.player is the client's own player; on the server use the event's player or api.players`); };
+    }
+    return out;
+  };
+  // Server side: one handle per player (PlayerState), the same object every time.
+  const handles = new WeakMap();
+  const handleGame = new WeakMap(); // handle -> its player game (throws once the player left)
+  const isOnline = (ps) => SIDES.server.game?.engine?.players.get(ps.id) === ps;
+  const handleOf = (ps) => {
+    if (!ps) return null;
+    let h = handles.get(ps);
+    if (h) return h;
+    let game = null;
+    const gp = () => {
+      if (!isOnline(ps)) throw new Error(`${mod.id}: player ${ps.name} is not online`);
+      return (game ||= need().player(ps.id));
+    };
+    h = Object.freeze({
+      id: ps.id,
+      get name() { return ps.name; },
+      get online() { return isOnline(ps); },
+      ...playerMembers(gp),
+      toast: (text) => gp().toast(String(text)),
+      sound(name, pos) { if (UI_SOUNDS.includes(name)) gp().sound(name, pos ? { pos } : undefined); },
+      achievements: Object.freeze({
+        grant(key) { alive('achievements', false); const id = ownAchievement(key); return gp().grantAchievement(id) === true; },
+        has(key) { const id = ownAchievement(key); return gp().hasAchievement(id) === true; },
+      }),
+    });
+    handles.set(ps, h);
+    handleGame.set(h, gp);
+    return h;
+  };
+  if (side === 'server') handleFor.set(mod.id, handleOf);
+  const playersApi = () => ({
+    /** Every player in the world now, as handles. */
+    list: () => need().players().map(handleOf),
+    /** The player of that name in the world now, or null. */
+    byName(name) { const ps = need().players().find((p) => p.name === name); return ps ? handleOf(ps) : null; },
+  });
+  // This mod's full id for an achievement `key`, or an error: another mod's, the game's or an unknown one.
+  const ownAchievement = (key) => {
+    const id = typeof key === 'string' && key.startsWith(`${mod.id}:`) ? key : `${mod.id}:${key}`;
+    if (typeof key !== 'string' || achievementById(id)?.mod !== mod.id) fail('achievements', `unknown achievement "${key}"`);
+    return id;
+  };
+
   const api = {
     apiVersion: MOD_API_VERSION,
     mod: { id: mod.id, name: mod.name, version: mod.version },
-    host: window.blockhavenHost ? { playerName: window.blockhavenHost.playerName, gameVersion: window.blockhavenHost.gameVersion } : null,
+    host: globalThis.window?.blockhavenHost ? { playerName: globalThis.window.blockhavenHost.playerName, gameVersion: globalThis.window.blockhavenHost.gameVersion } : null,
+    /** Which side this copy of the API is on (2.0): 'server' or 'client'. */
+    side,
     log: (...a) => console.log(`[${mod.id}]`, ...a),
     warn: (...a) => console.warn(`[${mod.id}]`, ...a),
     /** URL of a file inside the mod, for fetch() or new Image(). */
@@ -375,13 +637,14 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       register(key, def = {}) {
         alive('blocks', false);
         const full = qualify(key);
+        if (twin) return twinId('blocks.register', full);
         defAt(`blocks.${key}`, def);
         const shape = def.shape || 'cube';
-        const shapes = pre14 ? SHAPES : SHAPES_14;
+        const shapes = SHAPES;
         if (!shapes.includes(shape)) fail(`blocks.${key}.shape`, `must be ${shapes.slice(0, -1).join(', ')} or ${shapes.at(-1)}`);
         // 1.4: a furnace (four facings, each lit and unlit) or a storage block (the chest's screen;
         // four facings when it has a front texture). 2.5.0 ignored both keys.
-        const furnace = !pre14 && !!def.furnace, storage = !pre14 && !!def.storage;
+        const furnace = !!def.furnace, storage = !!def.storage;
         if (furnace && (storage || shape !== 'cube')) fail(`blocks.${key}.furnace`, 'cannot be combined with storage or a shape other than cube');
         if (storage && shape !== 'cube') fail(`blocks.${key}.storage`, 'cannot be combined with a shape other than cube');
         const fronted = furnace || (storage && !!(def.textures && def.textures.front));
@@ -389,8 +652,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         for (const [sfx] of forms) if (names.has(full + sfx)) throw new Error(`${full + sfx} is already registered`);
         const part = shape === 'slab' || shape === 'stairs';
         if (part && def.transparent) fail(`blocks.${key}.transparent`, 'slabs and stairs cannot be transparent');
-        // Before 1.3 neither key meant anything, so an old mod's stray `full` is ignored as it was.
-        const fullRef = shape === 'slab' || !old ? def.full : undefined;
+        const fullRef = def.full;
         if (fullRef !== undefined && shape !== 'slab') fail(`blocks.${key}.full`, 'only slabs have a full block');
         if (part && def.gravity) fail(`blocks.${key}.gravity`, 'slabs and stairs cannot fall');
         if (def.tool != null && !TOOLS.includes(def.tool)) throw new Error(`${full}: tool must be one of ${TOOLS.join(', ')}`);
@@ -417,7 +679,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
           support: cross,
           sound: SOUNDS.includes(def.sound) ? def.sound : cross ? 'grass' : 'stone',
           mod: mod.id,
-          ...(!pre14 && def.interactive ? { interactive: true } : {}),
+          ...(def.interactive ? { interactive: true } : {}),
           ...(furnace ? { use: 'furnace', data: 'furnace', interactive: true } : {}),
           ...(storage ? { use: 'chest', data: 'chest', interactive: true } : {}),
           ...(fronted ? { front: texture(tx.front || tx.side || all, full) } : {}),
@@ -505,7 +767,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         if (!isBlockId(id) || !b || (b === BLOCKS[B.AIR] && id !== B.AIR)) return null;
         return {
           id, key: nameOf(id), name: b.name, shape: b.shape, hardness: b.hardness, tool: b.tool, tier: b.tier,
-          light: b.emit, solid: !!b.solid, transparent: !b.opaque, color: game && b.top !== undefined ? game.tileColor(b.top) : null,
+          light: b.emit, solid: !!b.solid, transparent: !b.opaque, color: SIDES.client.game && b.top !== undefined ? SIDES.client.game.tileColor(b.top) : null,
           // 1.4: does it act when right-clicked, or is it tracked by its mod? The item that places it
           // (what picking it gives), and its crop facts.
           interactive: !!(b.interactive || b.use || b.toggle),
@@ -526,10 +788,11 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       register(key, def = {}) {
         alive('items', false);
         const full = qualify(key);
+        if (twin) return twinId('items.register', full);
         defAt(`items.${key}`, def);
         if (names.has(full)) throw new Error(`${full} is already registered`);
         let armor = null;
-        if (def.armor != null && !old) { // before 1.3 `armor` meant nothing and is ignored, as it was
+        if (def.armor != null) {
           const at = `items.${key}.armor`, a = def.armor;
           if (def.tool) fail(at, 'an item cannot be both armor and a tool');
           if (typeof a !== 'object' || Array.isArray(a)) fail(at, 'must be { slot, points, durability }');
@@ -540,7 +803,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         const id = allocate('items', full, ITEM_IDS, itemTaken);
         const item = { id, name: String(def.name || key), tile: texture(def.texture || '#ff00ff', full), stack: Math.max(1, Math.min(64, def.stack ?? 64)), mod: mod.id, key: full };
         if (def.food) { item.food = +def.food; item.sat = +(def.saturation ?? def.food * 0.6); }
-        if (def.returns !== undefined && !pre14) {
+        if (def.returns !== undefined) {
           // 1.4: what is left in the slot when one is eaten (as the game's Tomato Soup leaves a Bowl).
           const ref = def.returns;
           late(() => {
@@ -589,9 +852,9 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
        * recipe book can still pick this one and craft it.
        */
       add(recipe) {
-        // Before 1.3 `pattern` meant nothing: an old mod's recipe with inputs stays shapeless.
-        const isShaped = !!recipe && typeof recipe === 'object' && recipe.pattern !== undefined && !(old && recipe.inputs !== undefined);
+        const isShaped = !!recipe && typeof recipe === 'object' && recipe.pattern !== undefined;
         alive('recipes', isShaped);
+        if (twin) return;
         const where = `recipes[${recipeCount++}]`;
         if (!recipe || typeof recipe !== 'object') fail(where, 'must be { output, inputs } or { output, pattern, key }');
         if (isShaped) addShaped(where, recipe);
@@ -603,6 +866,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
        */
       addSmelting(s) {
         alive('smelting', true);
+        if (twin) return;
         const where = `smelting[${smeltCount++}]`;
         if (!s || typeof s !== 'object') fail(where, 'must be { input, output }');
         const input = ingredientAt(`${where}.input`, s.input);
@@ -627,6 +891,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       /** Make an item burn in a furnace (1.3): { item: ref, seconds: 1-3200 }. An existing fuel keeps its time (warned). */
       addFuel(f) {
         alive('fuels', true);
+        if (twin) return;
         const where = `fuels[${fuelCount++}]`;
         if (!f || typeof f !== 'object') fail(where, 'must be { item, seconds }');
         const seconds = intAt(`${where}.seconds`, f.seconds, 1, 3200);
@@ -654,6 +919,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       register(key, def = {}) {
         alive('crops', true);
         const full = qualify(key), at = `crops.${key}`;
+        if (twin) return twinId('crops.register', full);
         defAt(at, def);
         const stages = def.stages;
         if (!Array.isArray(stages) || stages.length < 2 || stages.length > 8) fail(`${at}.stages`, 'must be 2 to 8 textures');
@@ -664,7 +930,7 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
         const seedRef = def.seed, name = String(def.name || key);
         // A wild form (1.4): a plant on grass that never grows and drops the harvest, as the game's
         // Wild Wheat and the like; the mod places it where it likes from chunkGenerated.
-        const wild = !pre14 && def.wild !== undefined;
+        const wild = def.wild !== undefined;
         const wildName = `${full}~wild`;
         if (wild && names.has(wildName)) throw new Error(`${wildName} is already registered`);
         const wildDrops = wild && def.wildDrops !== undefined ? dropsAt(`${at}.wildDrops`, def.wildDrops, false) : null;
@@ -712,33 +978,19 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
     },
 
     worldgen: {
-      /** Generate ore veins in stone: { block, veinsPerChunk, minY, maxY, size, deep (1.4: the block placed instead in Deepstone) } */
-      // Rows hold heights for sea level 192. Before 1.3 heights were for the old 128-tall
-      // world and are clamped, then raised by 144; from 1.3 they are real (1-495) and checked.
+      /** Generate ore veins in stone: { block, veinsPerChunk, minY, maxY, size, deep (the block placed instead in Deepstone) }; heights 1-495 (sea level 192). */
       addOre(o) {
         alive('ores', false);
+        if (twin) return;
         const where = `ores[${oreCount++}]`;
-        if (o === null || o === undefined || (!old && (typeof o !== 'object' || Array.isArray(o)))) fail(where, 'must be an object');
-        if (old) {
-          late(() => {
-            EXTRA_ORES.push({
-              block: resolve(o.block),
-              count: Math.max(0, Math.min(64, o.veinsPerChunk ?? 4)),
-              minY: Math.max(1, o.minY ?? 4) + 144,
-              maxY: Math.min(127, o.maxY ?? 64) + 144,
-              size: Math.max(1, Math.min(32, o.size ?? 5)),
-              mod: mod.id,
-            });
-          });
-          return;
-        }
+        if (o === null || o === undefined || typeof o !== 'object' || Array.isArray(o)) fail(where, 'must be an object');
         const minY = intAt(`${where}.minY`, o.minY ?? 148, 1, 495);
         const maxY = intAt(`${where}.maxY`, o.maxY ?? 208, 1, 495);
         if (minY > maxY) fail(`${where}.minY`, `must not be above maxY (${maxY})`);
         const count = intAt(`${where}.veinsPerChunk`, o.veinsPerChunk ?? 4, 0, 64);
         const size = intAt(`${where}.size`, o.size ?? 5, 1, 32);
         const blockRef = o.block;
-        const deepRef = pre14 ? undefined : o.deep; // 1.4: the form placed in Deepstone; 2.5.0 ignored the key
+        const deepRef = o.deep; // the form placed in Deepstone
         late(() => {
           const block = refAt(`${where}.block`, blockRef);
           if (!isBlockId(block) || block === B.AIR) fail(`${where}.block`, 'must be a block');
@@ -761,41 +1013,44 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       /**
        * Set a block (saved with the world). Returns true if it changed. 1.4: { events: true } sends
        * blockBroken for the block it replaces and blockPlaced for the new one, with `by` this mod's id,
-       * to mods written for 1.4 or later.
+       * to every mod.
        */
       setBlock(x, y, z, ref, opts = {}) {
-        const events = !pre14 && !!opts?.events; // 2.5.0 had no options here
+        const events = !!opts?.events;
         const g = need(), id = resolve(ref);
         x = fl(x); y = fl(y); z = fl(z);
         const old = events ? g.world.getBlock(x, y, z) : 0;
         if (!g.world.setBlock(x, y, z, id)) return false;
         if (events) {
-          if (old) emit('blockBroken', { x, y, z, id: old, by: mod.id }, { scripted: true });
-          if (id) emit('blockPlaced', { x, y, z, id, by: mod.id }, { scripted: true });
+          if (old) emitServer('blockBroken', { x, y, z, id: old, by: mod.id, player: null });
+          if (id) emitServer('blockPlaced', { x, y, z, id, by: mod.id, player: null });
         }
         return true;
       },
       /**
        * Break a block like the player would: particles, sound and (optionally) its drops. 1.4:
-       * { tool: 'held' } drops only what the held tool harvests and wears it as the player's breaking
-       * does; { events: true } sends blockBroken (with `by`) as setBlock does.
+       * { tool: 'held', player } drops only what that player's held tool harvests and wears it as
+       * their breaking does (2.0: player is a handle); { events: true } sends blockBroken (with `by`)
+       * as setBlock does.
        */
       breakBlock(x, y, z, opts = {}) {
         const drops = opts?.drops === undefined ? true : opts.drops;
-        // tool and events are 1.4: a mod written before it gets 2.5.0's breakBlock, which ignored them.
-        const tool = pre14 ? undefined : opts?.tool, events = !pre14 && !!opts?.events;
+        const tool = opts?.tool, events = !!opts?.events;
         if (tool !== undefined && tool !== 'held') fail('world.breakBlock', "tool must be 'held'");
         const g = need();
+        // 2.0: whose held tool: { player } is a handle (the event's player or one from api.players).
+        const pg = tool === 'held' ? handleGame.get(opts.player)?.() : null;
+        if (tool === 'held' && !pg) fail('world.breakBlock', "tool 'held' needs { player } (the event's player or one from api.players)");
         x = fl(x); y = fl(y); z = fl(z);
         const id = g.world.getBlock(x, y, z);
         if (!id || BLOCKS[id].hardness < 0 || !g.world.setBlock(x, y, z, B.AIR)) return false;
         const def = BLOCKS[id];
-        if (events) emit('blockBroken', { x, y, z, id, by: mod.id }, { scripted: true });
+        if (events) emitServer('blockBroken', { x, y, z, id, by: mod.id, player: null });
         g.entities.spawnParticles(id, x, y, z, 8);
         g.sound('break', { mat: def.sound, pos: [x + 0.5, y + 0.5, z + 0.5] });
-        const harvests = tool !== 'held' || canHarvest(def, g.heldTool());
+        const harvests = tool !== 'held' || canHarvest(def, pg.heldTool());
         if (drops && harvests) for (const [did, n] of blockDrops(id)) g.entities.spawnItem(did, n, x + 0.5, y + 0.3, z + 0.5);
-        if (tool === 'held' && g.player.survival && def.hardness > 0) g.wearTool(1);
+        if (tool === 'held' && pg.player.survival && def.hardness > 0) pg.wearTool(1);
         return true;
       },
       /**
@@ -902,63 +1157,8 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       nameOf: (id) => nameOf(id),
     },
 
-    player: {
-      position: () => [...need().player.pos],
-      eye: () => need().player.eye(),
-      /** Unit vector the player is looking along. */
-      look: () => need().player.look(),
-      teleport(x, y, z) {
-        const p = need().player;
-        p.pos = [+x, +y, +z]; p.vel = [0, 0, 0]; p.fallDist = 0;
-      },
-      /** The block the player is looking at within `reach`: { x, y, z, id, normal } or null. */
-      raycast: (reach = 5) => need().raycast(reach),
-      stats() {
-        const p = need().player;
-        return { health: p.health, hunger: p.hunger, saturation: p.saturation, air: p.air, mode: p.mode, onGround: p.onGround, sneaking: need().sneaking(), velocity: [...p.vel] };
-      },
-      heal(n) { const p = need().player; p.health = Math.min(20, p.health + Math.max(0, n)); },
-      feed(food, saturation = food * 0.6) { need().player.eat(Math.max(0, food), Math.max(0, saturation)); },
-      /**
-       * Hurt the player. 1.4: { cause } one of 'mob', 'fall', 'lava', 'cactus' lets worn armor reduce
-       * the hit and wear, as for the game's own hits of that kind; without it armor plays no part.
-       */
-      damage(n, opts) {
-        const cause = !pre14 && opts && typeof opts === 'object' ? opts.cause : undefined;
-        if (cause === undefined) { need().player.damage(Math.max(0, n)); return; }
-        if (!REDUCED.has(cause)) fail('player.damage', 'cause must be mob, fall, lava or cactus');
-        need().player.damage(Math.max(0, n), null, cause);
-      },
-      /** The selected hotbar stack: { id, count, slot } or null. */
-      heldItem() {
-        const g = need(), s = g.inv.slots[g.selected()];
-        return s ? { id: s.id, count: s.count, slot: g.selected() } : null;
-      },
-      /** How many of an item the player carries. */
-      count: (ref) => need().inv.countOf(resolve(ref)),
-      /** Give items; whatever doesn't fit drops at the player's feet. */
-      give(ref, n = 1) {
-        const g = need(), id = resolve(ref);
-        const left = g.inv.add(id, n | 0);
-        if (left > 0) g.entities.spawnItem(id, left, ...g.player.pos);
-        g.refresh();
-      },
-      /** Take items if the player has enough (always succeeds in creative). Returns true if taken. */
-      take(ref, n = 1) {
-        const g = need(), id = resolve(ref);
-        if (!g.player.survival) return true;
-        if (g.inv.countOf(id) < n) return false;
-        g.inv.remove(id, n); g.refresh();
-        return true;
-      },
-      /**
-       * The worn armor (1.4): { helmet, chestplate, leggings, boots }, each { id, count, durability }
-       * or null; durability is what is left, or null for a piece that does not wear.
-       */
-      armor: () => armorOf(need().inv.armor),
-      /** Wear down the held tool by n uses. */
-      wearTool: (n = 1) => need().wearTool(n),
-    },
+    player: side === 'client' ? clientPlayer() : serverPlayer(),
+    players: playersApi(),
 
     /**
      * Achievements (1.3): a mod's own, listed under Mods on the achievement screens while the mod is
@@ -969,17 +1169,15 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
       const MAX = 100;
       let count = 0;
       const isText = (v, max) => typeof v === 'string' && v.trim() !== '' && v.length <= max;
-      // This mod's full id for `key`, or an error: another mod's, the game's or an unknown one.
-      const own = (key) => {
-        const id = typeof key === 'string' && key.startsWith(`${mod.id}:`) ? key : `${mod.id}:${key}`;
-        if (typeof key !== 'string' || achievementById(id)?.mod !== mod.id) fail('achievements', `unknown achievement "${key}"`);
-        return id;
-      };
       return {
         /** Add one: { name (1-40 characters), hint (1-80), hidden? (true: '???' until earned) }. Returns 'mod:key'. */
         register(key, def) {
           alive('achievements', true);
           const at = `achievements.${key}`;
+          if (twin) {
+            if (achievementById(`${mod.id}:${key}`)?.mod !== mod.id) fail(at, 'was not registered on the server side; register the same things on both sides');
+            return `${mod.id}:${key}`;
+          }
           if (typeof key !== 'string' || !KEY_RE.test(key)) fail(at, 'Invalid key (use lowercase letters, digits and _)');
           if (achievementById(`${mod.id}:${key}`)) fail(at, 'already registered');
           if (count >= MAX) fail(at, `a mod can add at most ${MAX}`);
@@ -991,10 +1189,9 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
           count++;
           return id;
         },
-        /** Earn one of this mod's in the open world: true if it was earned now (only in Survival, once). Needs a loaded world. */
-        grant(key) { alive('achievements', false); const id = own(key); return need().grantAchievement(id) === true; },
-        /** Has the open world earned one of this mod's? Needs a loaded world. */
-        has(key) { const id = own(key); return need().hasAchievement(id) === true; },
+        // 2.0: achievements are each player's: player.achievements.grant / has.
+        grant() { alive('achievements', false); fail('achievements.grant', "use the player's achievements (player.achievements.grant)"); },
+        has() { fail('achievements.has', "use the player's achievements (player.achievements.has)"); },
       };
     })(),
 
@@ -1049,9 +1246,42 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
     },
 
     /** Small JSON storage for this mod, kept per world. */
+    /**
+     * Messages between this mod's halves (2.0). Client: send(name, data) to the server, on(name,
+     * fn(data)). Server: on(name, fn(data, player)), send(player, name, data) to one player,
+     * sendAll(name, data). data: JSON of at most 4096 characters.
+     */
+    net: {
+      on(name, fn) {
+        alive('net', false);
+        if (typeof name !== 'string' || !name) fail('net.on', 'name must be text');
+        if (typeof fn !== 'function') fail('net.on', 'needs a function');
+        const k = `${mod.id}\n${name}`;
+        if (!NET[side].has(k)) NET[side].set(k, []);
+        NET[side].get(k).push({ modId: mod.id, fn });
+      },
+      send(...a) {
+        alive('net', false);
+        const [player, name, data] = side === 'server' ? a : [null, ...a];
+        if (side === 'server' && !handleGame.has(player)) fail('net.send', 'player must be a player handle (the event\'s player or one from api.players)');
+        if (typeof name !== 'string' || !name) fail('net.send', 'name must be text');
+        const copy = netCopy(data);
+        if (copy === undefined) fail('net.send', `data must be JSON of at most ${MAX_NET_DATA} characters`);
+        if (!netLink) return;
+        if (side === 'server') { if (player.online) netLink.toClient(player.id, mod.id, name, copy); } else netLink.toServer(mod.id, name, copy);
+      },
+      sendAll(name, data) {
+        alive('net', false);
+        if (typeof name !== 'string' || !name) fail('net.send', 'name must be text');
+        const copy = netCopy(data);
+        if (copy === undefined) fail('net.send', `data must be JSON of at most ${MAX_NET_DATA} characters`);
+        if (netLink) netLink.toClient(null, mod.id, name, copy);
+      },
+    },
+
     storage: {
       get(key, fallback = null) { const v = modStore(mod.id)[key]; return v === undefined ? fallback : structuredClone(v); },
-      set(key, value) { modStore(mod.id)[key] = structuredClone(value); saveStore(); },
+      set(key, value) { modStore(mod.id)[key] = structuredClone(value); },
     },
 
     events: {
@@ -1066,18 +1296,38 @@ function createApi(mod, base, pending, life = { loaded: false, dead: false }) {
        * ({ x, y, z, id, item }: a bucket scooped the source at x, y, z; id is the fluid's block, item
        * the filled bucket). Scooping never sends blockBroken. All are sent in any game mode.
        * 1.4: blockBroken and blockPlaced carry `by` (null for the player, else the id of the mod whose
-       * script placed or broke it with events: those reach only mods written for 1.4 or later);
+       * script placed or broke it with events);
        * useItem has `defaultPrevented`; and 'armorChanged' ({ helmet, chestplate, leggings, boots },
        * as api.player.armor()) is sent when the pieces worn change.
        */
       on(event, fn) {
         alive('events', false);
+        if (!SIDE_EVENTS[side].has(event)) fail('events.on', `"${event}" is not sent on the ${side} side`);
+        const listeners = SIDES[side].listeners;
         if (!listeners.has(event)) listeners.set(event, []);
-        listeners.get(event).push({ modId: mod.id, fn, pre14 });
+        listeners.get(event).push({ modId: mod.id, fn });
       },
     },
   };
+  sideGuards(api, mod, side);
   return Object.freeze(api);
+}
+
+// Members that work on one side only (2.0). Anything not listed works on both.
+const SERVER_ONLY = ['world.setBlock', 'world.breakBlock', 'world.placeBlock', 'world.container', 'world.dropItem', 'world.setTime',
+  'blocks.memory', 'storage.get', 'storage.set', 'players.list', 'players.byName'];
+const CLIENT_ONLY = ['ui.toast', 'ui.sound', 'ui.panel', 'keys.register'];
+// net.send exists on both sides, with each side's arguments.
+SERVER_ONLY.push('net.sendAll');
+function sideGuards(api, mod, side) {
+  const block = (list, only) => {
+    for (const name of list) {
+      const [section, member] = name.split('.');
+      api[section][member] = () => { throw new Error(`${mod.id}: ${name} works only on the ${only} side`); };
+    }
+  };
+  if (side === 'client') block(SERVER_ONLY, 'server');
+  else block(CLIENT_ONLY, 'client');
 }
 
 // Resolve a reference to a block or item: a number, a vanilla name ("STONE",
@@ -1170,30 +1420,39 @@ function rollback(modId) {
   for (const list of [RECIPES, SMELTS, EXTRA_ORES]) {
     for (let i = list.length - 1; i >= 0; i--) if (list[i].mod === modId) list.splice(i, 1);
   }
-  for (const list of listeners.values()) {
-    for (let i = list.length - 1; i >= 0; i--) if (list[i].modId === modId) list.splice(i, 1);
+  for (const s of Object.values(SIDES)) {
+    for (const list of s.listeners.values()) {
+      for (let i = list.length - 1; i >= 0; i--) if (list[i].modId === modId) list.splice(i, 1);
+    }
   }
   removeModAchievements(modId);
+  handleFor.delete(modId);
+  for (const m of Object.values(NET)) for (const k of [...m.keys()]) if (k.startsWith(`${modId}\n`)) m.delete(k);
 }
 
-// Called by the game. A failing listener is reported once and then disabled. `scripted` (1.4):
-// the event comes from a mod's script (a block it placed or broke), and mods written before 1.4,
-// which never heard those, do not hear it.
-export function emit(event, payload, { scripted = false } = {}) {
-  const list = listeners.get(event);
+// Called by the game. A failing listener is reported once and then disabled.
+function emitTo(side, event, payload) {
+  const list = SIDES[side].listeners.get(event);
   if (!list) return;
-  for (let i = list.length - 1; i >= 0; i--) {
-    if (scripted && list[i].pre14) continue;
-    try { list[i].fn(payload); } catch (e) {
-      console.error(`[${list[i].modId}] "${event}" handler failed and was disabled:`, e);
-      list.splice(i, 1);
+  const ps = side === 'server' && payload && isPlayerState(payload.player) ? payload.player : null;
+  for (const entry of [...list].reverse()) {
+    let p = payload;
+    if (ps) {
+      // A copy per mod with its own handle; descriptors keep getters such as useItem's defaultPrevented.
+      p = Object.defineProperties({}, Object.getOwnPropertyDescriptors(payload));
+      p.player = handleFor.get(entry.modId)?.(ps) ?? null;
     }
+    runHandler(list, entry, `"${event}"`, [p]);
   }
 }
 
 // Sent by emitSoon, in order, once the click or step that queued them has finished.
 const soon = [];
-function flushSoon() { for (const [event, payload] of soon.splice(0)) emit(event, payload); }
+function flushSoon() { for (const [event, payload] of soon.splice(0)) emitServer(event, payload); }
+/** An event on the server side (the engine's rules). */
+export function emitServer(event, payload) { emitTo('server', event, payload); }
+/** An event on the client side (this player's own game). */
+export function emitClient(event, payload) { emitTo('client', event, payload); }
 /** A mod key was pressed while playing (main.js): its fn runs; one that throws is reported and disabled. */
 export function pressModKey(entry) {
   if (entry.dead) return;
@@ -1224,35 +1483,64 @@ function applyContent(api, content) {
   for (const [key, def] of Object.entries(content.achievements || {})) api.achievements.register(key, def);
 }
 
+/** Reads a mod's file by URL: the page fetches it; a server passes a reader for file: URLs. */
+async function fetchText(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.text();
+}
+
 /**
- * Load mods (already in dependency order). Each entry: { id, name, version, base, entrypoints }.
- * A mod that fails is skipped; the others still load.
+ * Load mods (already in dependency order). Each entry: { id, name, version, modApi, environment,
+ * base, entrypoints }. `sides`: the sides this process has ('server', 'client' or both, server
+ * first); a mod's content is applied once and its init runs once per side it runs on (a mod with
+ * environment 'client' only on a client side, 'server' only on a server side). `read(url)` reads a
+ * mod's content file. A mod that fails is skipped; the others still load.
  */
-export async function loadMods(mods) {
+export async function loadMods(mods, { sides = ['server'], read = fetchText } = {}) {
+  processSides = [...sides];
   const pending = [];
   pending.lateResolve = [];
   for (const m of mods) {
-    const record = { id: m.id, name: m.name || m.id, version: m.version, ok: true, error: null };
+    const environment = ['client', 'server'].includes(m.environment) ? m.environment : 'both';
+    const record = { id: m.id, name: m.name || m.id, version: m.version, environment, ok: true, error: null };
     loadedMods.push(record);
+    if (typeof m.base === 'string' && /^file:/.test(m.base)) modBases.set(m.base, m.id);
     const before = { tasks: pending.length, late: pending.lateResolve.length };
     const life = { loaded: false, dead: false };
+    if (!supportsApi(m.modApi)) {
+      record.ok = false;
+      record.error = `Made for mod API ${m.modApi || 'none given'}; this game runs mods made for mod API 2.0`;
+      console.error(`Mod ${m.id} not loaded: ${record.error}`);
+      continue;
+    }
+    const runs = processSides.filter((side) => environment === 'both' || environment === side);
+    if (!runs.length) {
+      record.skipped = environment; // runs only on the other side
+      continue;
+    }
     try {
-      const api = createApi(m, m.base, pending, life);
       const ep = m.entrypoints || {};
-      if (ep.content) {
-        const res = await fetch(new URL(ep.content, m.base));
-        if (!res.ok) throw new Error(`Could not read ${ep.content}`);
-        applyContent(api, await res.json());
-      }
+      let init = null;
       if (ep.main) {
         const module = await import(new URL(ep.main, m.base).toString());
-        const init = module.default || module.init;
+        init = module.default || module.init;
         if (typeof init !== 'function') throw new Error(`${ep.main} must export a default or init function`);
-        await init(api);
       }
-      // Run this mod's late steps now so errors are attributed to it.
-      for (const fn of pending.lateResolve.slice(before.late)) fn();
-      await Promise.all(pending.slice(before.tasks));
+      for (const [n, side] of runs.entries()) {
+        const api = createApi(m, m.base, pending, life, side, n > 0);
+        if (n === 0 && ep.content) {
+          let text;
+          try { text = await read(new URL(ep.content, m.base).toString()); } catch { throw new Error(`Could not read ${ep.content}`); }
+          applyContent(api, JSON.parse(text));
+        }
+        if (init) await init(api);
+        if (n === 0) {
+          // Run this mod's late steps now so errors are attributed to it.
+          for (const fn of pending.lateResolve.slice(before.late)) fn();
+          await Promise.all(pending.slice(before.tasks));
+        }
+      }
       undoers.delete(m.id); // loaded: nothing left to undo
       life.loaded = true;
       console.log(`Loaded mod ${m.id} ${m.version}`);

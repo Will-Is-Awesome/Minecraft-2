@@ -7,9 +7,16 @@ import { loadMods, MOD_API_VERSION } from './modding.js';
 const host = window.blockhavenHost || null;
 const mods = host && !host.safeMode ? host.mods || [] : [];
 // ?seed=… (for testing) goes straight into a world for that seed.
-const skipTitle = new URLSearchParams(location.search).has('seed');
+// ?invite=… or ?join=… goes straight onto a server; ?world=<id> into that world (after Invite friends).
+const query = new URLSearchParams(location.search);
+const joining = query.has('invite') || query.has('join');
+const skipTitle = query.has('seed') || joining || query.has('world');
 
-if (mods.length) {
+if (joining) {
+  // On a server: connect first, then load the mods' client side with the server's ids (joining.js).
+  const { joinServer } = await import('./client/joining.js');
+  await joinServer(query, mods);
+} else if (mods.length) {
   if (!skipTitle) {
     document.getElementById('title').hidden = false;
     document.getElementById('t-single').disabled = true;
@@ -17,7 +24,7 @@ if (mods.length) {
     status.hidden = false;
     status.textContent = `Loading ${mods.length} mod${mods.length === 1 ? '' : 's'}…`;
   }
-  await loadMods(mods);
+  await loadMods(mods, { sides: ['server', 'client'] }); // single-player: both sides in this page
 }
 
 window.blockhaven = Object.freeze({ modApi: MOD_API_VERSION, host });

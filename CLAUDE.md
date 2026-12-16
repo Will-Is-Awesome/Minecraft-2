@@ -6,20 +6,33 @@ for the builds players get through the launcher. No bundler and no framework.
 ## Commands
 
 ```bash
-npm test                      # unit tests (node --test), about 490, fast
+npm test                      # unit tests (node --test), about 580, fast
 node tests/e2e/<file>.mjs     # one end-to-end file in headless Chromium
 npm run test:e2e              # every e2e file in turn; takes well over 10 minutes
 npm start                     # the game in Electron
 ```
 
-- `tests/e2e/mods.mjs` and `mods2.mjs` test the Haven Unbound mods and need a Blockhaven-Mods
-  checkout: `BLOCKHAVEN_MODS_REPO=<mods>/repository node tests/e2e/mods.mjs` (published 1.0.0
-  files) and `BLOCKHAVEN_MODS=<mods>/mods node tests/e2e/mods2.mjs` (2.x sources, about 210
-  checks; `MODS2_ONLY=brassworks,base` runs only those sections).
+- `tests/e2e/mods.mjs`, `mods2.mjs` and `mods2online.mjs` need a Blockhaven-Mods checkout.
+  `BLOCKHAVEN_MODS_REPO=<mods>/repository node tests/e2e/mods.mjs` checks that the published
+  Haven Unbound files (made for mod API 1.x) are refused and the game still starts.
+  `BLOCKHAVEN_MODS=<mods>/mods node tests/e2e/mods2.mjs` tests the 3.x sources in single-player
+  (about 210 checks, well over 10 minutes; `MODS2_ONLY=brassworks,base` runs only those sections),
+  and `BLOCKHAVEN_MODS=<mods>/mods node tests/e2e/mods2online.mjs` all 16 on a server with three
+  players. `run.mjs` runs both when `BLOCKHAVEN_MODS` is set. A mod keeps its data in the world
+  (`engine.modData`), not in browser storage.
 - Lighting: `tests/unit/light.test.mjs` (how sky light spreads) and `tests/e2e/light.mjs` (held light, block
   sounds rendered offline).
-- `tests/e2e/modapi.mjs` covers the mod API up to 1.3 and `modapi14.mjs` what 1.4 added (test mods in
-  `tests/mods/`). Unit tests for 1.4 are in `tests/unit/modding14.test.mjs`.
+- Multiplayer: `tests/e2e/multiplayer.mjs` (three games in one browser on a server in the test
+  process) and, by hand, `xvfb-run -a node tests/e2e/invite-friends.electron.mjs` (the desktop app's
+  Invite friends; `run.mjs` skips `*.electron.mjs`) and `xvfb-run -a node tests/e2e/join-from-launcher.electron.mjs`
+  (started by the launcher into a server that refuses it). Run a server by hand:
+  `node src/server/main.mjs --world <folder> [--port 47474] [--flat] [--no-upnp] [--no-announce]`.
+  Bring a world in or out: `node src/server/worldtool.mjs import|export --from <..> --to <new folder>
+  [--player <name>]` (prints one line of JSON).
+- Mod API (2.0): `tests/e2e/modapi.mjs` covers what 1.3 brought, `modapi14.mjs` what 1.4 added, both
+  in single-player; `modsonline.mjs` a two-sided mod on a server with two players (test mods in
+  `tests/mods/`; `api20` is the two-sided one). Unit tests: `tests/unit/modding*.test.mjs`
+  (`modding-sides`, `-players`, `-world`, `-net` for 2.0).
 
 ## Pitfalls
 
@@ -30,13 +43,39 @@ npm start                     # the game in Electron
 - Never `assert.deepEqual` large typed arrays (chunk data); it hangs. Compare lengths and a hash
   or loop.
 - Under a headless Linux container Electron needs `xvfb-run` and `--no-sandbox`.
+- Client code (`main.js`, `ui.js`, `src/client/`) must not write game state; send an engine action instead.
+  `tests/unit/boundary.test.mjs` checks (a deliberate exception carries `// boundary: <why>`).
+- `engine.rules` (PvP, keep inventory, mob spawning, day and weather cycles) and `engine.mayBuild`
+  are set only by a server's host; single-player plays with their defaults (inventory kept on death).
+- On a server the game's world is a mirror: it never ticks the rules (no fluids, growth, spawning or
+  item physics in the page). Everything arrives from the server; only the player's own walking is
+  done locally and checked by the server.
 - On the owner's Windows machine, e2e screenshots show the 3D view black (Chromium 159 with
   SwiftShader); checks that read pixels only mean something in a Linux cloud container.
 
 ## Layout
 
-- `src/modding.js`: the mod API (currently 1.4). A mod's `modApi` decides what it gets: one written
-  before 1.4 sees exactly what game 2.5.0 gave it (`writtenBefore14`). Its public docs live in Minecraft-2-Modding-Support
+- `src/engine/`: the game's rules (the multiplayer server engine). `Engine` owns the world,
+  creatures, weather, time and every player's state (`PlayerState`); it changes only through
+  `engine.act(playerId, action)` and `engine.tick(dt)`, and reports to each player as events
+  (`events.js`). It uses no window and runs in Node. `main.js`, `ui.js` and `src/client/` are the
+  player's game: they read state, send actions and play events.
+- `src/net/` (Node and page): the protocol, the encrypted channel and keys (`secure.js`), invites.
+  `src/server/` (Node only): `main.mjs` (the server process), `host.js` (players, what each is sent,
+  invites, `server.json`), `settings.js` (a server's settings, cleaned and kept in `server.json`;
+  every default is how Invite friends behaves), `commands.js` (admin commands), `folder.js` (world
+  folders), `ways.js` (addresses, UPnP, wifi announcements), `worldtool.mjs`, `about.js` (the same
+  port answers `GET /about`, signed, and `GET /mods/<id>` for the launcher). `control` in `main.mjs`
+  is what the Server app sends a running server (status, command, settings, save, invite); a new
+  setting needs a default in `settings.js`, a line in `Host.applySettings` and a control test. `src/client/`: `remote.js` (`RemoteEngine`, the engine's
+  surface over a connection), `players.js`, `chat.js`, `multiplayer.js` (the title's Multiplayer
+  screen), `invite-friends.js`. `src/save/format3.js`: a world as a folder. `desktop/hosting.js` runs
+  Invite friends' server in a utility process.
+- `src/modding.js`: the mod API (currently 2.0; a mod made for 1.x is refused with the reason). A
+  mod's script runs on a server side (the engine's rules, every player as a handle) and a client side
+  (a player's own game); single-player runs both in the page, server first, sharing registrations.
+  `connectServer`/`connectClient`/`connectNet` wire the sides; `src/net/mods.js` decides whether a
+  player's mods match a server's. Its public docs live in Minecraft-2-Modding-Support
   (`docs/api.md`); change both together, and add the feature to that repository's examples.
 - `src/gen.js`, `terrain.js`, `biomes.js`, `features.js`: world generation. `blocks.js`, `items.js`,
   `recipes.js`, `content.js`: content tables. `world.js`, `sections.js`, `mesher.js`, `workers.js`:

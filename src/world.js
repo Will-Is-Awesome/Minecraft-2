@@ -128,6 +128,8 @@ export class World {
     this.wanted = () => true;  // (cx, cz): is a column still worth keeping when it arrives?
     this.onWork = null;        // (t0, t1): main-thread time spent on chunk loading work
     this.editing = false;      // inside setBlock: dirtied sections count as edits
+    this.editedSince = new Set(); // chunk keys whose edits changed since the last save in parts
+    this.onSet = null;         // (x, y, z, id): a block changed (a server tells its players)
   }
 
   attachPool(pool) { this.pool = pool; }
@@ -246,6 +248,7 @@ export class World {
     let m = this.mods.get(mk);
     if (!m) { m = new Map(); this.mods.set(mk, m); }
     m.set(i, id);
+    this.editedSince.add(mk);
     this.editing = true;
     try {
       this.light.onBlockChanged(x, y, z, old, id);
@@ -253,6 +256,7 @@ export class World {
     } finally { this.editing = false; }
     this.scheduleAround(x, y, z);
     this.data.forgetKept(x, y, z);
+    if (this.onSet) this.onSet(x, y, z, id);
     // A mod's memory for a block (mod API 1.4) stays only while it changes between its own forms
     // (facings, lit and unlit, pillar axes: one `family`).
     const held = this.data.get(x, y, z);
@@ -308,6 +312,7 @@ export class World {
     let m = this.mods.get(mk);
     if (!m) { m = new Map(); this.mods.set(mk, m); }
     m.set(i, id);
+    this.editedSince.add(mk);
   }
 
   // Steps the furnaces in loaded chunks (every frame the game is not paused).
@@ -693,15 +698,23 @@ export class World {
   // Called every frame; each RANDOM_TICK seconds ticks the lit chunks within RANDOM_REACH of
   // chunk (cx, cz). rnd: the random source (the game passes Math.random; growth is play, not
   // generation). A long frame runs at most 4 ticks; the rest is dropped.
-  randomTicks(dt, cx, cz, rnd = Math.random) {
+  randomTicks(dt, cx, cz, rnd = Math.random) { this.randomTicksAt(dt, [[cx, cz]], rnd); }
+
+  /** Random ticks around several chunks (each player's): a chunk near two of them ticks once a step. */
+  randomTicksAt(dt, centers, rnd = Math.random) {
     this.randomTimer += dt;
     let n = 0;
     while (this.randomTimer >= RANDOM_TICK - 1e-9 && n < 4) {
       this.randomTimer -= RANDOM_TICK;
       n++;
-      for (let dz = -RANDOM_REACH; dz <= RANDOM_REACH; dz++) for (let dx = -RANDOM_REACH; dx <= RANDOM_REACH; dx++) {
-        const c = this.getChunk(cx + dx, cz + dz);
-        if (c && c.state >= LIT) this.randomTickChunk(c, rnd);
+      const done = centers.length > 1 ? new Set() : null;
+      for (const [cx, cz] of centers) {
+        for (let dz = -RANDOM_REACH; dz <= RANDOM_REACH; dz++) for (let dx = -RANDOM_REACH; dx <= RANDOM_REACH; dx++) {
+          const c = this.getChunk(cx + dx, cz + dz);
+          if (!c || c.state < LIT) continue;
+          if (done) { if (done.has(c)) continue; done.add(c); }
+          this.randomTickChunk(c, rnd);
+        }
       }
     }
     if (this.randomTimer >= RANDOM_TICK) this.randomTimer = 0;

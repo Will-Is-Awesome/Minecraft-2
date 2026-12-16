@@ -48,6 +48,7 @@ export const T = {
   TALL_GRASS: 33, FLOWER_RED: 34, FLOWER_YELLOW: 35, DEAD_BUSH: 36, TORCH: 37,
   CRACK0: 48, // 48..57
   BUCK_HIDE: 64, BUCK_FACE: 65, BUCK_BELLY: 66, ANTLER: 67, HOLLOW_SKIN: 68, HOLLOW_FACE: 69,
+  FIGURE_CLOTH: 70, FIGURE_SKIN: 71, FIGURE_FACE: 72, // other players on a server
   // item sprites use 80..111 (see items.js)
   // Natural blocks (2.5) use 112..255. Blocks added later use 256..767 and item sprites
   // added later 768..1023; mods' textures start at 1024 (see modding.js).

@@ -1,5 +1,6 @@
-// Written for mod API 1.3: hears block events, which must stay the player's only (tests/e2e/modapi14.mjs).
+// A second mod (tests/e2e/modapi14.mjs): hears block events, the player's and other mods' scripts'.
 export default function (api) {
+  if (api.side !== 'server') return;
   const rec = { api, broken: [], placed: [] };
   window.__api13late = rec;
   api.events.on('blockBroken', (e) => rec.broken.push({ id: e.id, by: e.by }));

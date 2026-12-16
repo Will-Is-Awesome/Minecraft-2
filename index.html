@@ -28,6 +28,10 @@
   <div id="eat-bar" hidden><i></i></div>
   <pre id="debug" hidden></pre>
   <pre id="info-box" hidden></pre>
+  <!-- On a server: names over other players' heads, chat and the player list. -->
+  <div id="name-labels"></div>
+  <div id="chat" hidden><div class="chat-lines"></div><input type="text" spellcheck="false" autocomplete="off" placeholder="Say something, or /help"></div>
+  <div id="player-list" hidden></div>
 
   <!-- In a world: the pause menu. -->
   <div id="menu" class="overlay" hidden>
@@ -35,6 +39,8 @@
       <h1 class="world-heading" id="world-name">Blockhaven</h1>
       <p class="tag" id="world-info"></p>
       <button id="play" class="primary" disabled>Generating world…</button>
+      <button id="invite-friends" class="secondary" hidden>Invite friends</button>
+      <p class="note" id="invite-why" hidden></p>
       <button id="open-settings" class="secondary">Settings</button>
       <button id="open-achievements" class="secondary">Achievements</button>
       <button id="save-quit" class="secondary">Save and quit to title</button>
@@ -47,6 +53,25 @@
       <h2>Settings</h2>
       <div id="settings-screen"></div>
       <button class="secondary back">Done</button>
+    </div>
+
+    <div class="panel invite" id="invite-panel" hidden>
+      <h2>Invite friends</h2>
+      <p class="note">Your world is open to friends you invite. It keeps running while you are in menus.</p>
+      <div id="if-ways" class="if-ways"></div>
+      <div class="if-make">
+        <input id="if-name" type="text" maxlength="20" spellcheck="false" autocomplete="off" placeholder="Friend's name (optional)">
+        <button id="if-invite" class="primary">Make an invite</button>
+      </div>
+      <div id="if-result" hidden>
+        <div class="if-text"><input id="if-text" type="text" readonly><button id="if-copy" class="secondary">Copy</button></div>
+        <p class="note">Send this to your friend. It works once, for 7 days.</p>
+      </div>
+      <p class="note warn" id="if-error" hidden></p>
+      <h3 class="mp-sub">Playing now</h3>
+      <div id="if-online" class="if-online"></div>
+      <button id="if-stop" class="secondary">Stop inviting</button>
+      <button class="secondary back">Back</button>
     </div>
 
     <div class="panel achievements" id="ach-panel" hidden>
@@ -64,6 +89,7 @@
       <p class="title-tag">An endless world of stone, timber and weather.</p>
       <div class="title-buttons">
         <button id="t-single" class="primary">Singleplayer</button>
+        <button id="t-multi" class="primary">Multiplayer</button>
         <button id="t-achievements" class="secondary">Achievements</button>
         <button id="t-open-settings" class="secondary">Settings</button>
         <button id="t-quit" class="secondary" hidden>Quit game</button>
@@ -77,6 +103,23 @@
       <div id="world-list" class="world-list"></div>
       <p class="note" id="world-empty" hidden>No worlds yet. Create one to start playing.</p>
       <button id="open-newworld" class="primary">Create new world</button>
+      <button class="secondary back" data-back="t-main">Back</button>
+    </div>
+
+    <div class="panel worlds" id="t-multi-panel" hidden>
+      <h2>Multiplayer</h2>
+      <label class="range mp-name">Your name<input id="mp-name" type="text" maxlength="20" spellcheck="false" autocomplete="off"></label>
+      <div id="mp-list" class="world-list"></div>
+      <p class="note" id="mp-empty" hidden>No servers yet. Paste an invite from a friend to join their world.</p>
+      <div id="mp-found" hidden>
+        <h3 class="mp-sub">On your wifi</h3>
+        <div id="mp-found-list" class="world-list"></div>
+      </div>
+      <div class="mp-paste">
+        <input id="mp-invite" type="text" spellcheck="false" autocomplete="off" placeholder="Paste an invite (bh-invite:…)">
+        <button id="mp-join" class="primary">Join</button>
+      </div>
+      <p class="note warn" id="mp-error" hidden></p>
       <button class="secondary back" data-back="t-main">Back</button>
     </div>
 
@@ -223,6 +266,15 @@
   <div id="cursor-item"></div>
   <div id="ach-toast" hidden><small>Achievement earned</small><b></b></div>
 
+  <div id="closed" class="overlay" hidden>
+    <div class="panel">
+      <h1 id="closed-title">The server closed</h1>
+      <p class="tag" id="closed-reason"></p>
+      <p class="tag" id="closed-help" hidden></p>
+      <button id="closed-restart" class="primary" hidden>Restart with this server's setup</button>
+      <button id="closed-back" class="primary">Back to title</button>
+    </div>
+  </div>
   <div id="death" class="overlay" hidden>
     <div class="panel">
       <h1 id="death-title" class="red">You fell</h1>

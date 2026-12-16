@@ -1,6 +1,7 @@
-// The 2.x Haven Unbound mods in the real game.
+// The Haven Unbound mods (3.x, mod API 2.0) in the real game, single-player: both sides of every
+// mod run in the page. With two players on a server: mods2online.mjs.
 // BLOCKHAVEN_MODS=/path/to/mods node tests/e2e/mods2.mjs
-// Takes the mods in that folder whose version is 2.x (the published 1.0.0 ones have mods.mjs).
+// Takes the mods in that folder whose version is 3.x (the published 1.x and 2.x files have mods.mjs).
 //
 // How to add a section (one per task; append it above the summary() call at the bottom):
 //
@@ -46,13 +47,13 @@ for (const id of fs.readdirSync(MODS).sort()) {
   const f = path.join(MODS, id, 'blockhaven.mod.json');
   if (!fs.existsSync(f)) continue;
   const m = JSON.parse(fs.readFileSync(f, 'utf8'));
-  if (/^2\./.test(String(m.version))) man[id] = m;
+  if (/^3\./.test(String(m.version))) man[id] = m;
 }
 const MODS2 = Object.keys(man).sort();
-if (!MODS2.length) { console.log('no 2.x mods yet'); process.exit(0); }
-console.log(`game ${VERSION}: ${MODS2.length} 2.x mods: ${MODS2.join(', ')}`);
+if (!MODS2.length) { console.log('no 3.x mods yet'); process.exit(0); }
+console.log(`game ${VERSION}: ${MODS2.length} 3.x mods: ${MODS2.join(', ')}`);
 const ONLY = process.env.MODS2_ONLY ? process.env.MODS2_ONLY.split(',').map((s) => s.trim()) : null;
-const want = (id) => (id === 'base' || id === 'all' || MODS2.includes(id)) && (!ONLY || ONLY.includes(id));
+const want = (id) => (id === 'base' || id === 'all' || id === 'oldworld' || MODS2.includes(id)) && (!ONLY || ONLY.includes(id));
 
 /** The ids plus their required dependencies, in load order (dependencies first). */
 function loadSet(ids) {
@@ -80,7 +81,7 @@ async function withMods(ids, fn, { init = null } = {}) {
   const order = loadSet(ids);
   const host = (base) => ({
     // As the desktop game passes them: modApi read from each mod's blockhaven.mod.json.
-    mods: order.map((id) => ({ id, name: man[id].name, version: man[id].version, modApi: man[id].modApi, base: `${base}_mods/${id}/`, entrypoints: man[id].entrypoints })),
+    mods: order.map((id) => ({ id, name: man[id].name, version: man[id].version, modApi: man[id].modApi, environment: man[id].environment, base: `${base}_mods/${id}/`, entrypoints: man[id].entrypoints })),
     playerName: 'Tester',
     gameVersion: VERSION,
   });
@@ -960,7 +961,7 @@ if (want('hearthside_kitchen')) {
     // the wild form within a 2-second step, and then stays when a block next to it changes; a ripe
     // bush planted on farmland stays a crop.
     const old = await page.evaluate(async ({ ids, ripeId, wildId }) => {
-      const { emit } = await import('/src/modding.js');
+      const { emitServer: emit } = await import('/src/modding.js');
       const { world, player } = window.game;
       const p0 = player.pos.map(Math.floor);
       const q = [p0[0] + 4, p0[1] + 3, p0[2] + 4], f = [q[0] + 3, q[1], q[2]];
@@ -1351,10 +1352,7 @@ if (want('wayfarer_stones')) {
         const placed = id !== undefined && game.placeBlock({ hit: [x, y, z], normal: [0, 1, 0], id: ids.STONE, point: [x + 0.5, y + 1, z + 0.5] }, id);
         at.push({ placed, p: [x, y + 1, z], got: world.getBlock(x, y + 1, z), biome: BIOME_NAMES[world.biomeAt(x, z)] });
       }
-      let saved = null;
-      for (let i = 0; i < localStorage.length; i++) {
-        try { const v = JSON.parse(localStorage.getItem(localStorage.key(i))); if (v && v.mods && v.mods.wayfarer_stones) saved = v.mods.wayfarer_stones; } catch { /* not JSON */ }
-      }
+      const saved = structuredClone(window.game.engine.modData.wayfarer_stones ?? null); // what the mod keeps (2.0: with the world)
       return { at, saved };
     }, ids);
     const names = (stones.saved?.stones || []).map((s) => s.name);
@@ -1370,9 +1368,9 @@ if (want('wayfarer_stones')) {
       id: (n) => n, events: { on: (ev, fn) => { handlers[ev] = fn; } },
       storage: { get: (k, d) => (k in kept ? kept[k] : d), set: (k, v) => { kept[k] = v; } },
       world: { biome: () => 'amber_woods' }, biomes: { info: (k) => (k === 'amber_woods' ? { key: k, name: 'Stand-in Name' } : null) },
-      ui: { toast: () => {}, sound: () => {} }, achievements: { has: () => false, grant: () => true },
+      side: 'server',
     });
-    handlers.blockPlaced({ x: 1, y: 2, z: 3, id: 'wayfarer_stones:waystone' });
+    handlers.blockPlaced({ x: 1, y: 2, z: 3, id: 'wayfarer_stones:waystone', player: null });
     check('wayfarer_stones: a waystone takes its name from api.biomes.info (stand-in api: "Stand-in Name", not "Amber Woods")',
       kept.stones?.[0]?.name === 'Stand-in Name', J(kept));
 
@@ -1410,10 +1408,7 @@ if (want('wayfarer_stones')) {
       game.inv.slots.fill(null);
       game.useHeld();
       const pos = player.pos.slice();
-      let saved = null;
-      for (let i = 0; i < localStorage.length; i++) {
-        try { const v = JSON.parse(localStorage.getItem(localStorage.key(i))); if (v && v.mods && v.mods.wayfarer_stones) saved = v.mods.wayfarer_stones; } catch { /* not JSON */ }
-      }
+      const saved = structuredClone(window.game.engine.modData.wayfarer_stones ?? null); // what the mod keeps (2.0: with the world)
       return { pos, toast: document.getElementById('block-name').textContent, stones: (saved?.stones || []).map((s) => [s.x, s.y, s.z]) };
     }, { A, Bst });
     check('wayfarer_stones: travelling to a waystone that is gone is refused with a message; the player stays and its entry is dropped',
@@ -1615,7 +1610,7 @@ if (want('brassworks')) {
     const M = (k) => ids[`brassworks:${k}`];
     const J = (x) => JSON.stringify(x);
     const ticks = (n, dt) => page.evaluate(async ({ n, dt }) => {
-      const { emit } = await import('/src/modding.js');
+      const { emitServer: emit } = await import('/src/modding.js');
       for (let i = 0; i < n; i++) emit('tick', { dt });
     }, { n, dt });
     const box = (p) => page.evaluate(`(${boxSrc})(${J(p)})`);
@@ -1641,7 +1636,7 @@ if (want('brassworks')) {
     });
     check('brassworks: registers its four (generator, drill rig, harvester, brass gear)',
       J(reg) === J(['brass_gear', 'cobble_generator', 'crop_harvester', 'drill_rig']), J(reg));
-    check('brassworks: depends on deepvein_ores ^2.0.0 only', J(man.brassworks.dependencies) === J({ deepvein_ores: '^2.0.0' }) && !man.brassworks.optionalDependencies,
+    check('brassworks: depends on deepvein_ores ^3.0.0 only', J(man.brassworks.dependencies) === J({ deepvein_ores: '^3.0.0' }) && !man.brassworks.optionalDependencies,
       J({ dependencies: man.brassworks.dependencies, optional: man.brassworks.optionalDependencies }));
 
     const BR = ids['deepvein_ores:brass_ingot'], G = M('brass_gear'), C = ids.COBBLE, N = ids.BRONZE_INGOT;
@@ -1829,10 +1824,7 @@ if (want('brassworks')) {
       await ticks(20, 2);
       const after = await page.evaluate(({ ws }) => {
         const { world } = window.game;
-        let saved = null;
-        for (let i = 0; i < localStorage.length; i++) {
-          try { const v = JSON.parse(localStorage.getItem(localStorage.key(i))); if (v && v.mods && v.mods.wayfarer_stones) saved = v.mods.wayfarer_stones; } catch { /* not JSON */ }
-        }
+        const saved = structuredClone(window.game.engine.modData.wayfarer_stones ?? null); // what the mod keeps (2.0: with the world)
         return { above: world.getBlock(ws.stone[0], ws.stone[1] + 1, ws.stone[2]), stone: world.getBlock(...ws.stone), entries: (saved?.stones || []).map((s) => [s.x, s.y, s.z]) };
       }, { ws });
       check('brassworks: a drill above a wayfarer_stones waystone digs down to it and stops; the waystone and its entry stay',
@@ -1896,13 +1888,10 @@ if (want('brassworks')) {
       world.setBlock(...POS.drill, ids['brassworks:drill_rig']);
       return true;
     }, { POS, ids });
-    await page.evaluate(async () => { const { emit } = await import('/src/modding.js'); for (let i = 0; i < 2; i++) emit('tick', { dt: 2 }); });
+    await page.evaluate(async () => { const { emitServer: emit } = await import('/src/modding.js'); for (let i = 0; i < 2; i++) emit('tick', { dt: 2 }); });
     const r = await page.evaluate(({ POS }) => {
       const held = (p) => { const d = window.game.world.dataAt(...p); const o = {}; for (const s of d?.slots || []) if (s) o[s.id] = (o[s.id] || 0) + s.count; return o; };
-      let saved = null;
-      for (let i = 0; i < localStorage.length; i++) {
-        try { const v = JSON.parse(localStorage.getItem(localStorage.key(i))); if (v && v.mods && v.mods.brassworks) saved = v.mods.brassworks; } catch { /* not JSON */ }
-      }
+      const saved = structuredClone(window.game.engine.modData.brassworks ?? null); // what the mod keeps (2.0: with the world)
       return { gen: held(POS.gen), drill: held(POS.drill), saved: saved && saved.machines };
     }, { POS });
     const gk = POS.gen.join(), dk = POS.drill.join();
@@ -2377,7 +2366,7 @@ if (want('feller_and_vein')) {
     // A log another mod's script breaks (blockBroken with `by`, mod API 1.4) fells nothing, even with
     // an axe in hand: only the player's own cut does.
     const scripted = await page.evaluate(async (ids) => {
-      const { emit } = await import('/src/modding.js');
+      const { emitServer: emit } = await import('/src/modding.js');
       const { world, player, inv } = window.game;
       player.mode = 'survival';
       const p0 = player.pos.map(Math.floor), x = p0[0] + 20, y = p0[1] + 60, z = p0[2] + 20;
@@ -2387,7 +2376,7 @@ if (want('feller_and_vein')) {
       inv.slots.fill(null);
       for (let i = 0; i < 9; i++) inv.slots[i] = { id: ids.AXE_IRON, count: 1, dur: 200 };
       world.setBlock(x, y, z, 0);
-      emit('blockBroken', { x, y, z, id: ids.LOG, by: 'some_mod' }, { scripted: true });
+      emit('blockBroken', { x, y, z, id: ids.LOG, by: 'some_mod', player: null });
       let logs = 0;
       for (let dy = 1; dy <= 5; dy++) if (world.getBlock(x, y + dy, z) === ids.LOG) logs++;
       return { logs };
@@ -2442,5 +2431,106 @@ if (MODS2.length === 16 && want('all')) {
     check('all 16: no problems after the section', noProblems(g), problems(g).join('; '));
   });
 }
+
+// ---------- oldworld: what the mods kept "for the player" in a world from before multiplayer still serves its maker ----------
+// A 2.1.x world's mod store (one player, no names) is planted as the brassworks 2.0.0-world test
+// does: a last waystone, six of the seven flowers picked, one wisp of credit, and a harvester
+// nobody owns. Mods 3.0 keep these per player; the world's maker must not lose any of them.
+if (want('oldworld') && ['runic_arcana', 'verdant_wilds', 'wayfarer_stones', 'brassworks'].every((id) => MODS2.includes(id))) {
+  const STONE_AT = [8, 430, 8], HARV = [12, 430, 12], PAD = [4, 430, 4], PAD2 = [4, 430, 1];
+  const SIX = ['lavender', 'bluebell', 'marigold', 'snowdrop', 'heather', 'marsh_iris'];
+  const old = {
+    runic_arcana: { wispCredit: 1 },
+    verdant_wilds: { picked: SIX },
+    wayfarer_stones: { stones: [{ x: STONE_AT[0], y: STONE_AT[1], z: STONE_AT[2], name: 'Old Stone', target: null }], last: STONE_AT.join() },
+    brassworks: { machines: { [HARV.join()]: { type: 'harvester', buf: {}, fuel: 0, depth: 0, t: 0, done: false } } },
+  };
+  const init = `(() => {
+    const real = Storage.prototype.getItem;
+    let done = false;
+    Storage.prototype.getItem = function (key) {
+      const v = real.call(this, key);
+      if (done || typeof key !== 'string' || !key.startsWith('blockhaven-mod-store2:')) return v;
+      done = true;
+      return JSON.stringify({ mods: ${JSON.stringify(old)} });
+    };
+  })()`;
+  await withMods(['runic_arcana', 'verdant_wilds', 'wayfarer_stones', 'brassworks'], async (g, ids) => {
+    const page = g.page;
+    const J = (x) => JSON.stringify(x);
+    const kept = () => page.evaluate(() => structuredClone(window.game.engine.modData));
+    const name = await page.evaluate(() => window.game.engine.players.get('local').name);
+    const built = await page.evaluate(async ({ ids, STONE_AT, HARV, PAD, PAD2 }) => {
+      const { world, player } = window.game;
+      player.mode = 'survival'; player.fly = true; player.vel = [0, 0, 0]; player.pos = [STONE_AT[0] + 0.5, STONE_AT[1] + 3, STONE_AT[2] + 0.5];
+      for (let i = 0; i < 600 && !world.getChunk(0, 0); i++) await new Promise((r) => requestAnimationFrame(r));
+      if (!world.getChunk(0, 0)) return false;
+      world.setBlock(...STONE_AT, ids['wayfarer_stones:waystone']);
+      world.setBlock(...HARV, ids['brassworks:crop_harvester']);
+      world.setBlock(HARV[0] + 2, HARV[1] - 1, HARV[2], ids.FARMLAND);
+      world.setBlock(HARV[0] + 2, HARV[1], HARV[2], ids.WHEAT_CROP_3);
+      world.setBlock(...PAD, ids.STONE);
+      world.setBlock(...PAD2, ids.STONE);
+      return true;
+    }, { ids, STONE_AT, HARV, PAD, PAD2 });
+
+    // The return scroll, read far away, goes to the stone the maker last used.
+    const back = await page.evaluate(({ ids }) => {
+      const game = window.game, { player, inv } = game;
+      player.fly = true; player.vel = [0, 0, 0];
+      player.pos = [player.pos[0] + 30, player.pos[1] + 20, player.pos[2] + 30]; player.pitch = 1.4;
+      inv.slots.fill(null);
+      inv.slots[game.ui.game.getSelected()] = { id: ids['wayfarer_stones:return_scroll'], count: 2 };
+      game.useHeld();
+      return { pos: player.pos.slice(), left: inv.countOf(ids['wayfarer_stones:return_scroll']) };
+    }, { ids });
+    const k1 = await kept();
+    check('oldworld: a return scroll takes the maker to the waystone they last used before multiplayer, and that stone is now theirs by name',
+      built && Math.abs(back.pos[0] - (STONE_AT[0] + 0.5)) < 0.01 && Math.abs(back.pos[1] - (STONE_AT[1] + 1)) < 0.01 && back.left === 1 && k1.wayfarer_stones[`last:${name}`] === STONE_AT.join(),
+      J({ built, back, kept: k1.wayfarer_stones }));
+
+    // One wisp of credit from the old world: the light wand lights one wisp for nothing, and no more.
+    const WISP = ids['runic_arcana:wisp_light'];
+    const w1 = await page.evaluate(`(${useOnSrc})(${J(PAD)}, ${ids['runic_arcana:wand_light']}, 1)`);
+    const lit1 = await page.evaluate((p) => window.game.world.getBlock(p[0], p[1] + 1, p[2]), PAD);
+    const w2 = await page.evaluate(`(${useOnSrc})(${J(PAD2)}, ${ids['runic_arcana:wand_light']}, 1)`);
+    const lit2 = await page.evaluate((p) => window.game.world.getBlock(p[0], p[1] + 1, p[2]), PAD2);
+    const k2 = await kept();
+    check('oldworld: the maker\'s one wisp of credit lights one wisp without a shard; the next needs a shard',
+      lit1 === WISP && lit2 !== WISP && k2.runic_arcana.wispCredit === 0 && k2.runic_arcana[`wispCredit:${name}`] === 0, J({ w1, w2, lit1, lit2, kept: k2.runic_arcana }));
+
+    // Six flowers picked before: the seventh earns Field Botanist, and the old list is taken over
+    // (so a friend who joins later starts their own).
+    const bot = await page.evaluate(({ lily, grass }) => {
+      const { world, player, breakBlock } = window.game;
+      player.mode = 'survival';
+      const p = player.pos.map(Math.floor), q = [p[0] + 2, p[1] + 6, p[2]];
+      world.setBlock(q[0], q[1] - 1, q[2], grass);
+      world.setBlock(...q, lily);
+      const before = window.game.achievements.tracker.has('verdant_wilds:field_botanist');
+      breakBlock({ hit: q, id: lily, normal: [0, 1, 0] });
+      return { before, earned: window.game.achievements.tracker.has('verdant_wilds:field_botanist') };
+    }, { lily: ids['verdant_wilds:fire_lily'], grass: ids.GRASS });
+    const k3 = await kept();
+    check('oldworld: with six flowers picked before multiplayer, the seventh earns the maker Field Botanist; the old list becomes theirs alone',
+      !bot.before && bot.earned && k3.verdant_wilds[`picked:${name}`]?.length === 7 && J(k3.verdant_wilds.picked) === '[]', J({ bot, kept: k3.verdant_wilds }));
+
+    // A harvester from before multiplayer has no owner: alone in the world, its maker earns
+    // Clockwork Harvest from it however far away they stand.
+    const harv = await page.evaluate(async ({ HARV, ids }) => {
+      const { emitServer } = await import('/src/modding.js');
+      const { world, player } = window.game;
+      player.fly = true; player.vel = [0, 0, 0]; player.pos = [HARV[0] + 40.5, HARV[1] + 3, HARV[2] + 0.5];
+      const before = window.game.achievements.tracker.has('brassworks:clockwork_harvest');
+      for (let i = 0; i < 2; i++) emitServer('tick', { dt: 4.5 });
+      return { before, loaded: world.isLoaded?.(HARV[0], HARV[2]) ?? Boolean(world.getChunk(0, 0)), crop: world.getBlock(HARV[0] + 2, HARV[1], HARV[2]), want: ids.WHEAT_CROP_0,
+        earned: window.game.achievements.tracker.has('brassworks:clockwork_harvest') };
+    }, { HARV, ids });
+    check('oldworld: a harvester nobody owns (from before multiplayer) earns its maker Clockwork Harvest from 40 blocks away',
+      !harv.before && harv.crop === harv.want && harv.earned, J(harv));
+    check('oldworld: no problems after the section', noProblems(g), problems(g).join('; '));
+  }, { init });
+}
+
 
 summary();

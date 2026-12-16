@@ -1,39 +1,44 @@
 // Blockhaven — game loop, input, survival/creative rules, saving and UI glue.
-import { World, CS, WH, LIT, BIOME_NAMES, EXTRA_ORES, keepDistance } from './world.js';
+import { CS, LIT, BIOME_NAMES, EXTRA_ORES, keepDistance } from './world.js';
 import { WorkerPool } from './workers.js';
 import { packSection, buildSectionMesh, blockDefsForMesher } from './mesher.js';
 import { packSectionMesh } from './meshpack.js';
 import { SH, NS } from './consts.js';
 import { Renderer, perspective, viewMatrix } from './renderer.js';
-import { BLOCKS, B, T, SOLID, REPLACEABLE, isWater, isFluid, blockDrops, DEFAULT_HOTBAR, wallTorchFacing, isBlockId, blockBoxes, solidFace, faceOf, hangsFrom } from './blocks.js';
-import { facingFromLook } from './shapes.js';
-import { ITEMS, Inventory, itemDef, isFood, I, canHarvest as canHarvestWith, loadStack, pickItem } from './items.js';
-import { tillAt, trample, isFarmland } from './farming.js';
-import { doorPlacement, toggleAt, trapdoorPlacement, ladderPlacement } from './doors.js';
+import { BLOCKS, T, isBlockId } from './blocks.js';
+import { ITEMS, itemDef, isFood } from './items.js';
+import { isFarmland } from './farming.js';
 import { buildAtlas, TILE, tileU, tileV, tileX, tileY } from './textures.js';
-import { Player, safeFromLava } from './player.js';
-import { Armor } from './armor.js';
 import { raycast } from './physics.js';
-import { scoop, pour } from './buckets.js';
 import { fromFrame } from './tilt.js';
-import { EntityManager } from './entities.js';
-import { Weather, precipitationMesh } from './weather.js';
+import { precipitationMesh } from './weather.js';
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { FACES } from './mesher.js';
-import { emit as emitModEvent, emitSoon as emitModEventSoon, loadedMods, connectGame, armorOf, MOD_KEYS, pressModKey } from './modding.js';
+import { emitServer, emitClient, loadedMods, connectServer, connectClient, connectNet, localNet, MOD_KEYS, pressModKey, idTable, mergeIdTables, idClashes } from './modding.js';
 import { loadSettings, saveSettings as storeSettings, KEY_ACTIONS, keyLabel, SETTINGS, assignModKeys } from './settings.js';
 import { buildSettingsScreen } from './settings-ui.js';
 import * as worlds from './worlds.js';
 import { normalizeGen, genLabel } from './gensettings.js';
 import { SURFACE_BIOME_KEYS, BIOME_KEYS, UNDER_NAMES } from './biomes.js';
 import { liveSettings, onFullscreenChange, applyUiScale as applyUiScaleTo } from './window-settings.js';
-import { Tracker, achievementById, UNDER_KEYS } from './achievements.js';
+import { achievementById } from './achievements.js';
 import { readRecord, noteEarned } from './achievement-record.js';
 import { renderAchievements } from './achievements-ui.js';
-import { CROPS } from './content.js';
+import { Engine, LOCAL, DIFFICULTIES } from './engine/engine.js';
+import { EV } from './engine/events.js';
+import * as rules from './engine/blocks-rules.js';
+import * as screens from './engine/screens.js';
+import * as achievements from './engine/achievements.js';
+import { newMining, mineStep } from './client/mining.js';
+import { EAT_SECONDS } from './engine/use-rules.js';
+import { joined, onJoinedEvent } from './client/joining.js';
+import { readInvite } from './net/invite.js';
+import { OtherPlayers } from './client/players.js';
+import { Chat, renderPlayerList } from './client/chat.js';
+import { rememberServer, playerName, restartRequest } from './client/multiplayer.js';
+import { setupInviteFriends } from './client/invite-friends.js';
 
-const DAY_LENGTH = 1200;
 const REACH = 5;
 
 const $ = (id) => document.getElementById(id);
@@ -70,97 +75,125 @@ const seedFrom = (s) => {
   for (const ch of String(s)) h = (Math.imul(h, 31) + ch.charCodeAt(0)) | 0;
   return h;
 };
-let worldId;
-if (params.has('seed')) {
-  // ?seed=… (for testing) plays a world of its own for that seed.
-  const n = seedFrom(params.get('seed'));
-  worldId = `seed-${String(n).replace('-', 'm')}`;
-  if (!worlds.getWorld(worldId)) worlds.createWorld({ id: worldId, name: `Seed ${n}`, seed: n });
-} else {
-  worldId = worlds.currentWorldId();
-  if (!worldId || !worlds.getWorld(worldId)) worldId = worlds.listWorlds()[0]?.id;
-  if (!worldId) worldId = worlds.createWorld({ name: worlds.uniqueName() }).id;
+// Events from before the page is ready (an achievement earned while the world loads) wait for it.
+const earlyEvents = [];
+let onEngineEvent = (type, data) => { earlyEvents.push([type, data]); };
+
+// ---------- Playing on a server ----------
+// ?invite=<bh-invite text> (and ?join=<ws url> to say where; else the invite's first address) plays
+// on a server: the engine is a RemoteEngine (src/client/remote.js), and nothing is saved here.
+const joinInvite = params.get('invite');
+let remote = null;
+let stoppingHost = false; // the host is stopping their own server (Invite friends)
+// A join that failed, or a server that went: a screen with the reason and a way back to the title.
+function showClosed(title, reason) {
+  document.exitPointerLock?.();
+  for (const id of ['menu', 'death']) $(id).hidden = true;
+  $('closed-title').textContent = title;
+  $('closed-reason').textContent = reason;
+  $('closed').hidden = false;
 }
-worlds.setCurrentWorld(worldId);
-const worldEntry = worlds.getWorld(worldId);
-let save = worlds.readSave(worldId);
-let seed = typeof save?.seed === 'number' ? save.seed : seedFrom(worldEntry.seed);
-if (save && save.seed !== seed) save = null;
-worlds.updateWorld(worldId, { seed, lastPlayed: Date.now() });
-const pending = save ? null : worldEntry; // a new world: its mode and difficulty from Create world
+$('closed-back').addEventListener('click', () => { location.href = location.pathname; });
+// Refused for its game version or its mods: the launcher can start the game again with what the
+// server runs. Without a launcher that can, say where that is done.
+function offerSetup(code) {
+  const request = code === 'version' || code === 'mods' ? restartRequest(params) : null;
+  const host = window.blockhavenHost;
+  if (!request || !host) return;
+  const help = $('closed-help'), btn = $('closed-restart');
+  help.hidden = false;
+  if (!host.canAskLauncher || !host.askLauncherToJoin) {
+    help.textContent = 'Open the Block Haven launcher and press Play on this server in its Servers page: it gets the game version and mods the server runs.';
+    return;
+  }
+  // The launcher may have closed itself after starting the game: then it acts on this when it is opened.
+  help.textContent = 'The launcher can start the game again with the game version and mods this server runs. The game closes; if the launcher is not open, open it and it carries on from there.';
+  btn.hidden = false;
+  $('closed-back').className = 'secondary';
+  btn.addEventListener('click', () => {
+    const err = host.askLauncherToJoin(request);
+    if (err) { help.textContent = `That did not work (${err}). Open the launcher and press Play on this server in its Servers page.`; btn.hidden = true; }
+  });
+}
+if (joinInvite || params.has('join')) {
+  $('menu').hidden = false;
+  $('world-name').textContent = readInvite(joinInvite)?.server || 'Server';
+  $('play').textContent = `Joining ${readInvite(joinInvite)?.server || 'the server'}…`;
+  // boot.js connected (client/joining.js), before loading the mods.
+  remote = joined.remote;
+  if (!remote) {
+    showClosed('Could not join', joined.error || 'Could not reach the server.');
+    offerSetup(joined.code);
+    await new Promise(() => {}); // the page stays on that screen
+  }
+  onJoinedEvent((type, data) => onEngineEvent(type, data));
+  // Listed on the Multiplayer screen from now on (the host's own game joins its own world).
+  if (!params.get('token')) rememberServer({ fingerprint: remote.fingerprint, name: remote.serverName, address: remote.url });
+}
+
+let worldId = null, worldEntry, save = null, seed, pending = null;
+if (remote) {
+  worldEntry = { name: remote.serverName };
+  seed = remote.seed;
+} else {
+  if (params.has('seed')) {
+    // ?seed=… (for testing) plays a world of its own for that seed.
+    const n = seedFrom(params.get('seed'));
+    worldId = `seed-${String(n).replace('-', 'm')}`;
+    if (!worlds.getWorld(worldId)) worlds.createWorld({ id: worldId, name: `Seed ${n}`, seed: n });
+  } else {
+    worldId = params.get('world') || worlds.currentWorldId(); // ?world=<id>: back from Invite friends
+    if (!worldId || !worlds.getWorld(worldId)) worldId = worlds.listWorlds()[0]?.id;
+    if (!worldId) worldId = worlds.createWorld({ name: worlds.uniqueName() }).id;
+  }
+  worlds.setCurrentWorld(worldId);
+  worldEntry = worlds.getWorld(worldId);
+  save = worlds.readSave(worldId);
+  seed = typeof save?.seed === 'number' ? save.seed : seedFrom(worldEntry.seed);
+  if (save && save.seed !== seed) save = null;
+  worlds.updateWorld(worldId, { seed, lastPlayed: Date.now() });
+  pending = save ? null : worldEntry; // a new world: its mode and difficulty from Create world
+}
 
 // The world's generation settings, saved with its list entry (snapshot 1 entries hold { type: 'standard' }).
-const genSettings = normalizeGen(worldEntry.gen, SURFACE_BIOME_KEYS);
-const world = new World(seed, save?.mods, genSettings, save?.tiles); // save.tiles: furnace and chest contents
-world.loadGrowth(save?.growth); // saplings' growth stages; older saves have none
-const player = new Player(world);
-player.mode = params.get('mode') || save?.mode || pending?.mode || 'survival';
-const DIFFICULTIES = {
-  peaceful: { label: 'Peaceful', hint: 'No Hollows. Health and hunger refill on their own.', mobDamage: 0 },
-  easy: { label: 'Easy', hint: 'Hollows hit for 1 heart.', mobDamage: 2 },
-  normal: { label: 'Normal', hint: 'Hollows hit for 1½ hearts.', mobDamage: 3 },
-  hard: { label: 'Hard', hint: 'Hollows hit for 2½ hearts.', mobDamage: 5 },
-};
-let difficulty = DIFFICULTIES[save?.difficulty] ? save.difficulty : DIFFICULTIES[pending?.difficulty] ? pending.difficulty : 'normal';
-// save.seen: item ids ever held (recipe discovery); older saves have none and seed it from the inventory.
-// save.armor: the four worn pieces; older saves have none.
-const inv = new Inventory(save?.inv, save?.seen, save?.armor);
-// save.achievements: what this world has earned and its progress; older saves have none.
-const tracker = new Tracker(save?.achievements);
-player.armor = new Armor(inv.armor);
-if (!save) {
-  if (player.mode === 'creative') DEFAULT_HOTBAR.forEach((id, i) => { inv.slots[i] = { id, count: 64 }; });
-}
-let selected = save?.selected ?? 0;
-let timeOfDay = save?.time ?? 0.03;
+const genSettings = remote ? remote.world.settings : normalizeGen(worldEntry.gen, SURFACE_BIOME_KEYS);
 const audio = new Audio();
-const weather = new Weather(save?.weather, world.sea);
-const entities = new EntityManager(world, player, audio);
-
-// ---------- Spawning ----------
-function findSpawn() {
-  const [x, z] = world.terrain.findSpawn();
-  return [x + 0.5, z + 0.5];
+// The game's rules run in the engine (src/engine/); this page is the player's game. The engine's
+// events (sounds, toasts, screens) for this player arrive in onEngineEvent (below).
+const engine = remote || new Engine({
+  seed, genSettings, save, entry: pending, mode: params.get('mode'),
+  sink: (id, type, data) => onEngineEvent(type, data),
+  clock: () => performance.now() / 1000, // steady, unlike the wall clock
+});
+// Mods (2.0): the world keeps their ids (this installation's win, as its mods loaded with them) and
+// their data; a 2.5 world's data comes from its old local store once, removed after the next save.
+let oldModStore = false;
+let idClash = [];
+if (!remote) {
+  // A world from another installation or a server may number a mod's blocks differently: say so.
+  idClash = [...new Set(idClashes(idTable(), engine.ids).map((k) => k.split(':')[0]))];
+  engine.ids = mergeIdTables(idTable(), engine.ids);
+  const old = !save?.modData ? worlds.takeOldModStore(worldId) : null; // a world last saved by 2.5 (or never saved)
+  if (old) { engine.modData = old; oldModStore = true; }
 }
+const playEngineEvent = (type, data) => {
+  if (type === EV.ACHIEVEMENT) unlocked(data.id);
+  else if (type === EV.SOUND) audio.play(data.name, data.opts);
+  else if (type === EV.PARTICLES) entities.spawnParticles(data.block, data.x, data.y, data.z, data.n);
+  else if (type === EV.TOAST) ui.toast(data.text);
+  else if (type === EV.INVENTORY) { ui.renderHotbar(); if (remote && ui.screen) ui.render(); }
+  else if (type === EV.HURT) onHurt();
+  else if (type === EV.ARMOR_BROKE) onArmorBroke();
+  else if (type === EV.DEATH) onDeath(data.cause);
+  else if (type === EV.SCREEN && data.kind === null && ui.open) ui.checkScreen();
+};
+const ps = remote ? remote.players.get(LOCAL) : engine.addPlayer(LOCAL, save, { name: playerName() });
+const { world, entities, weather } = engine;
+const player = ps.body, inv = ps.inv, tracker = ps.tracker;
+const placeAtSpawn = () => (remote ? null : engine.placeAtSpawn(ps));
+const spawnAt = (x, z) => (remote ? null : engine.spawnAt(ps, x, z));
 
-let spawn = save?.spawn ?? findSpawn();
-// Feet height for a spawn at column (x, z): on the ground (under a sky island, never on it), or,
-// where the ground is under water, in the top water block so the player starts swimming.
-function spawnY(x, z) {
-  const s = world.terrain.sample(x, z);
-  let y = s.island ? Math.min(s.island.base - 1, world.topSolidY(x, z)) : world.topSolidY(x, z);
-  while (y > 0 && !SOLID[world.getBlock(x, y, z)]) y--;
-  if (isWater(world.getBlock(x, y + 1, z))) {
-    let w = y + 1;
-    while (w < WH - 1 && isWater(world.getBlock(x, w + 1, z))) w++;
-    return w + 0.5;
-  }
-  return y + 1.01;
-}
-function spawnAt(px, pz) {
-  const x = Math.floor(px), z = Math.floor(pz);
-  world.ensure(x >> 4, z >> 4, LIT);
-  const y = spawnY(x, z);
-  player.pos = [px, y, pz];
-  player.vel = [0, 0, 0];
-  return y;
-}
-function placeAtSpawn() { spawnAt(spawn[0], spawn[1]); }
-if (save?.player) {
-  const p = save.player;
-  player.pos = [p.x, p.y, p.z];
-  player.yaw = p.yaw; player.pitch = p.pitch; player.fly = !!p.fly && player.mode === 'creative';
-  player.health = p.health ?? 20; player.hunger = p.hunger ?? 20;
-  player.saturation = p.saturation ?? 5; player.air = p.air ?? 10;
-  world.ensure(Math.floor(p.x) >> 4, Math.floor(p.z) >> 4, LIT);
-  // Terrain is regenerated from the seed, so newer generation can put lava where the player
-  // was saved: lift them onto the first floor above it, or else to the spawn.
-  const safe = safeFromLava((x, y, z) => world.getBlock(x, y, z), player.pos, player.half, player.height, WH);
-  if (!safe) placeAtSpawn();
-  else if (safe !== player.pos) { player.pos = safe; player.vel = [0, 0, 0]; }
-} else placeAtSpawn();
-
-let saving = true; // off once this world is deleted
+let saving = !remote; // off once this world is deleted, and on a server (the server saves)
 let saveError = '';
 // An unlock waits for the world save to reach the installation's record (syncRecord).
 let recordPending = false;
@@ -170,24 +203,11 @@ function writeSave() {
   // synchronous IPC), so a save that returned is on disk.
   let saved = false;
   try {
-    worlds.writeSave(worldId, {
-      format: worlds.FORMAT, seed, spawn, mode: player.mode, difficulty, inv: inv.serialize(), selected, time: timeOfDay, weather: weather.serialize(),
-      // The inventory's crafting grid, and a stack held on the cursor, so nothing is lost if the page closes.
-      seen: [...inv.seen], grid: ui.grid.serialize(), ...(ui.cursor ? { cursor: { ...ui.cursor } } : {}),
-      armor: inv.serializeArmor(),
-      // What sits in an open crafting table's grid (the table keeps nothing): given back on load.
-      ...(ui.tableGrid.isEmpty() ? {} : { spill: ui.tableGrid.serialize().filter(Boolean) }),
-      player: {
-        x: player.pos[0], y: player.pos[1], z: player.pos[2], yaw: player.yaw, pitch: player.pitch, fly: player.fly,
-        health: player.health, hunger: player.hunger, saturation: player.saturation, air: player.air,
-      },
-      mods: world.serializeMods(),
-      tiles: world.data.serialize(),
-      growth: world.serializeGrowth(),
-      achievements: tracker.serialize(),
-    });
+    if (worlds.savesToFolders) engine.saveParts((parts) => worlds.writeParts(worldId, parts));
+    else worlds.writeSave(worldId, engine.serialize());
     saved = true;
-    worlds.updateWorld(worldId, { mode: player.mode, difficulty, lastPlayed: Date.now() });
+    if (oldModStore) { oldModStore = false; worlds.forgetOldModStore(worldId); }
+    worlds.updateWorld(worldId, { mode: player.mode, difficulty: engine.difficulty, lastPlayed: Date.now() });
     saveError = '';
   } catch (e) {
     console.warn('Save failed', e);
@@ -207,7 +227,7 @@ function writeSave() {
 setInterval(writeSave, 15000);
 // Closing the page: what sits in a crafting grid or on the cursor goes back into the inventory
 // where it fits; the rest is saved where it is (save.grid, save.cursor, save.spill).
-window.addEventListener('beforeunload', () => { if (saving) ui.stow(); writeSave(); });
+window.addEventListener('beforeunload', () => { if (remote) remote.close(); if (saving) ui.stow(); writeSave(); });
 
 // ---------- Chunk streaming ----------
 const OFFSETS = [];
@@ -226,7 +246,9 @@ const pool = new WorkerPool({
 });
 world.attachPool(pool);
 const playerChunk = () => [Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4];
-const keepDist = () => keepDistance(settings.renderDist); // chunks further away are unloaded
+// On a server the view goes no further than the server sends edits for.
+const viewDist = () => (remote ? Math.min(settings.renderDist, remote.viewDistance) : settings.renderDist);
+const keepDist = () => keepDistance(viewDist()); // chunks further away are unloaded
 world.wanted = (cx, cz) => {
   const [pcx, pcz] = playerChunk();
   return Math.hypot(cx - pcx, cz - pcz) <= keepDist();
@@ -317,11 +339,13 @@ function updateChunks(budgetMs) {
   const maxJobs = 2 * pool.size;
   let done = !finishedMeshes.length;
   scan: for (const [dx, dz, d] of OFFSETS) {
-    if (d > settings.renderDist) break;
+    if (d > viewDist()) break;
     const cx = pcx + dx, cz = pcz + dz;
     const c = world.getChunk(cx, cz);
     if (c && c.meshed && !c.dirty) continue;
     done = false;
+    // On a server a chunk shows once its edits have come.
+    if (remote && !remote.hasEdits(cx, cz)) continue;
     if (over()) break;
     // A chunk's mesh reads its neighbours' blocks and light: all 9 must be lit.
     let lit = true;
@@ -347,41 +371,17 @@ function updateChunks(budgetMs) {
 
 // ---------- UI ----------
 const ui = new UI(atlas, {
-  inv, player, world,
-  getSelected: () => selected,
-  setSelected: (i) => { selected = i; ui.renderHotbar(); },
+  inv, player, world, ps,
+  getSelected: () => ps.selected,
+  setSelected: (i) => engine.act(LOCAL, { t: 'select', slot: i }),
   mode: () => player.mode,
-  dropItem: (id, count, dur) => throwItem(id, count, dur),
-  dropAtFeet: (id, count, dur) => dropAtFeet(id, count, dur),
   sound: (n) => audio.play(n),
-  // Each take of a crafting result or of a furnace's output. Achievements count it at once; mods
-  // hear of it (in any mode) once the click has finished and the items are in the cursor or the
-  // inventory, before the save an unlock queues (both run as microtasks, the mod event first).
-  crafted: (id, count) => { emitModEventSoon('craft', { id, count }); track('craft', { id, count }); },
-  smelted: (id, count) => { emitModEventSoon('smelt', { id, count }); track('smelt', { id, count }); },
-  changed: () => trackArmor(),
+  // Every change to the inventory, its grids and the open screen is an action for the engine.
+  act: (a) => engine.act(LOCAL, a),
+  // Is the open block screen still valid? The engine closes it (and says so) when not; on a
+  // server, the server does.
+  checkScreen: () => (remote ? Boolean(ps.screen) : screens.check(engine, ps)),
 });
-// The crafting grid and cursor as saved: unknown items are dropped; a saved cursor stack, and what
-// was in an open crafting table (save.spill), go back into the inventory, else into the grid, else
-// at the player's feet.
-ui.grid.load(save?.grid);
-for (const s of [save?.cursor, ...(Array.isArray(save?.spill) ? save.spill : [])]) {
-  const held = loadStack(s);
-  if (held) {
-    held.count = inv.add(held.id, held.count, held.dur);
-    const free = ui.grid.cells.indexOf(null);
-    if (held.count > 0 && free >= 0) ui.grid.cells[free] = held;
-    else if (held.count > 0) dropAtFeet(held.id, held.count, held.dur);
-  }
-}
-// What a save had in an armor slot that cannot be worn there goes into the inventory, else at the feet.
-for (const s of inv.misplaced.splice(0)) {
-  const left = inv.add(s.id, s.count, s.dur);
-  if (left > 0) dropAtFeet(s.id, left, s.dur);
-}
-// Creative has no grid: give its items back.
-if (player.mode === 'creative') ui.returnAll();
-
 // ---------- Achievements ----------
 // Earned only in Survival (what was earned before stays earned in Creative). Each unlock shows a
 // toast at once and queues a save of the world that runs once the current click or step has
@@ -389,20 +389,20 @@ if (player.mode === 'creative') ui.returnAll();
 // record (achievement-record.js), so the record never holds what the world lost.
 const worldName = () => worlds.getWorld(worldId)?.name || worldEntry.name;
 const achievementName = (id) => achievementById(id)?.name ?? id;
-function unlocked(ids) {
-  for (const id of ids) ui.achievementToast(achievementName(id));
+// The engine earned one (ACHIEVEMENT): a toast now; the record once the save it asked for is written.
+function unlocked(id) {
+  ui.achievementToast(achievementName(id));
+  // On a server it goes into this installation's record at once, under the server's name.
+  if (remote) { noteEarned([{ id, world: worldEntry.name, at: Date.now() }]); return; }
   recordPending = true;
   saveSoon();
 }
-function track(type, data) {
-  if (player.mode !== 'survival') return;
-  const got = tracker.handle(type, data);
-  if (got.length) unlocked(got);
-}
+engine.onSaveSoon = () => saveSoon();
 // What this world earned that the record lacks goes in, with this world's name and when it was earned.
 function syncRecord() {
   const record = readRecord();
-  const missing = [...tracker.earned].filter(([id]) => !Object.hasOwn(record, id));
+  const missing = [...tracker.earned] // boundary: reads what this world earned, for the installation's record
+    .filter(([id]) => !Object.hasOwn(record, id));
   if (missing.length) noteEarned(missing.map(([id, at]) => ({ id, world: worldName(), at })));
 }
 // The world save after an unlock waits for the click or key that earned it to finish: an unlock
@@ -413,88 +413,42 @@ function saveSoon() {
   saveQueued = true;
   queueMicrotask(() => { saveQueued = false; writeSave(); });
 }
-const trackArmor = () => track('armor', inv.armor.map((s) => (s ? s.id : null)));
-// Mods hear armorChanged (mod API 1.4, any game mode) when the pieces worn change: put on, taken off,
-// broken, lost on death. Checked every frame once the world is ready; wear alone is not a change.
-let wornKey = null;
-function noteArmor() {
-  const key = inv.armor.map((s) => (s ? s.id : '')).join();
-  if (wornKey === null) { wornKey = key; return; }
-  if (key === wornKey) return;
-  wornKey = key;
-  emitModEvent('armorChanged', armorOf(inv.armor));
-}
-// The crop key a broken block was harvested as: a field crop's last stage (one with a ripe drop).
-const RIPE_CROPS = new Set(CROPS.filter((c) => c.ripe).map((c) => c.key));
-const harvestKey = (def) => (def.crop && def.crop.next === null && RIPE_CROPS.has(def.crop.key) ? def.crop.key : null);
-inv.onHeld = (id) => track('item', id);
-entities.onMobKilled = (type) => track('kill', type);
 // The record heals: what this world's save holds that the record lacks goes in.
 syncRecord();
-// A world from before achievements: what it carries and wears counts.
-if (save && save.achievements === undefined && player.mode === 'survival') {
-  inv.noteHeld();
-  trackArmor();
-}
+// From here the page plays the engine's events as they come, after those that came while it loaded.
+onEngineEvent = playEngineEvent;
+for (const [type, data] of earlyEvents.splice(0)) playEngineEvent(type, data);
 
-entities.onPickup = (id, count, dur) => {
-  const left = inv.add(id, count, dur);
-  if (left < count) ui.renderHotbar();
-  return left;
-};
-world.onBlockBroken = (x, y, z, id) => {
-  if (player.survival) for (const [did, n] of blockDrops(id)) entities.spawnItem(did, n, x + 0.5, y + 0.3, z + 0.5);
-};
-// A furnace or chest went (broken, or replaced by a mod): what it held drops where it stood, in any mode.
-world.onDataRemoved = (x, y, z, stacks) => {
-  for (const s of stacks) entities.spawnItem(s.id, s.count, x + 0.5, y + 0.3, z + 0.5, s.dur);
-  // Its screen, if open, closes now: what it showed has just dropped.
-  if (ui.open && ui.open.pos.join() === `${x},${y},${z}`) ui.checkScreen();
-};
-player.onHurt = () => {
+// A furnace or chest went: its screen, if open, closes now (what it showed has just dropped).
+engine.onDataGone = (x, y, z) => { if (ui.open && ui.open.pos.join() === `${x},${y},${z}`) ui.checkScreen(); };
+// What the engine says happened to this player.
+function onHurt() {
   audio.play('hurt');
   if (!settings.hurtFlash) return;
   const el = $('hurt-overlay');
   el.classList.add('on');
   setTimeout(() => el.classList.remove('on'), 120);
-};
-player.onArmorBreak = (stacks) => {
-  for (const s of stacks) ui.toast(`Your ${itemDef(s.id).name} broke!`);
-  audio.play('break', { mat: 'stone' });
+}
+function onArmorBroke() {
   if (ui.screen === 'inventory') ui.renderInventory();
-  trackArmor();
-};
-player.onDeath = () => {
+}
+function onDeath(cause) {
   if (ui.screen) ui.closeScreen();
   state = 'dead';
   document.exitPointerLock();
-  $('death-title').textContent = player.deathCause === 'lava' ? 'You burned' : 'You fell';
+  $('death-title').textContent = cause === 'lava' ? 'You burned' : cause === 'player' ? 'You were struck down' : 'You fell';
   $('death').hidden = false;
-};
+}
 player.onLand = (fall) => {
   if (fall > 1.2) audio.play('step', { mat: BLOCKS[player.groundBlock()].sound, vol: 1.5 });
-  // A jump (or any fall of more than 1.1 blocks) onto farmland tramples it back to dirt.
-  const [px, py, pz] = player.pos;
-  trample(world, Math.floor(px), Math.floor(py - 0.05), Math.floor(pz), fall);
 };
 weather.onThunder = (delay, dist) => setTimeout(() => audio.play('thunder', { vol: Math.max(0.4, 1.2 - dist / 150), crack: dist < 60 ? 1 : 0.3 }), delay * 1000);
 
 // Drop items where the player stands (things that did not fit back in the inventory).
-function dropAtFeet(id, count, dur) {
-  entities.spawnItem(id, count, player.pos[0], player.pos[1] + 0.3, player.pos[2], dur);
-}
-
-function throwItem(id, count, dur) {
-  const e = player.eye(), d = player.look();
-  entities.spawnItem(id, count, e[0] + d[0] * 0.6, e[1] - 0.3 + d[1] * 0.6, e[2] + d[2] * 0.6, dur);
-  const it = entities.items[entities.items.length - 1];
-  if (it) { it.body.vel = [d[0] * 6, d[1] * 6 + 2, d[2] * 6]; it.age = -0.8; }
-}
-
 function updateWorldInfo() {
-  const name = worlds.getWorld(worldId)?.name || worldEntry.name;
+  const name = (worldId && worlds.getWorld(worldId)?.name) || worldEntry.name;
   $('world-name').textContent = name;
-  $('world-info').textContent = `${player.mode === 'creative' ? 'Creative' : 'Survival'} · ${DIFFICULTIES[difficulty].label} · seed ${seed}`;
+  $('world-info').textContent = `${remote ? 'Multiplayer · ' : ''}${player.mode === 'creative' ? 'Creative' : 'Survival'} · ${DIFFICULTIES[engine.difficulty].label}${remote ? '' : ` · seed ${seed}`}`;
   document.querySelectorAll('.mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === player.mode));
 }
 updateWorldInfo();
@@ -569,6 +523,13 @@ function renderControlsHelp() {
 
 // The Game tab: this world's name, game mode and difficulty.
 function renderWorldSettings(el) {
+  if (remote) {
+    const note = document.createElement('p');
+    note.className = 'hint';
+    note.textContent = `This world is on ${worldEntry.name}. Its game mode and difficulty are the server's.`;
+    el.append(note);
+    return;
+  }
   const nameRow = document.createElement('label');
   nameRow.className = 'select';
   const nl = document.createElement('span');
@@ -598,9 +559,8 @@ function renderWorldSettings(el) {
     b.dataset.mode = mode;
     b.textContent = label;
     b.addEventListener('click', () => {
-      player.mode = mode;
-      if (player.mode === 'survival') player.fly = false;
-      else ui.returnAll(); // creative has no crafting grid
+      engine.act(LOCAL, { t: 'mode', mode });
+      if (player.mode === 'creative') ui.returnAll(); // creative has no crafting grid
       updateWorldInfo();
       ui.lastStats = '';
       ui.renderHotbar();
@@ -618,13 +578,13 @@ function renderWorldSettings(el) {
     o.value = id; o.textContent = d.label;
     select.append(o);
   }
-  select.value = difficulty;
+  select.value = engine.difficulty;
   const hint = document.createElement('p');
   hint.className = 'hint';
-  hint.textContent = DIFFICULTIES[difficulty].hint;
+  hint.textContent = DIFFICULTIES[engine.difficulty].hint;
   select.addEventListener('change', () => {
-    difficulty = select.value;
-    hint.textContent = DIFFICULTIES[difficulty].hint;
+    engine.act(LOCAL, { t: 'difficulty', difficulty: select.value });
+    hint.textContent = DIFFICULTIES[engine.difficulty].hint;
     updateWorldInfo();
     writeSave();
   });
@@ -645,7 +605,7 @@ const settingsScreen = buildSettingsScreen($('settings-screen'), {
 onFullscreenChange(() => { if (!$('settings-panel').hidden) settingsScreen.refresh(); });
 
 const showPanel = (id) => {
-  for (const p of ['main-panel', 'settings-panel', 'ach-panel']) $(p).hidden = p !== id;
+  for (const p of ['main-panel', 'settings-panel', 'ach-panel', 'invite-panel']) $(p).hidden = p !== id;
 };
 $('open-settings').addEventListener('click', () => { settingsScreen.refresh(); showPanel('settings-panel'); });
 // This world's achievements, with what was earned in other worlds tagged.
@@ -658,14 +618,13 @@ document.querySelectorAll('#menu .back').forEach((b) => b.addEventListener('clic
 
 $('respawn').addEventListener('click', () => {
   $('death').hidden = true;
-  placeAtSpawn();
-  player.respawnStats();
+  engine.act(LOCAL, { t: 'respawn' });
   state = 'menu';
   lock();
 });
 
 // ---------- State / pointer lock ----------
-let state = 'menu'; // menu | playing | inventory | dead
+let state = 'menu'; // menu | playing | inventory | dead | chat (on a server) | closed
 let ready = false;
 const menu = $('menu');
 menu.hidden = false; // hidden behind the title screen until a world is opened
@@ -680,7 +639,83 @@ $('play').addEventListener('click', () => { if (ready) lock(); });
 // Save and quit to the title screen: save, then start the page afresh (boot.js shows the title).
 // Grid and cursor items go back where they fit; the rest is saved where it is (save.grid,
 // save.cursor, save.spill), not dropped: loose items are not saved. The open screen goes with the page.
+if (remote) {
+  $('save-quit').textContent = 'Disconnect';
+  $('save-note').textContent = `Playing on ${worldEntry.name}. The server saves the world.`;
+  remote.onClose = (reason) => {
+    if (stoppingHost) return; // the host stopped their own server: the world reopens
+    if (ui.screen) ui.closeScreen();
+    state = 'closed';
+    // The host's own game lost its server (a drop, or the server ended): the server stops too, so
+    // friends don't play on without their host and the world has one writer when it reopens.
+    if (hostingWorld) {
+      stoppingHost = true;
+      window.blockhavenHost.hosting.stop().catch(() => {});
+      showClosed('Stopped inviting', 'Your game lost its connection to your world\'s server, so the server stopped. Your world is saved; open it again from Singleplayer.');
+      return;
+    }
+    showClosed(remote.serverClosed ? 'The server closed' : 'Disconnected', reason);
+  };
+}
+
+// On a server: other players, chat (its key opens it) and the player list (its key, held).
+const others = remote ? new OtherPlayers({ remote, world, entities, audio, labels: $('name-labels') }) : null;
+const chat = remote ? new Chat({ root: $('chat'), send: (text) => remote.chat(text) }) : null;
+if (remote) {
+  $('chat').hidden = false;
+  remote.onChat = (from, text) => chat.add(from, text);
+  // Back to play; the pause menu shows only if the pointer can't be locked without a click.
+  chat.onClose = () => {
+    if (state !== 'chat') return;
+    state = 'menu';
+    $('play').textContent = 'Resume';
+    audio.init();
+    const p = canvas.requestPointerLock?.();
+    const fail = () => { if (state === 'menu' && document.pointerLockElement !== canvas) menu.hidden = false; };
+    if (p && p.catch) p.catch(fail); else setTimeout(fail, 300);
+  };
+}
+function openChat() {
+  state = 'chat';
+  keys.clear();
+  mouse.left = mouse.right = false;
+  showPlayerList(false);
+  document.exitPointerLock();
+  chat.open();
+}
+function showPlayerList(on) {
+  const el = $('player-list');
+  if (on) {
+    const mine = { name: remote.name, admin: remote.roster.get(remote.you)?.admin };
+    const rest = [...remote.roster.values()].filter((p) => p.id !== remote.you).sort((a, b) => a.name.localeCompare(b.name));
+    renderPlayerList(el, [mine, ...rest]);
+  }
+  el.hidden = !on;
+}
+// Invite friends (desktop single-player), and on the host's own game its panel.
+const hostingWorld = remote ? params.get('hosting') : null;
+async function stopHosting(then) {
+  stoppingHost = true;
+  streaming = false;
+  await window.blockhavenHost.hosting.stop();
+  pool.dispose();
+  location.href = then === 'world' ? `${location.pathname}?world=${encodeURIComponent(hostingWorld)}` : location.pathname;
+}
+const invite = setupInviteFriends({
+  $, remote, worldId, worldName: worldEntry.name, hostingWorld, showPanel, playerName: playerName(),
+  // The server takes the world folder over: everything is saved, and this page writes no more.
+  beforeStart: () => { ui.stow(); writeSave(); if (saveError) throw new Error(saveError); saving = false; },
+  onFailed: () => { saving = true; },
+  stop: () => stopHosting('world'),
+});
+if (hostingWorld) {
+  $('save-quit').textContent = 'Stop inviting and quit to title';
+  $('save-note').textContent = 'Your world is open to friends. It saves automatically.';
+  invite.open();
+}
 $('save-quit').addEventListener('click', () => {
+  if (hostingWorld) { stopHosting('title'); return; }
+  if (remote) { remote.close(); streaming = false; pool.dispose(); location.href = location.pathname; return; }
   ui.stow();
   writeSave();
   saving = false;
@@ -721,9 +756,9 @@ let lastSpace = 0;
 let showDebug = false;
 
 function selectSlot(i) {
-  selected = (i + 9) % 9;
+  engine.act(LOCAL, { t: 'select', slot: i });
   ui.renderHotbar();
-  const s = inv.slots[selected];
+  const s = inv.slots[ps.selected];
   if (s) ui.toast(itemDef(s.id).name);
 }
 
@@ -755,6 +790,8 @@ window.addEventListener('keydown', (e) => {
   if (bound(e.code, 'fly') && !e.repeat && player.mode === 'creative') player.fly = !player.fly;
   if (bound(e.code, 'debug')) { showDebug = !showDebug; $('debug').hidden = !showDebug; }
   if (bound(e.code, 'hideHud') && !e.repeat) document.body.classList.toggle('hud-hidden');
+  if (remote && bound(e.code, 'playerList') && !e.repeat) showPlayerList(true);
+  if (remote && bound(e.code, 'chat') && !e.repeat) { e.preventDefault(); openChat(); return; }
   // Mods' keys (mod API 1.4), once per press.
   if (!e.repeat) for (const k of MOD_KEYS) if (settings.modKeys[k.id] && sameKey(e.code, settings.modKeys[k.id])) { e.preventDefault(); pressModKey(k); }
   if (e.code.startsWith('Digit')) {
@@ -762,13 +799,7 @@ window.addEventListener('keydown', (e) => {
     if (n >= 1 && n <= 9) selectSlot(n - 1);
   }
   if (bound(e.code, 'drop') && !e.repeat) {
-    const s = inv.slots[selected];
-    if (s) {
-      const n = e.ctrlKey ? s.count : 1;
-      throwItem(s.id, n, s.dur);
-      if (player.survival) { s.count -= n; if (s.count <= 0) inv.slots[selected] = null; }
-      ui.renderHotbar();
-    }
+    engine.act(LOCAL, { t: 'throw', all: e.ctrlKey });
   }
   if (bound(e.code, 'inventory')) openScreen('inventory');
   // Opens the pause menu on the Achievements panel (the game pauses as it does for Escape).
@@ -796,15 +827,6 @@ const opensScreen = (b) => Boolean(b && BLOCKS[b.id].use) && !sneaking();
 // Right-clicking a block with `toggle` (a door) opens or closes it, unless sneaking (then the held
 // block is placed against it).
 const toggles = (b) => Boolean(b && BLOCKS[b.id].toggle) && !sneaking();
-// Opens or closes the block hit, unless its new panel would overlap the player or a mob.
-function toggleBlock(b) {
-  const [x, y, z] = b.hit;
-  const blocked = (p, boxes) => player.overlapsBlock(...p, boxes) || entities.mobs.some((m) => m.overlapsBlock(...p, boxes));
-  const r = toggleAt(world, x, y, z, blocked);
-  if (!r) return false;
-  audio.play('door', { mat: BLOCKS[b.id].sound === 'wood' ? 'wood' : 'metal', open: r.open, pos: [x + 0.5, y + 0.5, z + 0.5] });
-  return true;
-}
 function openBlock(x, y, z) {
   const use = BLOCKS[world.getBlock(x, y, z)].use;
   return Boolean(use) && openScreen(use, [x, y, z]);
@@ -818,8 +840,11 @@ ui.onAutoClose = () => {
   $('play').textContent = 'Resume';
   lock();
 };
-window.addEventListener('keyup', (e) => keys.delete(e.code));
-window.addEventListener('blur', () => keys.clear());
+window.addEventListener('keyup', (e) => {
+  keys.delete(e.code);
+  if (remote && bound(e.code, 'playerList')) showPlayerList(false);
+});
+window.addEventListener('blur', () => { keys.clear(); if (remote) showPlayerList(false); });
 
 document.addEventListener('mousemove', (e) => {
   if (state !== 'playing') return;
@@ -831,17 +856,13 @@ canvas.addEventListener('mousedown', (e) => {
   if (state !== 'playing') return;
   if (e.button === 0) { mouse.left = true; tryAttack(); }
   if (e.button === 2) {
-    mouse.right = true; mouse.placeCd = 0; mouse.useBlocked = fireUseItem();
-    // After mods have had their say: a crafting table, furnace or chest opens; a door opens or closes.
-    if (!mouse.useBlocked) {
-      const h = lookHit();
-      if (h && opensScreen(h.block)) openBlock(...h.block.hit);
-      // A press on a door is spent on it: holding on does not go on to build (or eat) behind it.
-      else if (h && toggles(h.block)) { toggleBlock(h.block); mouse.useBlocked = true; }
-      // A bucket acts once per press: holding on neither pours what it scooped nor scoops what it
-      // poured. A press with a bucket that did nothing (nothing in reach to scoop or pour on) is not spent.
-      else if (heldBucket()) mouse.useBlocked = useBucket();
-    }
+    mouse.right = true; mouse.placeCd = 0;
+    // One press: mods' useItem, then a crafting table, furnace or chest opens, a door opens or
+    // closes, a bucket scoops or pours (the engine's use). A spent press does not go on to build.
+    const h = lookHit();
+    const r = engine.act(LOCAL, { t: 'use', hit: rules.fromHit(h && h.block), sneaking: sneaking() });
+    mouse.useBlocked = r.spent && !r.screen;
+    if (r.screen) openScreen(r.screen.kind, r.screen.pos);
   }
   if (e.button === 1) { e.preventDefault(); pickBlock(); }
 });
@@ -852,43 +873,21 @@ window.addEventListener('mouseup', (e) => {
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('wheel', (e) => {
   if (state !== 'playing') return;
-  selectSlot(selected + (e.deltaY > 0 ? 1 : -1));
+  selectSlot(ps.selected + (e.deltaY > 0 ? 1 : -1));
 }, { passive: true });
 
 // ---------- Interaction ----------
-const heldTool = () => {
-  const s = inv.slots[selected];
-  return s && ITEMS[s.id]?.tool ? { slot: s, ...ITEMS[s.id].tool } : null;
-};
-
-function useTool() {
-  if (!player.survival) return;
-  const t = heldTool();
-  if (!t) return;
-  t.slot.dur--;
-  if (t.slot.dur <= 0) {
-    inv.slots[selected] = null;
-    audio.play('break', { mat: 'wood' });
-    ui.toast('Your tool broke!');
-  }
-  ui.renderHotbar();
-}
-
-function canHarvest(def) {
-  return canHarvestWith(def, heldTool());
-}
-
-function breakTime(def) {
-  if (def.hardness <= 0) return 0.05;
-  const t = heldTool();
-  const speed = t && t.type === def.tool ? t.speed : 1;
-  return (def.hardness * (canHarvest(def) ? 1.5 : 5)) / speed;
-}
+const breakTime = (def) => rules.breakTime(ps, def);
 
 function lookHit() {
   const eye = player.eye(), dir = player.look();
   const blockHit = raycast(world, eye, dir, REACH);
   const mobHit = entities.hitTest(eye, dir, REACH - 1.5);
+  // Another player's figure counts only where the server lets players hit each other; elsewhere a
+  // look goes through it to the block behind, so building beside a friend is never in the way.
+  const figHit = others && remote.pvp ? others.hitTest(eye, dir, REACH - 1.5) : null;
+  const near = Math.min(blockHit ? blockHit.t : Infinity, mobHit ? mobHit.t : Infinity);
+  if (figHit && figHit.t < near) return { playerId: figHit.id };
   if (mobHit && (!blockHit || mobHit.t < blockHit.t)) return { mob: mobHit.mob };
   return blockHit ? { block: blockHit } : null;
 }
@@ -896,185 +895,57 @@ function lookHit() {
 function tryAttack() {
   const h = lookHit();
   audio.play('swing');
-  if (!h || !h.mob || mouse.attackCd > 0) return;
-  const t = heldTool();
-  const dmg = t ? t.dmg : 1;
-  entities.hurtMob(h.mob, dmg, player.pos);
-  audio.play('hit', { pos: h.mob.pos });
-  mouse.attackCd = 0.45;
-  player.exhaustion += 0.1;
-  if (t) useTool();
+  if (!h || !(h.mob || h.playerId) || mouse.attackCd > 0) return;
+  if (engine.act(LOCAL, h.playerId ? { t: 'attack', playerId: h.playerId } : { t: 'attack', mobId: h.mob.id })) mouse.attackCd = 0.45;
 }
 
-const mining = { key: null, progress: 0, digTimer: 0, creativeCd: 0, hit: null };
-const harvestHints = new Set();
-
-function breakBlock(hit) {
-  const [x, y, z] = hit.hit;
-  const def = BLOCKS[hit.id];
-  if (!world.setBlock(x, y, z, B.AIR)) return;
-  emitModEvent('blockBroken', { x, y, z, id: hit.id, by: null });
-  track('break', { id: hit.id });
-  const crop = harvestKey(def);
-  if (crop) track('harvest', crop);
-  audio.play('break', { mat: def.sound, pos: [x + 0.5, y + 0.5, z + 0.5] });
-  entities.spawnParticles(hit.id, x, y, z);
-  if (player.survival) {
-    if (canHarvest(def)) for (const [id, n] of blockDrops(hit.id)) entities.spawnItem(id, n, x + 0.5, y + 0.3, z + 0.5);
-    else if (def.tool && def.tier) {
-      // Say why nothing dropped, each message once a session: no tool of the kind, or one too weak.
-      const t = heldTool();
-      const msg = t && t.type === def.tool ? `This needs a better ${def.tool}.` : `This needs a ${def.tool}.`;
-      if (!harvestHints.has(msg)) { harvestHints.add(msg); ui.toast(msg); }
-    }
-    player.exhaustion += 0.005;
-    if (def.hardness > 0) useTool();
-  }
-}
+const mining = newMining();
 
 function updateMining(dt, hit) {
-  mining.creativeCd -= dt;
-  if (!mouse.left || !hit || !hit.block) { mining.key = null; mining.progress = 0; mining.hit = null; return; }
-  const b = hit.block;
-  const def = BLOCKS[b.id];
-  const key = b.hit.join(',');
-  if (key !== mining.key) { mining.key = key; mining.progress = 0; }
-  mining.hit = b;
-  if (def.hardness < 0) return;
-  if (!player.survival) {
-    if (mining.creativeCd <= 0) { breakBlock(b); mining.creativeCd = 0.22; mining.key = null; }
-    return;
-  }
-  mining.progress += dt / breakTime(def);
-  mining.digTimer -= dt;
-  if (mining.digTimer <= 0) { mining.digTimer = 0.24; audio.play('dig', { mat: def.sound, pos: b.hit }); }
-  if (mining.progress >= 1) { breakBlock(b); mining.key = null; mining.progress = 0; }
-}
-
-// Right-click press: mods may react, and may cancel placing/eating for this click.
-function fireUseItem() {
-  const s = inv.slots[selected];
-  const h = lookHit();
-  const b = h && h.block;
-  let prevented = false;
-  emitModEvent('useItem', {
-    item: s ? s.id : null, count: s ? s.count : 0,
-    hit: b ? { x: b.hit[0], y: b.hit[1], z: b.hit[2], id: b.id, normal: [...b.normal] } : null,
-    preventDefault: () => { prevented = true; },
-    // 1.4: has a mod that heard this click before already prevented the game's action?
-    get defaultPrevented() { return prevented; },
+  const b = hit && hit.block;
+  mineStep(mining, dt, {
+    hit: b || null, held: mouse.left, survival: player.survival,
+    hardness: b ? BLOCKS[b.id].hardness : 0,
+    breakTime: () => breakTime(BLOCKS[b.id]),
+    act: (a) => engine.act(LOCAL, a), toHit: rules.fromHit,
+    sound: () => audio.play('dig', { mat: BLOCKS[b.id].sound, pos: b.hit }),
   });
-  return prevented;
 }
 
 // The light level of the held stack: a block that gives off light (a torch, a lamp) lights the
 // player's surroundings while it is held. Items and blocks without light give none.
 function handLight() {
   if (player.dead) return 0;
-  const s = inv.slots[selected];
+  const s = inv.slots[ps.selected];
   return s && isBlockId(s.id) ? BLOCKS[s.id]?.emit || 0 : 0;
 }
-/** What a stack places: a block's own id, or the crop stage an item plants (its `plants`), else null. */
-function placeableId(stack) {
-  if (!stack) return null;
-  if (isBlockId(stack.id)) return stack.id;
-  return ITEMS[stack.id]?.plants ?? null;
-}
+const placeableId = rules.placeableId;
 // Would the held stack plant its crop against the block hit (on farmland)?
 function plantsAt(b, s) {
   const id = s && !isBlockId(s.id) ? ITEMS[s.id]?.plants : undefined;
   if (id === undefined || !b) return false;
-  const pl = placement(b, id);
+  const pl = rules.placement(world, b, id, player.look());
   return Boolean(pl) && isFarmland(world.getBlock(pl.p[0], pl.p[1] - 1, pl.p[2]));
 }
-// One right-click action on the block hit (a raycast result): a hoe tills grass or dirt; anything
-// else places the held block or plants the held seed. Returns whether it did something.
-function useOn(b) {
-  if (!b) return false;
-  if (heldTool()?.type === 'hoe') {
-    // Aiming at a plant (tall grass) tills the ground under it; the plant goes.
-    const [x, y, z] = b.hit, under = REPLACEABLE[b.id] && !isFluid(b.id) ? 1 : 0;
-    if (!tillAt(world, x, y - under, z)) return false;
-    useTool();
-    audio.play('dig', { mat: 'dirt', pos: b.hit });
-    return true;
-  }
-  const id = placeableId(inv.slots[selected]);
-  if (id === null || !placeBlock(b, id)) return false;
-  if (player.survival) { inv.takeOne(selected); ui.renderHotbar(); }
-  return true;
-}
-
-// The held stack's item when it is a bucket (empty: `scoops`; full: `pours`), else null.
-function heldBucket() {
-  const s = inv.slots[selected];
-  const it = s && !isBlockId(s.id) ? ITEMS[s.id] : null;
-  return it && (it.scoops || it.pours !== undefined) ? it : null;
-}
-// One right-click press with a bucket. An empty one scoops the first source in reach (flowing
-// fluid is passed over): the stack loses one, and the full bucket goes into that slot if it is now
-// empty, else into the inventory, else to the player's feet. A full one pours a source where a
-// block would be placed and the slot becomes an Iron Bucket. In Creative only the world changes.
-// b: the block to pour against (a raycast result); default: the block in reach where the player
-// looks. Returns whether it did something.
-function useBucket(b = raycast(world, player.eye(), player.look(), REACH)) {
-  const it = heldBucket();
-  if (!it) return false;
-  if (it.scoops) {
-    const got = scoop(world, player.eye(), player.look(), REACH);
-    if (!got) return false;
-    // Mods hear of the scooped source (in any mode): never as blockBroken, no fluid is broken as a block.
-    emitModEvent('bucketFilled', { x: got.x, y: got.y, z: got.z, id: ITEMS[got.filled].pours, item: got.filled });
-    const pos = [got.x + 0.5, got.y + 0.5, got.z + 0.5];
-    if (got.filled === I.LAVA_BUCKET) audio.play('place', { mat: 'stone', pos });
-    else audio.play('splash', { pos });
-    if (player.survival) {
-      inv.takeOne(selected);
-      if (!inv.slots[selected]) { inv.slots[selected] = { id: got.filled, count: 1 }; inv.seen.add(got.filled); track('item', got.filled); }
-      else if (inv.add(got.filled, 1) > 0) dropAtFeet(got.filled, 1);
-    }
-  } else {
-    const p = pour(world, b, it.pours);
-    if (!p) return false;
-    // Mods hear of the poured source as of any placed block (water from the palette sends the same).
-    // Scooping sends bucketFilled instead of blockBroken: no fluid is ever broken as a block.
-    emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: it.pours, by: null });
-    track('place', { id: it.pours, y: p[1], top: WH - 1 });
-    const pos = [p[0] + 0.5, p[1] + 0.5, p[2] + 0.5];
-    if (it.pours === B.LAVA) audio.play('place', { mat: 'stone', pos });
-    else audio.play('splash', { pos });
-    if (player.survival) {
-      const left = inv.useUp(selected);
-      if (left) dropAtFeet(left.id, left.count);
-    }
-  }
-  ui.renderHotbar();
-  return true;
-}
+// One right-click action on the block hit: till, place or plant (the engine's useOn).
+const useOn = (b) => engine.act(LOCAL, { t: 'place', hit: rules.fromHit(b) });
 
 let eatTimer = 0;
 function updateUse(dt, hit) {
   mouse.placeCd -= dt;
-  const s = inv.slots[selected];
+  const s = inv.slots[ps.selected];
   // A hungry player holding food that plants (a carrot) plants it on farmland, and eats it elsewhere.
   const eating = mouse.right && !mouse.useBlocked && s && isFood(s.id) && player.survival && player.hunger < 20
     && !(hit && plantsAt(hit.block, s));
   if (eating) {
+    if (eatTimer === 0) engine.act(LOCAL, { t: 'eatStart' });
     eatTimer += dt;
     if (Math.floor((eatTimer - dt) / 0.27) !== Math.floor(eatTimer / 0.27)) audio.play('eat');
-    if (eatTimer >= 1.4) {
-      const f = ITEMS[s.id];
-      player.eat(f.food, f.sat);
-      // A bowl that does not fit back in drops at the feet.
-      const left = inv.useUp(selected);
-      if (left) dropAtFeet(left.id, left.count);
-      audio.play('burp');
-      eatTimer = 0;
-      ui.renderHotbar();
-    }
+    // The engine eats it (and burps) once the time is up.
+    if (eatTimer >= EAT_SECONDS) { engine.act(LOCAL, { t: 'eat' }); eatTimer = 0; }
   } else eatTimer = 0;
   $('eat-bar').hidden = !eating;
-  if (eating) $('eat-bar').firstElementChild.style.width = Math.min(100, (eatTimer / 1.4) * 100) + '%';
+  if (eating) $('eat-bar').firstElementChild.style.width = Math.min(100, (eatTimer / EAT_SECONDS) * 100) + '%';
   if (eating || !mouse.right || mouse.useBlocked || mouse.placeCd > 0 || !hit || !hit.block) return;
   // A held right-click does not build onto a table, furnace, chest or door.
   if (opensScreen(hit.block) || toggles(hit.block)) return;
@@ -1083,125 +954,14 @@ function updateUse(dt, hit) {
   useOn(hit.block);
 }
 
-// Where and as what a held block goes when placed against the block hit (a raycast result):
-// { p, id, def } or null, plus `also: { p, id }` for a second block placed with it (a door's upper
-// half). Slabs go in the top or bottom half, and one slab on the other half of the same kind of
-// slab makes the full block; stairs face away from the player, and blocks with a front (furnace,
-// chest) towards them; doors, trapdoors and ladders as doors.js says (doorPlacement,
-// trapdoorPlacement, ladderPlacement).
-// `look` is the way the placer looks (the player's own unless a mod places: api.world.placeBlock);
-// `exact` (a mod placing) puts it in the cell beside b.hit even where the block hit is replaceable.
-function placement(b, id, look = player.look(), exact = false) {
-  let def = BLOCKS[id];
-  if (def.door) {
-    const d = doorPlacement(world, b, id, look);
-    return d && { p: d.lower.p, id: d.lower.id, def: BLOCKS[d.lower.id], also: d.upper };
-  }
-  if (def.shape === 'trapdoor') {
-    const d = trapdoorPlacement(world, b, id, look);
-    return d && { p: d.p, id: d.id, def: BLOCKS[d.id] };
-  }
-  if (def.shape === 'ladder') {
-    const d = ladderPlacement(world, b, id);
-    return d && { p: d.p, id: d.id, def: BLOCKS[d.id] };
-  }
-  // A slab onto the inner face of the same kind of slab (the same halves, def.slabs) fills that
-  // block, if it has one (def.base): a mod slab whose full block is Stone does not join Stone Slab.
-  // A mod placing exactly (api.world.placeBlock) only ever fills its own cell.
-  const hitDef = BLOCKS[b.id];
-  if (!exact && def.shape === 'slab' && def.base !== undefined && hitDef.slabs === def.slabs && b.normal[1] === (hitDef.half === 'bottom' ? 1 : -1)) {
-    return { p: b.hit, id: def.base, def: BLOCKS[def.base], merge: true };
-  }
-  let p = b.hit.map((v, i) => v + b.normal[i]);
-  if (REPLACEABLE[b.id] && !isFluid(b.id) && !exact) p = b.hit;
-  const cur = world.getBlock(...p);
-  let placeId = id;
-  if (def.shape === 'slab') {
-    // Top half when clicking a block's underside or the upper half of its side.
-    const up = b.normal[1] < 0 || (b.normal[1] === 0 && b.point && b.point[1] - b.hit[1] > 0.5);
-    placeId = def.slabs[up ? 'top' : 'bottom'];
-    const curDef = BLOCKS[cur];
-    if (def.base !== undefined && curDef.slabs === def.slabs && curDef.half !== BLOCKS[placeId].half) {
-      return { p, id: def.base, def: BLOCKS[def.base], merge: true };
-    }
-    def = BLOCKS[placeId];
-  } else if (def.shape === 'stairs') {
-    const [lx, , lz] = look;
-    placeId = def.stairs[facingFromLook(lx, lz)];
-    def = BLOCKS[placeId];
-  } else if (def.pillars) {
-    // A mod pillar (1.4) lies along the axis of the face clicked.
-    placeId = def.pillars[b.normal[0] ? 'x' : b.normal[2] ? 'z' : 'y'];
-    def = BLOCKS[placeId];
-  } else if (def.facings) {
-    // A furnace or chest: its front towards the player (the opposite way to stairs).
-    const [lx, , lz] = look;
-    placeId = def.facings[facingFromLook(-lx, -lz)];
-    def = BLOCKS[placeId];
-  }
-  if (!REPLACEABLE[cur]) return null;
-  // A torch goes on the side of a block too (not on the underside).
-  if (id === B.TORCH && p !== b.hit && b.normal[1] === 0) {
-    if (!solidFace(b.id, faceOf(b.normal))) return null;
-    placeId = wallTorchFacing(-b.normal[0], -b.normal[2]);
-    def = BLOCKS[placeId];
-  } else if (id === B.TORCH && p !== b.hit && b.normal[1] < 0) return null;
-  return { p, id: placeId, def };
-}
-
-/**
- * Places block `id` against the block hit (a raycast result); returns whether it did. `by` is the
- * mod placing it (api.world.placeBlock, with its `look` and an exact cell), null for the player.
- */
-function placeBlock(b, id, look = player.look(), by = null) {
-  const pl = placement(b, id, look, by !== null);
-  if (!pl) return false;
-  const { p, def } = pl;
-  // Every block it places (both halves of a door) must be clear of the player and the mobs.
-  for (const [q, qid] of [[p, pl.id], ...(pl.also ? [[pl.also.p, pl.also.id]] : [])]) {
-    if (!BLOCKS[qid].solid) continue;
-    const boxes = blockBoxes(qid);
-    if (player.overlapsBlock(...q, boxes)) return false;
-    if (entities.mobs.some((m) => m.overlapsBlock(...q, boxes))) return false;
-  }
-  if (def.support) {
-    const below = world.getBlock(p[0], p[1] - 1, p[2]);
-    // It stands on a block whose top is whole (not on a bottom slab or the low side of stairs).
-    if (!solidFace(below, 2)) return false;
-    if (def.shape === 'cross' && ![B.GRASS, B.DIRT, B.SNOW, B.SAND, B.RED_SAND, B.COARSE_DIRT, B.MUD, B.MOSS, B.BLACK_SAND].includes(below)) return false;
-  }
-  if (def.hang && !hangsFrom(world.getBlock(p[0], p[1] + 1, p[2]))) return false;
-  if (def.crop && !isFarmland(world.getBlock(p[0], p[1] - 1, p[2]))) return false; // crops are planted on farmland only
-  const before = world.getBlock(...p);
-  if (!world.setBlock(...p, pl.id)) return false;
-  if (pl.also && !world.setBlock(...pl.also.p, pl.also.id)) { world.setBlock(...p, before); return false; }
-  if (by !== null) emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id, by }, { scripted: true });
-  else {
-    emitModEvent('blockPlaced', { x: p[0], y: p[1], z: p[2], id: pl.id, by: null });
-    track('place', { id: pl.id, y: p[1], top: WH - 1 });
-  }
-  audio.play('place', { mat: def.sound, pos: p });
-  return true;
-}
-
-// api.world.placeBlock (mod API 1.4): what the item places goes into cell x, y, z as the player would
-// place it against the side `face` of that cell ([dx, dy, dz] towards the block it rests on),
-// looking along `look`. Nothing is taken from the inventory.
-function placeAs(by, item, x, y, z, face, look) {
-  const id = placeableId({ id: item });
-  if (id === null || id === undefined) return false;
-  const hit = [x + face[0], y + face[1], z + face[2]];
-  const b = { hit, normal: [-face[0], -face[1], -face[2]], id: world.getBlock(...hit) };
-  return placeBlock(b, id, look, by);
-}
+// Places block id against the block hit as the player, or as mod `by` (see blocks-rules.js).
+const placeBlock = (b, id, look = player.look(), by = null) => rules.placeBlock(engine, by === null ? ps : null, b, id, look, by);
 
 function pickBlock() {
   const h = lookHit();
   if (!h || !h.block) return;
-  const id = pickItem(h.block.id, player.survival);
-  const at = inv.slots.findIndex((s, i) => i < 9 && s && s.id === id);
+  const at = engine.act(LOCAL, { t: 'pick', hit: rules.fromHit(h.block) });
   if (at >= 0) selectSlot(at);
-  else if (!player.survival) { inv.slots[selected] = { id, count: 64 }; selectSlot(selected); }
 }
 
 // ---------- Sky & weather ----------
@@ -1209,7 +969,7 @@ const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
 function skyState() {
-  const ang = timeOfDay * Math.PI * 2;
+  const ang = engine.time * Math.PI * 2;
   const sunDir = [Math.cos(ang), Math.sin(ang), 0.25];
   const elev = Math.sin(ang);
   const day = clamp01((elev + 0.12) / 0.4);
@@ -1299,20 +1059,6 @@ let heightCache = new Map(), heightCacheAge = 0;
 let fovNow = settings.fov;
 let infoTimer = 0;
 
-// Once a second while simulating: where the player is, for the biome, depth and height achievements.
-let achievementTimer = 0;
-function trackPlace() {
-  if (player.mode !== 'survival' || player.dead) return;
-  const [px, py, pz] = player.pos;
-  const x = Math.floor(px), y = Math.floor(py), z = Math.floor(pz);
-  track('biome', BIOME_KEYS[world.biomeAt(x, z)]);
-  const u = world.terrain.under(x, y, z);
-  if (u !== 0) track('under', UNDER_KEYS[u - 1]);
-  if (!player.onGround) return;
-  track('y', { y: py, sea: world.sea });
-  const island = world.terrain.sample(x, z).island;
-  if (island && py >= island.base) track('island');
-}
 
 // Mods' HUD panels show only while playing (not behind a screen, the menu or the death screen); F1
 // hides them with the HUD (style.css). The top-left stack sits below the info box or debug screen.
@@ -1346,29 +1092,38 @@ function frame(now) {
   fpsAcc += dt; fpsFrames++;
   if (fpsAcc > 0.5) { fps = Math.round(fpsFrames / fpsAcc); fpsAcc = 0; fpsFrames = 0; }
 
-  if (state === 'playing') emitModEvent('tick', { dt });
-  if (ready) noteArmor();
+  if (state === 'playing') {
+    if (!remote) emitServer('tick', { dt });
+    emitClient('tick', { dt });
+  }
+  if (ready) engine.observe();
   const allLoaded = updateChunks(state === 'playing' ? 5 : 14);
   if (!ready) {
     const c = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
     if (allLoaded || (c && c.meshed && elapsed > 2)) {
       ready = true;
-      emitModEvent('ready', {});
+      if (!remote) { emitServer('ready', {}); emitServer('playerJoined', { player: ps }); }
+      emitClient('ready', {});
+      if (idClash.length) {
+        console.warn('Mod ids in this world differ from this installation\'s for', idClash.join(', '));
+        ui.toast(`This world numbers some blocks of ${idClash.join(', ')} differently: they may look like other blocks`);
+      }
       $('play').textContent = save?.player ? 'Resume' : 'Play';
       $('play').disabled = false;
       }
   }
 
   const sk = skyState();
-  const simulating = ready && (state === 'playing' || state === 'inventory');
+  // On a server the world goes on behind the menu and the chat (the player stands still).
+  const simulating = ready && (state === 'playing' || state === 'inventory' || (remote && (state === 'menu' || state === 'chat')));
   let hit = null;
   if (simulating) {
-    timeOfDay = (timeOfDay + dt / DAY_LENGTH) % 1;
     const pc = world.getChunk(Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4);
     const active = state === 'playing';
     if (pc && pc.meshed) {
-      const prev = [player.pos[0], player.pos[2]];
-      player.update(dt, {
+      const from = [...player.pos];
+      // The body moves here; the engine checks the step and runs hunger, air and damage.
+      const step = player.walk(dt, {
         forward: active && (held('forward') || keys.has('ArrowUp')),
         back: active && (held('back') || keys.has('ArrowDown')),
         left: active && (held('left') || keys.has('ArrowLeft')),
@@ -1377,38 +1132,23 @@ function frame(now) {
         down: active && sneaking(),
         sprint: active && sprinting(),
       });
-      // Peaceful: hunger and health refill on their own.
-      if (difficulty === 'peaceful' && player.survival && !player.dead) {
-        player.exhaustion = 0;
-        player.hunger = Math.min(20, player.hunger + dt * 0.5);
-        player.peacefulRegen = (player.peacefulRegen || 0) + dt;
-        if (player.peacefulRegen >= 2) { player.peacefulRegen = 0; player.health = Math.min(20, player.health + 1); }
-      }
-      track('distance', Math.hypot(player.pos[0] - prev[0], player.pos[2] - prev[1]));
+      engine.act(LOCAL, { t: 'move', dt, from, pos: player.pos, vel: player.vel, yaw: player.yaw, pitch: player.pitch, fly: player.fly, sneaking: sneaking(), ...step });
       if (player.onGround && !player.inWater) {
-        stepDist += Math.hypot(player.pos[0] - prev[0], player.pos[2] - prev[1]);
+        stepDist += Math.hypot(player.pos[0] - from[0], player.pos[2] - from[2]);
         if (stepDist > 2.1) { stepDist = 0; audio.play('step', { mat: BLOCKS[player.groundBlock()].sound }); }
       }
       if (player.inWater && !wasInWater && player.vel[1] < -3) audio.play('splash');
       wasInWater = player.inWater;
     }
-    if (player.pos[1] < -40) {
-      if (player.survival) player.damage(1000, null, 'void'); else placeAtSpawn();
-    }
-    achievementTimer += dt;
-    if (achievementTimer >= 1) { achievementTimer = 0; trackPlace(); }
     mouse.attackCd -= dt;
     if (active && !player.dead) {
       hit = lookHit();
       updateMining(dt, hit);
       updateUse(dt, hit);
     } else { mining.key = null; mining.progress = 0; }
-    world.tick(dt);
-    world.tickFurnaces(dt);
+    // The rules run for everyone: time, fluids, furnaces, crops, creatures, items, weather.
+    engine.tick(dt);
     if (ui.open) ui.tickScreen();
-    world.randomTicks(dt, Math.floor(player.pos[0]) >> 4, Math.floor(player.pos[2]) >> 4, Math.random);
-    entities.update(dt, { day: sk.day, mode: player.mode, peaceful: difficulty === 'peaceful', mobDamage: DIFFICULTIES[difficulty].mobDamage });
-    weather.update(dt, player.eye());
   } else if (state !== 'menu') hit = lookHit();
 
   // Audio
@@ -1427,7 +1167,7 @@ function frame(now) {
   // Render
   renderer.resize();
   let sky = sk.sky;
-  const fogFar = Math.max(24, settings.renderDist * 16 - 8) * (1 - 0.35 * weather.amount);
+  const fogFar = Math.max(24, viewDist() * 16 - 8) * (1 - 0.35 * weather.amount);
   let fog = [fogFar * 0.5, fogFar];
   if (player.headInWater) {
     sky = mix(sky, [0.05, 0.18, 0.45], 0.85).map((v) => v * (0.3 + 0.7 * sk.skyMul));
@@ -1441,9 +1181,15 @@ function frame(now) {
   const fovTarget = settings.fov + (settings.fovEffects ? (player.sprinting ? 8 : 0) + (player.fly && sprinting() ? 6 : 0) : 0);
   fovNow += (fovTarget - fovNow) * Math.min(1, dt * 10);
   const target = hit && hit.block ? hit.block.hit : null;
+  const proj = perspective(fovNow * Math.PI / 180, canvas.width / canvas.height, 0.05, 1200);
+  const view = viewMatrix(player.yaw, player.pitch, eye);
+  if (others) {
+    if (ready) others.update(dt, eye);
+    others.place(proj, view, innerWidth, innerHeight);
+    chat.update();
+  }
   renderer.render({
-    proj: perspective(fovNow * Math.PI / 180, canvas.width / canvas.height, 0.05, 1200),
-    view: viewMatrix(player.yaw, player.pitch, eye),
+    proj, view,
     eye, sky, fog, skyMul: sk.skyMul, time: elapsed,
     handLight: handLight(),
     chunks: world.chunks.values(),
@@ -1475,7 +1221,7 @@ function frame(now) {
 
   if (showDebug) {
     const p = player.pos;
-    const hours = Math.floor((timeOfDay * 24 + 6) % 24), mins = Math.floor((timeOfDay * 1440) % 60);
+    const hours = Math.floor((engine.time * 24 + 6) % 24), mins = Math.floor((engine.time * 1440) % 60);
     const fl = world.getLight(Math.floor(p[0]), Math.floor(p[1] + 0.5), Math.floor(p[2]));
     $('debug').textContent =
       `${fps} fps\nXYZ ${p[0].toFixed(1)} ${p[1].toFixed(1)} ${p[2].toFixed(1)}\n` +
@@ -1491,24 +1237,26 @@ for (const key of Object.keys(settings)) applySetting(key);
 ui.renderHotbar();
 requestAnimationFrame(frame);
 
-// The running game, for the mod API (see modding.js).
-connectGame({
+// The running game, for the mod API (see modding.js). The client side is this player's own game:
+// the world it draws, its player and what it shows. In single-player the server side is the engine,
+// as this player (LOCAL); on a server it is the server's.
+// (`ps` is this player's state either way: the engine's own, or the copy the server keeps up to date.)
+const myState = () => ps;
+const modClient = {
   worldId,
-  world, player, inv, entities,
-  selected: () => selected,
-  getTime: () => timeOfDay,
-  setTime: (t) => { timeOfDay = t; },
-  sound: (name, opts) => audio.play(name, opts),
-  toast: (text) => ui.toast(text),
-  refresh: () => ui.renderHotbar(),
-  sneaking: () => sneaking(),
+  get world() { return world; },
+  get player() { return myState().body; },
+  get inv() { return myState().inv; },
+  selected: () => myState().selected,
+  getTime: () => engine.time,
   raycast: (reach) => {
-    const h = raycast(world, player.eye(), player.look(), Math.max(0, Math.min(64, reach)));
+    const body = myState().body;
+    const h = raycast(world, body.eye(), body.look(), Math.max(0, Math.min(64, reach)));
     return h ? { x: h.hit[0], y: h.hit[1], z: h.hit[2], id: h.id, normal: [...h.normal] } : null;
   },
-  wearTool: (n) => { for (let i = 0; i < n; i++) useTool(); },
-  heldTool: () => heldTool(),
-  placeAs,
+  toast: (text) => ui.toast(text),
+  sound: (name, opts) => audio.play(name, opts),
+  sneaking: () => sneaking(),
   // A mod's HUD panel (api.ui.panel): a canvas and a text line in a corner stack.
   panel: (modId, corner, width, height) => {
     const el = document.createElement('div'), canvas = document.createElement('canvas'), line = document.createElement('div');
@@ -1525,13 +1273,6 @@ connectGame({
   },
   // What a chest or furnace holds was changed by a mod (api.world.container): redraw its screen if open.
   containerChanged: (x, y, z) => { if (ui.open && ui.open.pos.join() === `${x},${y},${z}`) ui.renderBlockScreen(); },
-  // A mod's own achievement (api.achievements): earned only in Survival, as the game's are.
-  grantAchievement: (id) => {
-    if (player.mode !== 'survival' || !tracker.grant(id)) return false;
-    unlocked([id]);
-    return true;
-  },
-  hasAchievement: (id) => tracker.has(id),
   tileColor: (() => {
     const cache = new Map();
     return (tile) => {
@@ -1544,18 +1285,22 @@ connectGame({
       return cache.get(tile);
     };
   })(),
-});
+};
+connectClient(modClient);
+if (!remote) connectServer(engine.modServer(modClient, { worldId }));
+// Mods' messages between their halves: over the connection, or looped back in this page.
+connectNet(remote ? remote.netLink() : localNet(() => engine.players.get(LOCAL)));
 
 // Exposed for debugging and automated smoke tests.
 window.game = {
-  world, player, inv, entities, weather, ui, settings, renderer, pool, chunkWork, audio,
+  engine, remote, others, chat, world, player, inv, entities, weather, ui, settings, renderer, pool, chunkWork, audio,
   get state() { return state; }, get ready() { return ready; },
-  get difficulty() { return difficulty; },
+  get difficulty() { return engine.difficulty; },
   // Whether the current right-click press is spent (a door, a bucket that acted, a mod): for tests.
   get useBlocked() { return mouse.useBlocked; },
-  achievements: { tracker, track, record: () => readRecord() },
-  setTime: (t) => { timeOfDay = t; },
-  breakBlock, placeAtSpawn, spawnAt, placeBlock, pickBlock, lookHit, placeableId,
+  achievements: { tracker, track: (type, data) => achievements.track(engine, ps, type, data), record: () => readRecord() },
+  setTime: (t) => { engine.time = t; }, // boundary: a test hook, as 2.5.3 had it
+  breakBlock: (hit) => rules.breakBlock(engine, ps, rules.toHit(hit)), placeAtSpawn, spawnAt, placeBlock, pickBlock, lookHit, placeableId,
   openBlock: (x, y, z) => openBlock(x, y, z),
   // One right-click press on a look hit (lookHit()'s result, or a raycast result; default: where the
   // player looks): mods' useItem first, then open a block's screen, open or close a door, scoop or
@@ -1563,10 +1308,10 @@ window.game = {
   // Returns whether something happened (always a boolean).
   useHeld: (hit = lookHit()) => {
     const b = hit && (hit.block || (Array.isArray(hit.hit) ? hit : null));
-    if (fireUseItem()) return false;
-    if (b && opensScreen(b)) return Boolean(openBlock(...b.hit));
-    if (b && toggles(b)) return Boolean(toggleBlock(b));
-    if (heldBucket()) return Boolean(useBucket(b));
+    const r = engine.act(LOCAL, { t: 'use', hit: rules.fromHit(b), sneaking: sneaking() });
+    if (r.prevented) return false;
+    if (r.screen) return Boolean(openScreen(r.screen.kind, r.screen.pos));
+    if (r.acted !== undefined) return Boolean(r.acted);
     return Boolean(useOn(b));
   },
 };

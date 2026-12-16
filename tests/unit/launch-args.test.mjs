@@ -46,3 +46,12 @@ for (const [label, json] of [
     } finally { m.cleanup(); }
   });
 }
+
+test('each mod carries the environment its blockhaven.mod.json declares (both when absent or odd)', () => {
+  for (const [env, want] of [['client', 'client'], ['server', 'server'], ['both', 'both'], [undefined, 'both'], ['phone', 'both']]) {
+    const m = manifestWith(JSON.stringify({ id: 'probe', modApi: '^2.0.0', ...(env ? { environment: env } : {}) }));
+    try {
+      assert.equal(readModsManifest(m.file).mods[0].environment, want, String(env));
+    } finally { m.cleanup(); }
+  }
+});

@@ -15,8 +15,9 @@ export class Weather {
 
   serialize() { return { type: this.type, timer: this.timer }; }
 
-  update(dt, eye) {
-    this.timer -= dt;
+  /** cycle false: the weather stays what it is (a server's setting). */
+  update(dt, eye, cycle = true) {
+    if (cycle) this.timer -= dt;
     if (this.timer <= 0) {
       if (this.type === 'clear') {
         this.type = Math.random() < 0.3 ? 'storm' : 'rain';

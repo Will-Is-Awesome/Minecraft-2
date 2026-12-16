@@ -55,6 +55,22 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-f
 #debug, #info-box { transform: scale(var(--ui)); transform-origin: top left; }
 #info-box { position: fixed; left: 10px; top: 10px; margin: 0; padding: 6px 9px; background: rgba(14, 15, 17, .5); font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; color: var(--ink); border-radius: 7px; pointer-events: none; }
 body.hud-hidden #hud, body.hud-hidden #crosshair, body.hud-hidden #block-name, body.hud-hidden #info-box, body.hud-hidden #eat-bar, body.hud-hidden #mod-panels { display: none !important; }
+/* On a server: names over heads, chat (bottom left) and the player list (top middle). */
+#name-labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+.name-label { position: absolute; left: 0; top: 0; padding: 2px 7px; border-radius: 5px; background: rgba(14, 15, 17, .5); font-size: 12px; font-weight: 500; white-space: nowrap; color: var(--ink); }
+#chat { position: fixed; left: 10px; bottom: calc(14px + 92px * var(--ui)); width: min(460px, 46vw); transform: scale(var(--ui)); transform-origin: bottom left; pointer-events: none; }
+#chat .chat-lines { display: flex; flex-direction: column; gap: 2px; max-height: 40vh; overflow: hidden; }
+#chat.open .chat-lines { overflow-y: auto; pointer-events: auto; background: rgba(14, 15, 17, .35); border-radius: 7px 7px 0 0; padding: 4px 0; }
+.chat-line { padding: 2px 8px; font-size: 13px; line-height: 1.35; background: rgba(14, 15, 17, .45); border-radius: 5px; width: fit-content; max-width: 100%; overflow-wrap: anywhere; user-select: text; }
+#chat.open .chat-line { background: none; }
+.chat-line b { font-weight: 600; }
+.chat-line.server { color: #f2d58a; }
+#chat input { display: none; width: 100%; box-sizing: border-box; padding: 7px 9px; border: 0; border-radius: 0 0 7px 7px; background: rgba(14, 15, 17, .78); color: var(--ink); font: inherit; font-size: 13px; outline: none; pointer-events: auto; }
+#chat.open input { display: block; }
+#player-list { position: fixed; left: 50%; top: 14px; transform: translateX(-50%) scale(var(--ui)); transform-origin: top center; min-width: 220px; padding: 8px 10px; border-radius: 8px; background: rgba(14, 15, 17, .72); pointer-events: none; }
+.player-row { display: flex; justify-content: space-between; gap: 18px; padding: 3px 4px; font-size: 13px; }
+.player-row .admin { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+body.hud-hidden #name-labels { display: none !important; }
 /* Mods' HUD panels (mod API 1.4): a stack in each corner, scaled with the interface. */
 #mod-panels[hidden] { display: none; }
 .mod-corner { position: fixed; display: flex; flex-direction: column; gap: 6px; pointer-events: none; transform: scale(var(--ui)); overflow: hidden; max-height: calc(45vh / var(--ui)); }
@@ -311,3 +327,25 @@ button.danger:hover { background: rgba(217, 138, 124, .12); }
 .g-farming { --c: #b5c96a; }
 .g-survival { --c: #d98a7c; }
 .g-mods { --c: #b49ad9; }
+
+/* The title screen's Multiplayer panel. */
+.mp-name { margin-bottom: 10px; }
+.mp-sub { margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .06em; }
+.mp-paste { display: flex; gap: 8px; margin: 14px 0 10px; }
+.mp-paste input { flex: 1; min-width: 0; padding: 9px 11px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(0, 0, 0, .3); color: var(--ink); font: inherit; font-size: 13px; }
+#mp-error { color: #f2a28a; }
+.mp-paste button { width: auto; flex: none; margin: 0; padding: 0 22px; }
+
+/* The pause menu's Invite friends panel. */
+.if-ways { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+.if-way { display: grid; grid-template-columns: 90px 1fr auto; gap: 10px; align-items: baseline; font-size: 13px; padding: 5px 8px; border-radius: 6px; background: rgba(255, 255, 255, .04); }
+.if-way b { font-weight: 600; }
+.if-way .addr { user-select: text; overflow-wrap: anywhere; }
+.if-way .why { grid-column: 2 / 4; color: var(--faint); font-size: 12px; }
+.if-way .mark.ok { color: #9ed59a; }
+.if-way .mark.no { color: #f2a28a; }
+.if-make, .if-text { display: flex; gap: 8px; margin-top: 8px; }
+.if-make input, .if-text input { flex: 1; min-width: 0; padding: 9px 11px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(0, 0, 0, .3); color: var(--ink); font: inherit; font-size: 13px; }
+.if-make button, .if-text button { width: auto; flex: none; margin: 0; padding: 0 18px; }
+.if-online { display: flex; flex-direction: column; gap: 2px; font-size: 13px; margin-bottom: 10px; }
+#if-error { color: #f2a28a; }

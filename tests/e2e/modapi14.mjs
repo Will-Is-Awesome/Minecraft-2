@@ -1,6 +1,6 @@
-// Mod API 1.4 end to end, with two test mods in tests/mods: api14 (every 1.4 feature) and
-// api13_late (written for 1.3, using keys new in 1.4: they must be ignored, and blocks a script
-// places or breaks must not reach it). A deep ore form, a pillar, a wild crop, a food that returns
+// Mod API 1.4's features end to end on mod API 2.0 (single-player: both sides in the page), with two
+// test mods in tests/mods: api14 (every 1.4 feature) and api13_late (a second mod that hears the
+// blocks api14's script places and breaks). A deep ore form, a pillar, a wild crop, a food that returns
 // its bowl, a mod furnace and storage block by their screens, containers, block memory, armor,
 // placing and breaking as the player, events, the HUD panel, mod keys in Controls, and the world
 // reopened without api14 and with it again.
@@ -60,7 +60,7 @@ try {
     return { loaded: loadedMods.map((m) => ({ id: m.id, ok: m.ok, error: m.error })), modApi: window.blockhaven.modApi };
   });
   check('api14 and api13_late load', load.loaded.length === 2 && load.loaded.every((m) => m.ok), JSON.stringify(load.loaded));
-  check('window.blockhaven.modApi is 1.4.0', load.modApi === '1.4.0', load.modApi);
+  check('window.blockhaven.modApi is 2.0.0', load.modApi === '2.0.0', load.modApi);
 
   const ids = await page.evaluate(async () => {
     const { B } = await import('/src/blocks.js');
@@ -72,23 +72,6 @@ try {
     return out;
   });
   check('every id the test needs exists', Object.values(ids).every((v) => typeof v === 'number'), JSON.stringify(Object.entries(ids).filter(([, v]) => typeof v !== 'number')));
-
-  // ---------- api13_late: its 1.4 keys are ignored ----------
-  const late = await page.evaluate(async () => {
-    const { BLOCKS } = await import('/src/blocks.js');
-    const { ITEMS } = await import('/src/items.js');
-    const { EXTRA_ORES } = await import('/src/world.js');
-    const api = window.__api13late.api;
-    const oven = BLOCKS[api.id('api13_late:late_oven')];
-    const named = (k) => { try { api.id(`api13_late:${k}`); return true; } catch { return false; } };
-    return {
-      use: oven.use ?? null, data: oven.data ?? null, interactive: api.blocks.info('api13_late:late_oven').interactive,
-      lit: named('late_oven~lit'), wild: named('late_crop~wild'), returns: ITEMS[api.id('api13_late:late_soup')].returns ?? null,
-      deep: EXTRA_ORES.find((o) => o.mod === 'api13_late').deep,
-    };
-  });
-  check('api13_late: furnace, storage, interactive, wild, deep and returns are ignored, as in 2.5.0',
-    late.use === null && late.data === null && late.interactive === false && !late.lit && !late.wild && late.returns === null && late.deep === 0, JSON.stringify(late));
 
   // ---------- deep ore form, through the generation workers ----------
   const ore = await page.evaluate(async (ids) => {
@@ -200,7 +183,7 @@ try {
   check('placeBlock puts Stone Stairs as a player looking east would, and says blockPlaced with by "api14"', plc.stairs && plc.facing === 'e'
     && JSON.stringify(plc.placed[0]) === JSON.stringify([plc.placedId, 'api14']), JSON.stringify(plc));
   check('placeBlock refuses a taken cell, the player\'s own cell and a seed off farmland', !plc.taken && !plc.onPlayer && !plc.seedOnStone, JSON.stringify(plc));
-  check('api13_late hears none of the blocks a script placed', plc.latePlaced === 0, JSON.stringify(plc));
+  check('api13_late hears the block a script placed', plc.latePlaced === 1, JSON.stringify(plc));
 
   // ---------- breaking with the held tool, events ----------
   const brk = await page.evaluate(async ([ids, px, pz, y0]) => {
@@ -211,21 +194,22 @@ try {
     const at = [px - 2, y0 + 1, pz + 3];
     world.setBlock(...at, ids.test_ore);
     entities.items.length = 0;
-    api.world.breakBlock(...at, { tool: 'held', events: true });
+    api.world.breakBlock(...at, { tool: 'held', player: rec.me(), events: true });
     const weak = { drops: entities.items.length, dur: inv.slots[0]?.dur };
     world.setBlock(...at, ids.STONE);
     entities.items.length = 0;
-    api.world.breakBlock(...at, { tool: 'held' });
+    api.world.breakBlock(...at, { tool: 'held', player: rec.me() });
     const stone = entities.items.map((it) => it.id);
     api.world.setBlock(...at, 'DIRT', { events: true });
     api.world.setBlock(...at, 'GRASS');
-    return { weak, stone, broken: rec.broken.map((e) => [e.id, e.by]), placedLast: rec.placed.at(-1), late: late.broken.length + late.placed.length };
+    return { weak, stone, broken: rec.broken.map((e) => [e.id, e.by]), placedLast: rec.placed.at(-1), late: [...late.broken.map((e) => ['broken', e.id, e.by]), ...late.placed.map((e) => ['placed', e.id, e.by])] };
   }, [ids, px, pz, y0]);
   check('breakBlock with tool "held": a wooden pickaxe gets nothing from the tier-3 ore and wears by one', brk.weak.drops === 0 && brk.weak.dur === 58, JSON.stringify(brk.weak));
   check('and gets cobblestone from stone', brk.stone.length === 1, JSON.stringify(brk.stone));
   check('events: true sends blockBroken and blockPlaced with by "api14"; setBlock without it sends nothing', JSON.stringify(brk.broken) === JSON.stringify([[ids.test_ore, 'api14']])
     && brk.placedLast?.id === ids.DIRT && brk.placedLast.by === 'api14', JSON.stringify(brk));
-  check('api13_late hears none of them', brk.late === 0, String(brk.late));
+  check('api13_late hears both script events', JSON.stringify(brk.late.filter((e) => e[0] === 'broken')) === JSON.stringify([['broken', ids.test_ore, 'api14']])
+    && JSON.stringify(brk.late.at(-1)) === JSON.stringify(['placed', ids.DIRT, 'api14']), JSON.stringify(brk.late));
   // The player's own break still reaches both, with by null.
   const own = await page.evaluate(async ([ids, px, pz, y0]) => {
     const { world } = window.game;
@@ -235,7 +219,7 @@ try {
     window.game.breakBlock({ hit: at, id: ids.DIRT });
     return { mine: rec.broken.at(-1), late: late.broken.at(-1) };
   }, [ids, px, pz, y0]);
-  check('the player\'s own break reaches both mods with by null', own.mine?.by === null && own.late?.by === null && own.late.id === ids.DIRT, JSON.stringify(own));
+  check('the player\'s own break reaches both mods with by null, naming the player', own.mine?.by === null && own.mine.player === 'Tester' && own.late?.by === null && own.late.id === ids.DIRT, JSON.stringify(own));
 
   // ---------- useItem.defaultPrevented ----------
   const prevented = await page.evaluate(() => {
@@ -309,22 +293,22 @@ try {
     rec.armor.length = 0;
     inv.armor[0] = { id: ids.HELMET_IRON, count: 1, dur: 165 };
     for (let n = 0; n < 3; n++) await new Promise((r) => requestAnimationFrame(r));
-    const worn = api.player.armor();
+    const worn = rec.me().armor();
     inv.armor[0] = null;
     for (let n = 0; n < 3; n++) await new Promise((r) => requestAnimationFrame(r));
     inv.armor[0] = { id: ids.HELMET_IRON, count: 1 }; inv.armor[1] = { id: ids.CHESTPLATE_IRON, count: 1 };
     inv.armor[2] = { id: ids.LEGGINGS_IRON, count: 1 }; inv.armor[3] = { id: ids.BOOTS_IRON, count: 1 };
     for (let n = 0; n < 3; n++) await new Promise((r) => requestAnimationFrame(r));
     player.health = 20; player.invuln = 0;
-    api.player.damage(10, { cause: 'mob' });
+    rec.me().damage(10, { cause: 'mob' });
     const armored = 20 - player.health;
     player.health = 20; player.invuln = 0;
-    api.player.damage(10);
+    rec.me().damage(10);
     const plain = 20 - player.health;
     player.health = 20;
     return { worn, events: rec.armor.map((e) => [e.helmet?.id ?? null, e.chestplate?.id ?? null]), armored, plain };
   }, ids);
-  check('api.player.armor() shows the worn helmet with its durability', arm.worn.helmet?.id === ids.HELMET_IRON && arm.worn.helmet.durability === 165 && arm.worn.boots === null, JSON.stringify(arm.worn));
+  check('a player\'s armor() shows the worn helmet with its durability', arm.worn.helmet?.id === ids.HELMET_IRON && arm.worn.helmet.durability === 165 && arm.worn.boots === null, JSON.stringify(arm.worn));
   check('armorChanged is sent on putting it on, taking it off and putting on a full set', arm.events.length === 3 && arm.events[0][0] === ids.HELMET_IRON && arm.events[1][0] === null && arm.events[2][1] === ids.CHESTPLATE_IRON, JSON.stringify(arm.events));
   check('damage with cause "mob" is reduced by iron armor; without a cause it is not', arm.armored > 0 && arm.armored < 10 && arm.plain === 10, JSON.stringify(arm));
 

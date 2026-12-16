@@ -19,6 +19,8 @@ export const KEY_ACTIONS = [
   ['fly', 'Toggle flying (creative)', 'KeyF'],
   ['hideHud', 'Hide HUD', 'F1'],
   ['debug', 'Debug screen', 'F3'],
+  ['chat', 'Chat (on a server)', 'KeyT'],
+  ['playerList', 'Player list (on a server, hold)', 'Tab'],
 ];
 export const DEFAULT_KEYS = Object.fromEntries(KEY_ACTIONS.map(([a, , k]) => [a, k]));
 

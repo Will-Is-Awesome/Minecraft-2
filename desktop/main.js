@@ -1,10 +1,12 @@
 // Electron entry point: runs the browser game in its own desktop window.
-const { app, BrowserWindow, protocol, net, Menu, shell, ipcMain } = require('electron');
+const { app, BrowserWindow, protocol, net, Menu, shell, ipcMain, utilityProcess } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { parseLaunchArgs, readModsManifest } = require('./launch-args');
+const { parseLaunchArgs, readModsManifest, joinQueryFor } = require('./launch-args');
 const { readAchievements, writeAchievements } = require('./achievements-file');
+const { identityPath, serversPath, joinRequestText, readSmall, writeSmall } = require('./player-files');
+const { createHosting } = require('./hosting');
 
 const ROOT = path.join(__dirname, '..');
 const pkg = require('../package.json');
@@ -45,36 +47,72 @@ ipcMain.on('blockhaven:host-info', (event) => {
     gameVersion: launch.gameVersion || pkg.version,
     playerName: launch.playerName || 'Player',
     safeMode: launch.safeMode,
+    // A launcher that can start the game again in a server's setup (it gave --launcher-dir).
+    canAskLauncher: Boolean(launch.launcherDir),
     // Mod files are served from app://game/__mods/<id>/ (see the protocol handler below).
-    mods: modsResult.mods.map((m) => ({ id: m.id, name: m.name, version: m.version, modApi: m.modApi, entrypoints: m.entrypoints, base: `app://game/__mods/${m.id}/` })),
+    mods: modsResult.mods.map((m) => ({ id: m.id, name: m.name, version: m.version, modApi: m.modApi, environment: m.environment, entrypoints: m.entrypoints, base: `app://game/__mods/${m.id}/` })),
     modErrors: modsResult.errors,
   };
 });
-// World saves, one file per world in <userData>/worlds-v2 (see src/worlds.js; game 2.4's folder, worlds, is never touched). Synchronous, so a
-// save made as the window closes is on disk before the game quits.
-const WORLDS_DIR = path.join(app.getPath('userData'), 'worlds-v2');
+// World saves (see src/worlds.js). Since game 2.6 a world is a folder, <userData>/worlds-v3/<id>/
+// (format 3: src/save/format3.js, src/server/folder.js). A 2.5 world file in worlds-v2 is
+// converted the first time it is opened and is never changed, so game 2.5 can still play it.
+// Game 2.4's folder, worlds, is never touched. Synchronous, so a save made as the window closes is
+// on disk before the game quits.
+const { readFolder, writeFolder, convertFile } = require('../src/server/folder.js');
+const { join: joinParts, split: splitSave } = require('../src/save/format3.js');
+const OLD_WORLDS_DIR = path.join(app.getPath('userData'), 'worlds-v2');
+const WORLDS_DIR = path.join(app.getPath('userData'), 'worlds-v3');
 const WORLD_ID = /^[a-z0-9-]{1,40}$/;
-const worldFile = (id) => (typeof id === 'string' && WORLD_ID.test(id) ? path.join(WORLDS_DIR, `${id}.json`) : null);
+const okId = (id) => typeof id === 'string' && WORLD_ID.test(id);
+const worldDir = (id) => path.join(WORLDS_DIR, id);
+const oldWorldFile = (id) => path.join(OLD_WORLDS_DIR, `${id}.json`);
+// The world's folder, made from its 2.5 file the first time.
+function openWorld(id) {
+  const dir = worldDir(id);
+  if (!fs.existsSync(path.join(dir, 'world.json')) && fs.existsSync(oldWorldFile(id))) convertFile(oldWorldFile(id), dir);
+  return dir;
+}
 ipcMain.on('blockhaven:world-read', (event, id) => {
-  const file = worldFile(id);
-  try { event.returnValue = file ? fs.readFileSync(file, 'utf8') : null; } catch { event.returnValue = null; }
-});
-ipcMain.on('blockhaven:world-write', (event, id, text) => {
-  const file = worldFile(id);
-  if (!file || typeof text !== 'string') { event.returnValue = 'Bad world save'; return; }
   try {
-    fs.mkdirSync(WORLDS_DIR, { recursive: true });
-    // Write next to it, then swap, so a crash mid-write never leaves half a save.
-    fs.writeFileSync(`${file}.tmp`, text);
-    fs.renameSync(`${file}.tmp`, file);
-    event.returnValue = null;
+    const parts = okId(id) ? readFolder(openWorld(id)) : null;
+    event.returnValue = parts ? JSON.stringify(joinParts(parts)) : null;
   } catch (e) {
-    event.returnValue = `Could not save the world: ${e.message}`;
+    console.warn(`Could not read world ${id}`, e);
+    event.returnValue = null;
   }
 });
+ipcMain.on('blockhaven:world-folder', (event, id) => {
+  event.returnValue = okId(id) ? openWorld(id) : null;
+});
+const writeParts = (id, parts) => {
+  if (!okId(id) || !parts || typeof parts !== 'object') return 'Bad world save';
+  // Two writers on one folder lose progress: while friends play on it, the server saves it.
+  if (hosting.serves(id)) return 'This world is open to friends; its server saves it.';
+  try {
+    writeFolder(worldDir(id), parts);
+    return null;
+  } catch (e) {
+    return `Could not save the world: ${e.message}`;
+  }
+};
+ipcMain.on('blockhaven:world-write-parts', (event, id, text) => {
+  let parts = null;
+  try { parts = JSON.parse(text); } catch { /* refused below */ }
+  event.returnValue = writeParts(id, parts);
+});
+// A whole format 2 save (older callers): written as a whole folder.
+ipcMain.on('blockhaven:world-write', (event, id, text) => {
+  let save = null;
+  try { save = JSON.parse(text); } catch { /* refused below */ }
+  event.returnValue = save ? writeParts(id, splitSave(save)) : 'Bad world save';
+});
+// Deleting a world deletes its folder and its 2.5 file.
 ipcMain.on('blockhaven:world-delete', (event, id) => {
-  const file = worldFile(id);
-  try { if (file) fs.rmSync(file, { force: true }); } catch { /* already gone */ }
+  if (okId(id)) {
+    try { fs.rmSync(worldDir(id), { recursive: true, force: true }); } catch { /* already gone */ }
+    try { fs.rmSync(oldWorldFile(id), { force: true }); } catch { /* already gone */ }
+  }
   event.returnValue = null;
 });
 // The achievements record for the whole installation, <userData>/achievements.json (see
@@ -84,6 +122,63 @@ ipcMain.on('blockhaven:achievements-read', (event) => {
 });
 ipcMain.on('blockhaven:achievements-write', (event, text) => {
   event.returnValue = writeAchievements(app.getPath('userData'), text);
+});
+// Servers on the home wifi announce themselves (src/server/ways.js); the Multiplayer screen lists
+// the ones heard in the last 6 seconds.
+const lanFound = new Map();
+import(pathToFileURL(path.join(ROOT, 'src', 'server', 'ways.js')).href)
+  .then((ways) => ways.listen((s) => lanFound.set(s.fingerprint, { ...s, seen: Date.now() })))
+  .catch(() => { /* no wifi list on this computer */ });
+ipcMain.on('blockhaven:lan-found', (event) => {
+  const now = Date.now();
+  event.returnValue = [...lanFound.values()].filter((s) => now - s.seen < 6000).map(({ seen, ...s }) => s);
+});
+// Invite friends: the open world's server in its own process (desktop/hosting.js).
+const hosting = createHosting({
+  fork: (file, args) => utilityProcess.fork(file, args, { serviceName: 'Blockhaven server', stdio: 'inherit' }),
+  serverPath: path.join(ROOT, 'src', 'server', 'main.mjs'),
+  gameVersion: launch.gameVersion || pkg.version,
+  modsManifest: launch.safeMode ? null : launch.modsManifest,
+  onExit: (code) => { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('blockhaven:host-exit', code); },
+});
+const okOrError = (p) => p.then((value) => ({ ok: true, value }), (err) => ({ ok: false, error: err.message }));
+ipcMain.handle('blockhaven:host-start', (event, id, name) => {
+  if (!okId(id) || !fs.existsSync(path.join(worldDir(id), 'world.json'))) return { ok: false, error: 'This world has not been saved yet.' };
+  const shown = typeof name === 'string' && name.trim() ? name.trim().slice(0, 60) : 'Blockhaven world';
+  return okOrError(hosting.start({ worldId: id, worldDir: worldDir(id), name: shown }));
+});
+ipcMain.handle('blockhaven:host-invite', (event, name) => okOrError(hosting.invite({ name: name || null })));
+ipcMain.handle('blockhaven:host-stop', () => okOrError(hosting.stop()));
+ipcMain.on('blockhaven:host-status', (event) => { event.returnValue = hosting.status(); });
+// Quitting the game while hosting stops the server first (everyone is told, the world is saved).
+let quitting = false;
+app.on('before-quit', (event) => {
+  if (!hosting.running || quitting) return;
+  event.preventDefault();
+  quitting = true;
+  hosting.stop().finally(() => app.quit());
+});
+
+// Playing on servers: the player's identity key and the servers they joined.
+ipcMain.on('blockhaven:identity-read', (event) => {
+  event.returnValue = readSmall(identityPath(launch.launcherDir, app.getPath('userData')));
+});
+ipcMain.on('blockhaven:identity-write', (event, text) => {
+  event.returnValue = writeSmall(identityPath(launch.launcherDir, app.getPath('userData')), text);
+});
+ipcMain.on('blockhaven:servers-read', (event) => {
+  event.returnValue = readSmall(serversPath(launch.launcherDir, app.getPath('userData')));
+});
+ipcMain.on('blockhaven:servers-write', (event, text) => {
+  event.returnValue = writeSmall(serversPath(launch.launcherDir, app.getPath('userData')), text);
+});
+// This game cannot join a server (another game version, other mods): leave the launcher a note to
+// start the game again in that server's setup, and go. The launcher reads it as the game exits.
+ipcMain.on('blockhaven:join-request', (event, request) => {
+  const text = launch.launcherDir ? joinRequestText(request, Date.now()) : null;
+  const err = text ? writeSmall(path.join(launch.launcherDir, 'join-request.json'), text) : 'No launcher to ask';
+  event.returnValue = err;
+  if (!err) setImmediate(() => app.quit());
 });
 ipcMain.on('blockhaven:is-fullscreen', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
@@ -124,7 +219,8 @@ function createWindow() {
     autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(__dirname, 'preload.js') },
   });
-  win.loadURL('app://game/index.html');
+  // Started by the launcher's Servers page, the game opens joining that server.
+  win.loadURL(`app://game/index.html${joinQueryFor(launch)}`);
 
   // Remember fullscreen however it changes (the setting, F11 or the window manager).
   const fullscreenChanged = () => {
