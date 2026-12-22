@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "id": "2.6.0",
+  "type": "release",
+  "releaseTime": "2026-12-22T12:53:51.635Z",
+  "modApi": "2.0.0",
+  "changelog": "Multiplayer! Play with friends on a server, or invite them into your own world. Mods need their 2.6 versions (Haven Unbound 3.0.0).",
+  "packages": {
+    "win32-x64": {
+      "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.6.0/Blockhaven-2.6.0-win32-x64.zip",
+      "sha256": "620a9c516b60d25c9843a44cde234f8fdc6387821074ef01710bb5f2deade099",
+      "size": 159928848
+    },
+    "linux-x64": {
+      "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.6.0/Blockhaven-2.6.0-linux-x64.zip",
+      "sha256": "bc06fafdf5d9acf24e6377258c0c8e3431158f5db37b22f72e96f41798086c21",
+      "size": 125393797
+    },
+    "darwin-arm64": {
+      "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.6.0/Blockhaven-2.6.0-darwin-arm64.zip",
+      "sha256": "2f669ab3ccacfcf8100e902f51e4a78f1c03ac7b774c21cafc52e297ec18882c",
+      "size": 122136227
+    },
+    "darwin-x64": {
+      "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.6.0/Blockhaven-2.6.0-darwin-x64.zip",
+      "sha256": "d023fb101e02d34e32fe83a847a8045fd6c98988fc30de37b5b82dbc08072cfe",
+      "size": 126534805
+    }
+  },
+  "launch": {
+    "executable": {
+      "win32-x64": "Blockhaven-win32-x64/Blockhaven.exe",
+      "linux-x64": "Blockhaven-linux-x64/blockhaven",
+      "darwin-arm64": "Blockhaven-darwin-arm64/Blockhaven.app/Contents/MacOS/Blockhaven",
+      "darwin-x64": "Blockhaven-darwin-x64/Blockhaven.app/Contents/MacOS/Blockhaven"
+    }
+  },
+  "runtime": {
+    "name": "electron",
+    "version": "45.6.1",
+    "packages": {
+      "win32-x64": {
+        "url": "https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-win32-x64.zip",
+        "sha256": "e7677a96d51a3c6f4eb6b3d9fc68600f50720e31b9d9ce2f5afab1bbe091348d",
+        "size": 158652403
+      },
+      "linux-x64": {
+        "url": "https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-linux-x64.zip",
+        "sha256": "c0970f342bf3d1483195437015f1bb0d319478f6c3d210d538ed21e4222f6a3c",
+        "size": 124250018
+      },
+      "darwin-arm64": {
+        "url": "https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-darwin-arm64.zip",
+        "sha256": "dc75a922132e76691ab5fbbbd35c57faf0f584752ceb047cdb1cd207b3711eec",
+        "size": 120954392
+      },
+      "darwin-x64": {
+        "url": "https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-darwin-x64.zip",
+        "sha256": "038b5d278513e9044f99d6848cb6fbe1fdf86665fc6ac620e4f08e8956130352",
+        "size": 125355310
+      }
+    },
+    "executable": {
+      "win32-x64": "electron.exe",
+      "linux-x64": "electron",
+      "darwin-arm64": "Electron.app/Contents/MacOS/Electron",
+      "darwin-x64": "Electron.app/Contents/MacOS/Electron"
+    }
+  },
+  "app": {
+    "url": "https://github.com/Will-Is-Awesome/Minecraft-2/releases/download/v2.6.0/Blockhaven-2.6.0-app.zip",
+    "sha256": "8006fe2aaaef298a7518cb6eac121a8e4d7a8444f29c5cbd9160cf43f594a0b1",
+    "size": 1190207,
+    "path": "app.asar"
+  }
+}
