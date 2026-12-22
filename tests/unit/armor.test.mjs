@@ -48,7 +48,7 @@ test('the 24 pieces: ids, names, stack, category, slot, points and durability fr
   assert.equal(maxDur(I.PICK_IRON), ITEMS[I.PICK_IRON].tool.dur);
   assert.equal(maxDur(I.COAL), undefined);
   assert.equal(maxDur(B.STONE), undefined);
-  assert.deepEqual([...REDUCED].sort(), ['cactus', 'fall', 'lava', 'mob']);
+  assert.deepEqual([...REDUCED].sort(), ['cactus', 'fall', 'lava', 'mob', 'player']);
 });
 
 test('a full emberforged set lets through 20%', () => {

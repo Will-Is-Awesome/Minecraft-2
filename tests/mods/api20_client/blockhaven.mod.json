@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "api20_client",
+  "name": "API 2.0 client test",
+  "version": "1.0.0",
+  "description": "Test mod for mod API 2.0: a mod that runs only on players' games.",
+  "gameVersions": ">=2.6.0-0",
+  "modApi": "^2.0.0",
+  "environment": "client",
+  "entrypoints": { "main": "main.js" }
+}

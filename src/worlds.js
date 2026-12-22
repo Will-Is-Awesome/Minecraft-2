@@ -16,6 +16,18 @@ export const FORMAT = 2;
 
 /** Where mods keep their data for a world (see modding.js). */
 export const modStoreKey = (id) => `${MOD_STORE_PREFIX}${id}`;
+/**
+ * What mods kept for a 2.5 world in localStorage ({ <modId>: data }), or null. Game 2.6 keeps it in
+ * the world (engine.modData); a world without any takes this once, and forgetOldModStore removes it
+ * after the next save.
+ */
+export function takeOldModStore(id) {
+  try {
+    const store = JSON.parse(localStorage.getItem(modStoreKey(id)));
+    return store && typeof store.mods === 'object' && store.mods ? store.mods : null;
+  } catch { return null; }
+}
+export function forgetOldModStore(id) { try { localStorage.removeItem(modStoreKey(id)); } catch { /* none */ } }
 
 export const DEFAULT_NAME = 'New World';
 export const DIFFICULTY_LABELS = { peaceful: 'Peaceful', easy: 'Easy', normal: 'Normal', hard: 'Hard' };
@@ -25,6 +37,8 @@ const ID_RE = /^[a-z0-9-]{1,40}$/;
 const files = (typeof window !== 'undefined' && window.blockhavenHost?.worldFiles) || null;
 /** True when saves go to files (the desktop app), false for browser storage. */
 export const savesToFiles = Boolean(files);
+// The desktop app keeps each world as a folder of parts (format 3, src/save/format3.js).
+export const savesToFolders = Boolean(files && files.writeParts);
 
 function readJSON(key, fallback) {
   try {
@@ -146,6 +160,12 @@ export function readSave(id) {
     console.warn(`Could not read the save of world ${id}`, e);
     return null;
   }
+}
+
+/** Writes the world in parts (format 3; desktop only). Throws if it couldn't be saved. */
+export function writeParts(id, parts) {
+  const err = files.writeParts(id, JSON.stringify(parts));
+  if (err) throw new Error(err);
 }
 
 /** Writes the world's save. Throws if it couldn't be saved (disk or browser storage full). */

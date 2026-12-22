@@ -45,12 +45,28 @@ const MODELS = {
   ],
 };
 
+// Another player on a server: a tunic in their colour, darker trousers, bare arms and a brimmed cap
+// in their colour. `tint`: 'cloth' (their colour) or 'dark' (their colour, darker). `look`: turns
+// with where they look up or down. Their held item is drawn in the right hand (HAND).
+const FIGURE = [
+  { box: [-4, 0, -2, -0.5, 11, 2], t: { all: T.FIGURE_CLOTH }, tint: 'dark', pivot: [-2.25, 11, 0], swing: 1 },
+  { box: [0.5, 0, -2, 4, 11, 2], t: { all: T.FIGURE_CLOTH }, tint: 'dark', pivot: [2.25, 11, 0], swing: -1 },
+  { box: [-4.5, 11, -2.5, 4.5, 21, 2.5], t: { all: T.FIGURE_CLOTH }, tint: 'cloth' },
+  { box: [-7, 10, -1.5, -4.5, 21, 1.5], t: { all: T.FIGURE_SKIN }, pivot: [-5.75, 20, 0], swing: -0.8 },
+  { box: [4.5, 10, -1.5, 7, 21, 1.5], t: { all: T.FIGURE_SKIN }, pivot: [5.75, 20, 0], swing: 0.8, hand: true },
+  { box: [-3.5, 21, -3.5, 3.5, 28, 3.5], t: { front: T.FIGURE_FACE, all: T.FIGURE_SKIN }, pivot: [0, 21, 0], look: true },
+  { box: [-4, 27, -4, 4, 29.5, 4], t: { all: T.FIGURE_CLOTH }, tint: 'cloth', pivot: [0, 21, 0], look: true },
+  { box: [-4, 27, -6.5, 4, 27.75, -4], t: { all: T.FIGURE_CLOTH }, tint: 'dark', pivot: [0, 21, 0], look: true },
+];
+const HAND = [5.75, 10.5, -1.5]; // where the held item sits, in the right arm
+
 export const MOB_TYPES = {
   buck: { name: 'Bramblebuck', half: 0.45, height: 1.4, health: 10, speed: 2.2, hostile: false, model: 'buck' },
   hollow: { name: 'Hollow', half: 0.3, height: 1.95, health: 20, speed: 3.0, hostile: true, model: 'hollow' },
 };
 
 let nextId = 1;
+let nextItemId = 1; // items on the ground, so a server can name them to its players
 
 export class Mob extends Body {
   constructor(world, type, x, y, z) {
@@ -75,15 +91,22 @@ export class Mob extends Body {
 }
 
 export class EntityManager {
-  constructor(world, player, audio) {
+  /**
+   * players: the players' bodies, as a function returning them (the engine's players), or one
+   * body (tests). Creatures chase the nearest living player in Survival; items go to whoever
+   * touches them.
+   */
+  constructor(world, players, audio) {
     this.world = world;
-    this.player = player;
+    if (typeof players === 'function') this.players = players;
+    else { const one = players || null; this.players = () => (one ? [one] : []); }
     this.audio = audio;
     this.mobs = [];
     this.items = [];
+    this.figures = []; // other players on a server (src/client/players.js fills it)
     this.particles = [];
     this.spawnTimer = 0;
-    this.onPickup = null;   // (id, count, dur) -> leftover
+    this.onPickup = null;   // (body, id, count, dur) -> leftover: the player whose body touched the item
     this.onPlayerHit = null;
     this.onMobKilled = null; // (type): a creature the player killed (through hurtMob)
   }
@@ -93,7 +116,7 @@ export class EntityManager {
     const body = new Body(this.world, 0.125, 0.25);
     body.pos = [x, y, z];
     body.vel = [(Math.random() - 0.5) * 3, 4, (Math.random() - 0.5) * 3];
-    this.items.push({ id, count, dur, body, age: 0, spin: Math.random() * 6 });
+    this.items.push({ uid: nextItemId++, id, count, dur, body, age: 0, spin: Math.random() * 6 });
   }
 
   spawnParticles(blockId, x, y, z, n = 14) {
@@ -159,20 +182,34 @@ export class EntityManager {
     if (byPlayer && this.onMobKilled) this.onMobKilled(m.type);
   }
 
+  /** The first player's body (what one player sees). */
+  get player() { return this.players()[0] || null; }
+
   update(dt, ctx) {
-    const p = this.player;
+    if (this.mirror) { this.updateMirror(dt); return; }
+    const players = this.players();
     // ---- Spawning ----
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
       this.spawnTimer = 1;
-      this.trySpawn(ctx);
+      // Around one player each second, picked at random.
+      const p = players.length > 1 ? players[Math.floor(Math.random() * players.length)] : players[0];
+      if (p && ctx.spawning !== false) this.trySpawn(ctx, p);
     }
 
     // ---- Creatures ----
     for (let i = this.mobs.length - 1; i >= 0; i--) {
       const m = this.mobs[i];
-      const dx = p.pos[0] - m.pos[0], dz = p.pos[2] - m.pos[2], dy = p.pos[1] - m.pos[1];
-      const dist = Math.hypot(dx, dz);
+      // The nearest player (despawning, wandering away, sounds); a hostile chases the nearest
+      // living player in Survival within reach instead.
+      let p = null, dist = Infinity, target = null, tdist = Infinity;
+      for (const q of players) {
+        const d = Math.hypot(q.pos[0] - m.pos[0], q.pos[2] - m.pos[2]);
+        if (d < dist) { dist = d; p = q; }
+        if (m.def.hostile && q.survival && !q.dead && d < 24 && Math.abs(q.pos[1] - m.pos[1]) < 12 && d < tdist) { tdist = d; target = q; }
+      }
+      if (target) { p = target; dist = tdist; }
+      const dx = p ? p.pos[0] - m.pos[0] : 0, dz = p ? p.pos[2] - m.pos[2] : 0, dy = p ? p.pos[1] - m.pos[1] : 0;
       if (dist > 96 || m.pos[1] < -20 || (ctx.peaceful && m.def.hostile) || !this.world.getChunk(Math.floor(m.pos[0]) >> 4, Math.floor(m.pos[2]) >> 4)) {
         this.mobs.splice(i, 1);
         continue;
@@ -195,7 +232,7 @@ export class EntityManager {
       m.think -= dt;
       let speed = m.def.speed;
       let mx = 0, mz = 0;
-      const chasing = m.def.hostile && p.survival && !p.dead && dist < 24 && Math.abs(dy) < 12;
+      const chasing = target !== null;
       if (chasing) {
         mx = dx / (dist || 1); mz = dz / (dist || 1);
         if (dist < 1.3 && Math.abs(dy) < 1.6 && m.attackCd <= 0) {
@@ -263,16 +300,69 @@ export class EntityManager {
       b.vel[0] *= fr; b.vel[2] *= fr;
       b.move(dt);
       if (it.age > 300 || b.pos[1] < -20) { this.items.splice(i, 1); continue; }
-      const dd = Math.hypot(p.pos[0] - b.pos[0], p.pos[1] + 0.8 - b.pos[1], p.pos[2] - b.pos[2]);
-      if (it.age > 0.6 && !p.dead && dd < 1.7 && this.onPickup) {
-        const left = this.onPickup(it.id, it.count, it.dur);
-        if (left < it.count) this.audio.play('pop');
+      const p = it.age > 0.6 && this.onPickup ? players.find((q) => !q.dead && Math.hypot(q.pos[0] - b.pos[0], q.pos[1] + 0.8 - b.pos[1], q.pos[2] - b.pos[2]) < 1.7) : null;
+      if (p) {
+        const left = this.onPickup(p, it.id, it.count, it.dur);
+        if (left < it.count) this.audio.play('pop', { to: p }); // heard by the player who picked it up
         if (left <= 0) this.items.splice(i, 1);
         else it.count = left;
       }
     }
 
-    // ---- Particles ----
+    this.updateParticles(dt);
+  }
+
+  // ---------- Mirror mode (a game playing on a server) ----------
+  // Creatures and items are the server's: each snapshot (`ents`, 20 a second) names where they
+  // are, and they glide there over 100 ms. Nothing spawns, thinks or falls here.
+
+  /** A snapshot: mobs [[id, type, x, y, z, yaw, hurt]], items [[uid, itemId, x, y, z]]. */
+  applySnapshot(mobs, items) {
+    const byId = new Map(this.mobs.map((m) => [m.id, m]));
+    const keep = [];
+    for (const [id, type, x, y, z, yaw, hurt] of mobs) {
+      if (!MOB_TYPES[type]) continue;
+      let m = byId.get(id);
+      if (!m) { m = new Mob(this.world, type, x, y, z); m.id = id; m.yaw = yaw; }
+      m.goal = [x, y, z];
+      m.goalYaw = yaw;
+      if (hurt && m.hurtTime <= 0) m.hurtTime = 0.35;
+      keep.push(m);
+    }
+    this.mobs = keep;
+    const byUid = new Map(this.items.map((it) => [it.uid, it]));
+    this.items = items.map(([uid, id, x, y, z]) => {
+      let it = byUid.get(uid);
+      if (!it) {
+        const body = new Body(this.world, 0.125, 0.25);
+        body.pos = [x, y, z];
+        it = { uid, id, count: 1, body, age: 0, spin: Math.random() * 6 };
+      }
+      it.goal = [x, y, z];
+      return it;
+    });
+  }
+
+  updateMirror(dt) {
+    const k = Math.min(1, dt / 0.1);
+    for (const m of this.mobs) {
+      const before = [...m.pos];
+      for (let a = 0; a < 3; a++) m.pos[a] += (m.goal[a] - m.pos[a]) * k;
+      m.walk += Math.hypot(m.pos[0] - before[0], m.pos[2] - before[2]) * 3.2;
+      let diff = m.goalYaw - m.yaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      m.yaw += diff * k;
+      m.hurtTime = Math.max(0, m.hurtTime - dt);
+    }
+    for (const it of this.items) {
+      it.age += dt;
+      for (let a = 0; a < 3; a++) it.body.pos[a] += (it.goal[a] - it.body.pos[a]) * k;
+    }
+    this.updateParticles(dt);
+  }
+
+  updateParticles(dt) {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const q = this.particles[i];
       q.life -= dt;
@@ -291,8 +381,7 @@ export class EntityManager {
     }
   }
 
-  trySpawn(ctx) {
-    const p = this.player;
+  trySpawn(ctx, p) {
     const w = this.world;
     const passive = this.mobs.filter((m) => !m.def.hostile).length;
     const hostile = this.mobs.length - passive;
@@ -330,6 +419,35 @@ export class EntityManager {
   }
 
   // ---------- Geometry (world vertex format) ----------
+  /** A model part's transform: local 1/16 units, turned by `ang` about its pivot, to the world. */
+  partXf(pos, cy, sy, pivot, ang) {
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    return (lp) => {
+      let [x, y, z] = lp;
+      if (pivot) {
+        const py = pivot[1], pz = pivot[2];
+        const yy = y - py, zz = z - pz;
+        y = py + yy * ca - zz * sa;
+        z = pz + yy * sa + zz * ca;
+      }
+      x *= U; y *= U; z *= U;
+      return [pos[0] + x * cy + z * sy, pos[1] + y, pos[2] - x * sy + z * cy];
+    };
+  }
+
+  /** What a figure holds, in its hand: a small cube for a block, else its sprite edge-on. */
+  heldBox(id, xf, box, sk, bl) {
+    const [hx, hy, hz] = HAND;
+    if (isBlockId(id) && BLOCKS[id].shape === 'cube') {
+      const d = BLOCKS[id];
+      box([hx - 2, hy - 2, hz - 4], [hx + 2, hy + 2, hz], { top: d.top, bottom: d.bottom, side: d.side, front: d.front }, xf, sk, bl, 0, false, itemTint(id));
+    } else {
+      const tile = isBlockId(id) ? BLOCKS[id].icon ?? BLOCKS[id].side : ITEMS[id]?.tile;
+      if (tile === undefined) return;
+      box([hx - 0.25, hy - 2, hz - 7], [hx + 0.25, hy + 6, hz + 1], { all: tile }, xf, sk, bl, 0, false, itemTint(id));
+    }
+  }
+
   buildMesh(camYaw) {
     const out = [];
     const v = (x, y, z, u, vv, s, sk, bl, an, t = WHITE) => out.push(x, y, z, u, vv, s, sk, bl, an, t[0], t[1], t[2]);
@@ -378,6 +496,22 @@ export class EntityManager {
           return [m.pos[0] + x * cy + z * sy, m.pos[1] + y, m.pos[2] - x * sy + z * cy];
         };
         box([x0, y0, z0], [x1, y1, z1], part.t, xf, sk, bl, anim, part.glowFront);
+      }
+    }
+
+    // Other players (on a server).
+    for (const f of this.figures) {
+      const [sk, bl] = lightAt(f.pos[0], f.pos[1] + 1, f.pos[2]);
+      const cy = Math.cos(f.yaw), sy = Math.sin(f.yaw);
+      const swingAmt = Math.min(1, (f.speed || 0) / 3);
+      const cloth = f.color.map((c) => c * 1.15), dark = f.color.map((c) => c * 0.5);
+      const tints = { cloth: [cloth, cloth], dark: [dark, dark] };
+      for (const part of FIGURE) {
+        const [x0, y0, z0, x1, y1, z1] = part.box;
+        const ang = part.look ? Math.max(-1.2, Math.min(1.2, f.pitch)) : Math.sin(f.walk) * 0.7 * swingAmt * (part.swing || 0);
+        const xf = this.partXf(f.pos, cy, sy, part.pivot, ang);
+        box([x0, y0, z0], [x1, y1, z1], part.t, xf, sk, bl, 0, false, part.tint ? tints[part.tint] : null);
+        if (part.hand && f.held) this.heldBox(f.held, xf, box, sk, bl);
       }
     }
 

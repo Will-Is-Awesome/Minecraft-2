@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "api20",
+  "name": "API 2.0 test",
+  "version": "1.0.0",
+  "description": "Test mod for mod API 2.0: one script on both sides, players as handles, world data, and messages between the sides.",
+  "gameVersions": ">=2.6.0-0",
+  "modApi": "^2.0.0",
+  "environment": "both",
+  "entrypoints": { "content": "content.json", "main": "main.js" }
+}

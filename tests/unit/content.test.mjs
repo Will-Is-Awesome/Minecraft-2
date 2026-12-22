@@ -133,7 +133,7 @@ test('blocks and items carry a category; the creative palette lists them in regi
   assert.ok(VANILLA_HIGH.first === 16384);
 });
 
-test('a mod tool or block at tier 3 (mod API below 1.3) reads as skyglass', async () => {
+test('a mod tool or block at tier 6 is the skyglass tier', async () => {
   const r = await loadProbeMod();
   assert.equal(r.loaded.ok, true, r.loaded.error);
   assert.equal(ITEMS[r.pick].tool.tier, 6);
@@ -154,14 +154,14 @@ function loadProbeMod() {
     const { loadMods } = await import('../../src/modding.js');
     const main = `export default function (api) {
   globalThis.__probe = {
-    block: api.blocks.register('hard', { name: 'Hard Rock', texture: '#445566', tool: 'pickaxe', tier: 3 }),
+    block: api.blocks.register('hard', { name: 'Hard Rock', texture: '#445566', tool: 'pickaxe', tier: 6 }),
     low: api.blocks.register('soft', { name: 'Soft Rock', texture: '#556677', tool: 'pickaxe', tier: 2 }),
-    pick: api.items.register('pick', { name: 'Probe Pick', texture: '#778899', tool: { type: 'pickaxe', tier: 3 } }),
+    pick: api.items.register('pick', { name: 'Probe Pick', texture: '#778899', tool: { type: 'pickaxe', tier: 6 } }),
   };
   globalThis.__probe.blockInfo = api.blocks.info('probe:hard');
   globalThis.__probe.pickInfo = api.items.info('probe:pick');
 }`;
-    const [loaded] = await loadMods([{ id: 'probe', name: 'Probe', version: '1.0.0', base: 'file:///probe/',
+    const [loaded] = await loadMods([{ id: 'probe', name: 'Probe', version: '1.0.0', modApi: '^2.0.0', base: 'file:///probe/',
       entrypoints: { main: `data:text/javascript,${encodeURIComponent(main)}` } }]);
     return { ...globalThis.__probe, loaded };
   })();

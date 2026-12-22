@@ -2,35 +2,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadMod } from './modhelp.mjs';
-import { writtenBefore14, emit } from '../../src/modding.js';
+import { emitServer as emit } from '../../src/modding.js';
 
 // A mod's source that hands its api out as globalThis.__api[id], then runs `body`.
 const withApi = (id, body = '') => `export default function (api) { (globalThis.__api ||= {})[${JSON.stringify(id)}] = api; ${body} }`;
-const NEW = { modApi: '^1.4.0' }, OLD = { modApi: '^1.3.0' };
+const NEW = { modApi: '^2.0.0' }, CLIENT = { modApi: '^2.0.0', sides: ['client'] };
 
-test('which API a mod was written for (1.4)', () => {
-  for (const modApi of [undefined, '^1.2.0', '^1.3.0', '1.3.9', '', 42]) {
-    assert.equal(writtenBefore14(modApi === undefined ? {} : { modApi }), true, String(modApi));
-  }
-  for (const modApi of ['^1.4.0', '1.4.0', '>=1.4.0', '^1.5.0', '^2.0.0']) assert.equal(writtenBefore14({ modApi }), false, modApi);
-});
-
-test('the api says 1.4.0', async () => {
+test('the api says 2.0.0', async () => {
   const r = await loadMod('says14', withApi('says14'), NEW);
   assert.equal(r.ok, true, r.error);
-  assert.equal(globalThis.__api.says14.apiVersion, '1.4.0');
-});
-
-test('scripted events skip mods written before 1.4', async () => {
-  globalThis.__heard = [];
-  const listen = (id) => withApi(id, `api.events.on('blockBroken', (p) => globalThis.__heard.push(['${id}', p.x]));`);
-  assert.equal((await loadMod('ev_old', listen('ev_old'), OLD)).ok, true);
-  assert.equal((await loadMod('ev_new', listen('ev_new'), NEW)).ok, true);
-  emit('blockBroken', { x: 1, y: 2, z: 3, id: 1, by: 'someone' }, { scripted: true });
-  assert.deepEqual(globalThis.__heard, [['ev_new', 1]]);
-  globalThis.__heard = [];
-  emit('blockBroken', { x: 2, y: 2, z: 3, id: 1, by: null });
-  assert.deepEqual(globalThis.__heard.sort(), [['ev_new', 2], ['ev_old', 2]]);
+  assert.equal(globalThis.__api.says14.apiVersion, '2.0.0');
 });
 
 import { B, BLOCKS } from '../../src/blocks.js';
@@ -67,18 +48,6 @@ test('interactive blocks', async () => {
   for (const ref of ['int14:plain', 'STONE']) assert.equal(api.blocks.info(ref).interactive, false, ref);
 });
 
-test('a mod written for 1.3 gets what 2.5.0 gave it: deep, returns and interactive are ignored', async () => {
-  const r = await loadMod('old14', withApi('old14', `
-    api.blocks.register('altar', { texture: '#aa00ac', interactive: true });
-    api.items.register('stew', { food: 6, returns: 'BOWL' });
-    api.worldgen.addOre({ block: 'STONE', deep: 'COAL' });`), OLD);
-  assert.equal(r.ok, true, r.error);
-  const api = globalThis.__api.old14;
-  assert.equal(api.blocks.info('old14:altar').interactive, false);
-  assert.equal(ITEMS[api.id('old14:stew')].returns, undefined);
-  assert.equal(EXTRA_ORES.find((o) => o.mod === 'old14').deep, 0);
-});
-
 test('a mod pillar (1.4)', async () => {
   const r = await loadMod('pil14', withApi('pil14', `api.blocks.register('col', { textures: { top: '#999999', side: '#777777' }, shape: 'pillar' });`), NEW);
   assert.equal(r.ok, true, r.error);
@@ -89,11 +58,6 @@ test('a mod pillar (1.4)', async () => {
   assert.equal(BLOCKS[x].item, y);
   assert.equal(BLOCKS[z].drop, y);
   assert.equal(BLOCKS[y].opaque, true);
-});
-
-test('a pillar from a mod written for 1.3 is refused, as in 2.5.0', async () => {
-  const r = await loadMod('pil13', withApi('pil13', `api.blocks.register('p', { texture: '#999998', shape: 'pillar' });`), OLD);
-  assert.equal(r.error, 'pil13: blocks.p.shape: must be cube, cross, slab or stairs');
 });
 
 const cropMod = (id, extra) => withApi(id, `
@@ -118,13 +82,7 @@ test('a crop with a wild form (1.4)', async () => {
   assert.ok(api2.blocks.drops('wild14b:bush~wild').every(([id, n]) => id === api2.id('wild14b:berry') && n >= 2 && n <= 3));
 });
 
-test('a crop from a mod written for 1.3 ignores wild', async () => {
-  const r = await loadMod('wild13', cropMod('wild13', `wild: '#336635'`), OLD);
-  assert.equal(r.ok, true, r.error);
-  assert.throws(() => globalThis.__api.wild13.id('wild13:bush~wild'), /Unknown block\/item/);
-});
-
-import { fakeGame } from './modhelp.mjs';
+import { fakeGame, fakeServer } from './modhelp.mjs';
 import { smeltResult } from '../../src/recipes.js';
 
 test('reading the smelting and fuel lists (1.4)', async () => {
@@ -155,7 +113,7 @@ test('crop facts and the placing item in blocks.info (1.4)', async () => {
 });
 
 test('worn armor (1.4)', async () => {
-  const r = await loadMod('arm14', withApi('arm14'), NEW);
+  const r = await loadMod('arm14', withApi('arm14'), CLIENT);
   assert.equal(r.ok, true, r.error);
   fakeGame({ inv: { armor: [null, { id: 70000, count: 1, dur: 50 }, null, { id: 70001, count: 1 }] } });
   assert.deepEqual(globalThis.__api.arm14.player.armor(), {
@@ -167,13 +125,13 @@ test('damage with a cause armor reduces (1.4)', async () => {
   const r = await loadMod('dmg14', withApi('dmg14'), NEW);
   assert.equal(r.ok, true, r.error);
   const calls = [];
-  fakeGame({ player: { mode: 'survival', damage: (...a) => calls.push(a) } });
-  const api = globalThis.__api.dmg14;
-  api.player.damage(4, { cause: 'mob' });
-  api.player.damage(3);
-  api.player.damage(-2, { cause: 'fall' });
+  fakeServer({ player: { mode: 'survival', damage: (...a) => calls.push(a) } });
+  const pat = globalThis.__api.dmg14.players.byName('Pat');
+  pat.damage(4, { cause: 'mob' });
+  pat.damage(3);
+  pat.damage(-2, { cause: 'fall' });
   assert.deepEqual(calls, [[4, null, 'mob'], [3], [0, null, 'fall']]);
-  assert.throws(() => api.player.damage(4, { cause: 'magic' }), /^Error: dmg14: player\.damage: cause must be mob, fall, lava or cactus$/);
+  assert.throws(() => pat.damage(4, { cause: 'magic' }), /^Error: dmg14: player\.damage: cause must be mob, fall, lava or cactus$/);
 });
 
 // A stand-in world for the write tests: one cell map, a held tool, a log of drops and wear.
@@ -182,13 +140,11 @@ function writeGame(held = null) {
   const k = (x, y, z) => `${x},${y},${z}`;
   return {
     log, cells,
-    game: fakeGame({
-      player: { mode: 'survival', survival: true },
+    // The server (2.0), with one player whose held tool is `held`.
+    ps: fakeServer({ player: { mode: 'survival', survival: true }, heldTool: () => held, wearTool: (n) => { log.wear += n; } }, {
       world: { sea: 192, seed: 1, getBlock: (x, y, z) => cells.get(k(x, y, z)) ?? 0, setBlock: (x, y, z, id) => { if ((cells.get(k(x, y, z)) ?? 0) === id) return false; cells.set(k(x, y, z), id); return true; } },
       entities: { spawnParticles() {}, spawnItem: (id, n) => log.drops.push([id, n]) },
       sound() {},
-      heldTool: () => held,
-      wearTool: (n) => { log.wear += n; },
       placeAs: (...a) => { log.placed.push(a); return true; },
     }),
   };
@@ -200,12 +156,14 @@ test('breaking with the held tool (1.4)', async () => {
   const api = globalThis.__api.brk14, hard = api.id('brk14:hard');
   let w = writeGame({ type: 'pickaxe', tier: 1 });
   w.cells.set('0,5,0', hard);
-  assert.equal(api.world.breakBlock(0, 5, 0, { tool: 'held' }), true);
+  const pat = () => api.players.byName('Pat');
+  assert.throws(() => api.world.breakBlock(0, 5, 0, { tool: 'held' }), /brk14: world\.breakBlock: tool 'held' needs \{ player \}/);
+  assert.equal(api.world.breakBlock(0, 5, 0, { tool: 'held', player: pat() }), true);
   assert.deepEqual(w.log.drops, []);
   assert.equal(w.log.wear, 1);
   w = writeGame({ type: 'pickaxe', tier: 3 });
   w.cells.set('0,5,0', hard);
-  api.world.breakBlock(0, 5, 0, { tool: 'held' });
+  api.world.breakBlock(0, 5, 0, { tool: 'held', player: pat() });
   assert.deepEqual(w.log.drops, [[hard, 1]]);
   w = writeGame(null);
   w.cells.set('0,5,0', hard);
@@ -215,24 +173,9 @@ test('breaking with the held tool (1.4)', async () => {
   assert.throws(() => api.world.breakBlock(0, 5, 0, { tool: 'any' }), /brk14: world\.breakBlock: tool must be 'held'/);
 });
 
-test('a mod written for 1.3 gets 2.5.0\'s setBlock, breakBlock and damage: 1.4 options ignored', async () => {
-  globalThis.__ev13 = [];
-  const r = await loadMod('opt13', withApi('opt13', `api.blocks.register('hard', { texture: '#123456', tool: 'pickaxe', tier: 3 }); for (const e of ['blockBroken', 'blockPlaced']) api.events.on(e, (p) => globalThis.__ev13.push(e));`), OLD);
-  assert.equal(r.ok, true, r.error);
-  const api = globalThis.__api.opt13, hard = api.id('opt13:hard');
-  const w = writeGame({ type: 'pickaxe', tier: 1 });
-  w.cells.set('0,5,0', hard);
-  assert.equal(api.world.breakBlock(0, 5, 0, { tool: 'nonsense', events: true }), true, 'no error for an option 2.5.0 did not have');
-  assert.deepEqual(w.log.drops, [[hard, 1]], 'drops as in 2.5.0');
-  assert.equal(w.log.wear, 0);
-  api.world.setBlock(0, 5, 0, 'STONE', { events: true });
-  assert.deepEqual(globalThis.__ev13, []);
-});
-
-test('script changes send events with by, to 1.4 mods only (1.4)', async () => {
+test('script changes send events with by (1.4)', async () => {
   globalThis.__ev = [];
   const listen = (id) => withApi(id, `for (const e of ['blockBroken', 'blockPlaced']) api.events.on(e, (p) => globalThis.__ev.push(['${id}', e, p.id, p.by]));`);
-  assert.equal((await loadMod('sc_old', listen('sc_old'), OLD)).ok, true);
   assert.equal((await loadMod('sc_new', listen('sc_new'), NEW)).ok, true);
   const w = writeGame();
   const api = globalThis.__api.sc_new;
@@ -316,18 +259,6 @@ test('a mod storage block (1.4)', async () => {
   w.dataAt(3, FY, 3).slots[5] = { id: I.COAL, count: 7 };
   w.setBlock(3, FY, 3, B.AIR);
   assert.deepEqual(dropped, [{ id: I.COAL, count: 7 }]);
-});
-
-test('furnace and storage: refusals, and ignored for a mod written for 1.3', async () => {
-  const both = await loadMod('fs14', withApi('fs14', `api.blocks.register('x', { texture: '#111111', furnace: true, storage: true });`), NEW);
-  assert.equal(both.error, 'fs14: blocks.x.furnace: cannot be combined with storage or a shape other than cube');
-  const slab = await loadMod('fs14b', withApi('fs14b', `api.blocks.register('x', { texture: '#111112', storage: true, shape: 'slab' });`), NEW);
-  assert.equal(slab.error, 'fs14b: blocks.x.storage: cannot be combined with a shape other than cube');
-  const old = await loadMod('fs13', withApi('fs13', `api.blocks.register('oven', { texture: '#111113', furnace: true }); api.blocks.register('crate', { texture: '#111114', storage: true });`), OLD);
-  assert.equal(old.ok, true, old.error);
-  const api = globalThis.__api.fs13;
-  for (const k of ['oven', 'crate']) { const b = BLOCKS[api.id(`fs13:${k}`)]; assert.equal(b.use, undefined); assert.equal(b.data, undefined); }
-  assert.throws(() => api.id('fs13:oven~lit'), /Unknown/);
 });
 
 test('block memory (1.4): kept across its own forms, gone otherwise, saved and loaded', async () => {
@@ -437,7 +368,7 @@ test('a mod\'s storage survives a session without the mod (1.4)', async () => {
 });
 
 test('a HUD panel (1.4): checked, one per mod', async () => {
-  const r = await loadMod('pan14', withApi('pan14'), NEW);
+  const r = await loadMod('pan14', withApi('pan14'), CLIENT);
   assert.equal(r.ok, true, r.error);
   const api = globalThis.__api.pan14, made = [];
   fakeGame({ panel: (...a) => { made.push(a); return { canvas: {}, text() {}, show() {} }; } });
@@ -454,7 +385,7 @@ import { MOD_KEYS, pressModKey } from '../../src/modding.js';
 test('mod keys (1.4): registered while loading, checked, a failing one disabled', async () => {
   const r = await loadMod('key14', withApi('key14', `
     api.keys.register('Toggle map', 'KeyM', () => { globalThis.__pressed = (globalThis.__pressed || 0) + 1; });
-    api.keys.register('Broken', '', () => { throw new Error('boom'); });`), NEW);
+    api.keys.register('Broken', '', () => { throw new Error('boom'); });`), CLIENT);
   assert.equal(r.ok, true, r.error);
   const mine = MOD_KEYS.filter((k) => k.modId === 'key14');
   assert.deepEqual(mine.map((k) => [k.id, k.label, k.defaultKey]), [['key14:Toggle map', 'Toggle map', 'KeyM'], ['key14:Broken', 'Broken', '']]);
@@ -466,10 +397,10 @@ test('mod keys (1.4): registered while loading, checked, a failing one disabled'
   const api = globalThis.__api.key14;
   assert.throws(() => api.keys.register('Late', 'KeyL', () => {}), /key14: keys: register while the mod loads/);
   for (const [args, msg] of [[['', 'KeyM', () => {}], /name must be 1 to 40 characters/], [['x', 5, () => {}], /defaultKey must be/], [['x', 'KeyX', 1], /fn must be a function/]]) {
-    const bad = await loadMod(`key14_${msg.source.length}`, withApi(`key14_${msg.source.length}`, `api.keys.register(${args.map((a) => (typeof a === 'function' ? '() => {}' : JSON.stringify(a))).join(', ')});`), NEW);
+    const bad = await loadMod(`key14_${msg.source.length}`, withApi(`key14_${msg.source.length}`, `api.keys.register(${args.map((a) => (typeof a === 'function' ? '() => {}' : JSON.stringify(a))).join(', ')});`), CLIENT);
     assert.match(bad.error, msg);
   }
-  const fail = await loadMod('key14f', withApi('key14f', `api.keys.register('k', 'KeyK', () => {}); throw new Error('later');`), NEW);
+  const fail = await loadMod('key14f', withApi('key14f', `api.keys.register('k', 'KeyK', () => {}); throw new Error('later');`), CLIENT);
   assert.equal(fail.ok, false);
   assert.equal(MOD_KEYS.some((k) => k.modId === 'key14f'), false, 'a mod that fails leaves no key');
 });

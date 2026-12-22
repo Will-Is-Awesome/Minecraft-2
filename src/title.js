@@ -10,10 +10,11 @@ import { readRecord } from './achievement-record.js';
 import { renderAchievements } from './achievements-ui.js';
 import { WORLD_TYPES, DEFAULT_GEN, GEN_RANGES, normalizeGen, genLabel } from './gensettings.js';
 import { SURFACE_BIOME_KEYS, BIOME_KEYS, BIOME_NAMES } from './biomes.js';
+import { buildMultiplayer } from './client/multiplayer.js';
 
 const $ = (id) => document.getElementById(id);
 const host = window.blockhavenHost || null;
-const PANELS = ['t-main', 't-worlds', 't-newworld', 't-settings', 't-ach'];
+const PANELS = ['t-main', 't-worlds', 't-newworld', 't-settings', 't-ach', 't-multi-panel'];
 
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
@@ -81,6 +82,9 @@ export function showTitle() {
     $('t-single').disabled = false;
     $('t-single').addEventListener('click', () => { renderWorldList(); show('t-worlds'); });
     $('t-open-settings').addEventListener('click', () => { settingsScreen.refresh(); show('t-settings'); });
+    // Multiplayer: joining starts the page afresh on the server.
+    const refreshMulti = buildMultiplayer({ go: (query) => { location.href = location.pathname + query; } });
+    $('t-multi').addEventListener('click', () => { refreshMulti(); show('t-multi-panel'); });
     // The installation's record: what was earned in any world, and where first.
     $('t-achievements').addEventListener('click', () => {
       renderAchievements($('t-ach-screen'), { record: readRecord(), tracker: null });

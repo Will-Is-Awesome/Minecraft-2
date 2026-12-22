@@ -27,7 +27,7 @@ test('clean keys: a missing action gets its default unless a stored action has t
   }
   assert.equal(clean(KEYS, {}).drop, 'KeyQ');
   // A full set of bindings stored before this key existed gets J.
-  assert.deepEqual(clean(KEYS, OLD), { ...OLD, achievements: 'KeyJ' });
+  assert.deepEqual(clean(KEYS, OLD), { ...OLD, achievements: 'KeyJ', chat: 'KeyT', playerList: 'Tab' }); // chat and the player list came in 2.6
   // A deliberately unbound key stays unbound, and frees its default for nobody else.
   assert.equal(clean(KEYS, { achievements: '' }).achievements, '');
   assert.deepEqual(clean(KEYS, null), DEFAULT_KEYS);

@@ -32,8 +32,9 @@ for (const [platform, arch] of targets) {
     appCategoryType: 'public.app-category.games',
     win32metadata: { ProductName: 'Blockhaven', FileDescription: 'Blockhaven', CompanyName: 'Blockhaven' },
     // Working folders that are not part of the game (.superpowers, .claude) stay out of a build
-    // made from a working tree that has them.
-    ignore: [/^\/node_modules($|\/)/, /^\/\.superpowers($|\/)/, /^\/\.claude($|\/)/, /^\/dist($|\/)/, /^\/\.git($|\/)/, /^\/\.gitignore$/, /^\/\.github($|\/)/, /^\/releases($|\/)/, /^\/docs($|\/)/, /^\/tests($|\/)/, /^\/desktop\/build\.mjs$/],
+    // made from a working tree that has them. Of node_modules only `ws` goes in (the server
+    // process's WebSocket server).
+    ignore: [/^\/node_modules\/(?!ws($|\/))/, /^\/\.superpowers($|\/)/, /^\/\.claude($|\/)/, /^\/dist($|\/)/, /^\/\.git($|\/)/, /^\/\.gitignore$/, /^\/\.github($|\/)/, /^\/releases($|\/)/, /^\/docs($|\/)/, /^\/tests($|\/)/, /^\/desktop\/build\.mjs$/],
   });
   if (!outDir) throw new Error(`Packaging failed for ${platform}-${arch}`);
   const zip = `${path.basename(outDir)}.zip`;

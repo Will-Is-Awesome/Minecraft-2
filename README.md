@@ -39,6 +39,10 @@ To publish a new version, bump `version` in `package.json` and merge it into `ma
 
 When the launcher starts the game, it passes `--game-dir`, `--player-name`, `--width`/`--height`/`--fullscreen`, `--max-memory`, `--mods-manifest` and `--safe-mode` (see `desktop/launch-args.js`). Saves then go in `<game-dir>/data`, so each installation keeps its own world. Without those arguments, the game runs exactly as before.
 
+## Game 2.6
+
+Game 2.6.0 brings multiplayer. Play with friends in three ways: press **Invite friends** in the pause menu of your own world, run a server with the [Block Haven Server app](https://github.com/Will-Is-Awesome/Blockhaven-Multiplayer-Server), or join someone's server from the launcher's **Servers** page or the title's **Multiplayer** screen. Joining takes an invite from the host and the same game version. Worlds made in 2.5 open in 2.6. Mods need a version made for mod API 2.0; Haven Unbound 3.0.0 is.
+
 ## Game 2.5
 
 Game 2.5.0 was built in seven snapshots (`2.5.0-snapshot.N`), each described below, and its game files are the same as snapshot 7's. 2.5 has a 512-block-tall world with sea level at 192. Worlds made in 2.4 or earlier are not opened by 2.5 (they stay in storage, greyed out, and play in 2.4). Run the tests with `npm test` (unit) and `npm run test:e2e` (browser).

@@ -1,7 +1,7 @@
 {
   "name": "blockhaven",
   "productName": "Blockhaven",
-  "version": "2.5.3",
+  "version": "2.6.0",
   "description": "An endless voxel sandbox",
   "main": "desktop/main.js",
   "private": true,
@@ -17,5 +17,8 @@
   "devDependencies": {
     "@electron/packager": "^20.3.1",
     "electron": "^45.6.1"
+  },
+  "dependencies": {
+    "ws": "^8.23.2"
   }
 }
