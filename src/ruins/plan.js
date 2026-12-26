@@ -21,6 +21,7 @@ const BUILT_MAX = 48; // ruins kept drawn
 const footing = (id) => (BLOCKS[id].slabs || BLOCKS[id].stairs ? BLOCKS[id].base : id);
 
 export class RuinPlan {
+  static kinds = RUINS;
   /** ruins: what the save says ({ old, guard }: see guard.js). */
   constructor(seed, settings, terrain, ruins = {}) {
     this.seed = seed >>> 0;
@@ -57,6 +58,7 @@ export class RuinPlan {
   // The ruin of kind k standing with its middle at (x, z), or null where it does not suit.
   fit(k, x, z, turn) {
     const kind = RUINS[k];
+    let faces = turn;
     const biome = this.terrain.biomeAt(x, z);
     if (!kind.biomes.has(biome)) return null;
     const top = this.ground.at(x, z);
@@ -73,7 +75,15 @@ export class RuinPlan {
     tops.sort((a, b) => a - b);
     if (tops[tops.length - 1] - tops[0] > kind.tol) return null;
     if (this.terrain.sample(x, z).island) return null; // in the shadow of a sky island
-    const p = { kind, k, x, y: tops[tops.length >> 1] + 1, z, turn, biome, x0: x - hx, x1: x + hx, z0: z - hz, z1: z + hz };
+    const y = tops[tops.length >> 1] + 1;
+    // The front looks the way the ground is nearest to its floor, not into a hillside.
+    let best = Infinity;
+    for (const way of kind.half[0] === kind.half[1] && kind.foot[0] === kind.foot[1] ? [0, 1, 2, 3] : [0, 2]) {
+      const t = (turn + way) & 3, [dx, dz] = Kit.turnXZ(0, -kind.foot[1] - 4, t), off = this.ground.at(x + dx, z + dz) + 1 - y;
+      const cost = off > 0 ? 2 * off : -off; // a step down is better than a step up
+      if (cost < best) { best = cost; faces = t; }
+    }
+    const p = { kind, k, x, y, z, turn: faces, biome, x0: x - hx, x1: x + hx, z0: z - hz, z1: z + hz };
     if (this.guarded(p)) return null;
     for (let o = 0; o < k; o++) if (this.inBox(o, p.x0 - APART, p.z0 - APART, p.x1 + APART, p.z1 + APART).length) return null;
     return p;
@@ -107,6 +117,9 @@ export class RuinPlan {
     return out;
   }
 
+  /** The ruin whose ground a column lies in, or null. */
+  at(x, z) { return this.touching(x >> 4, z >> 4).find((p) => x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1) ?? null; }
+
   /**
    * A ruin drawn: { chunks: Map(ckey -> [x, y, z, id, ...] in world cells), columns: Map(ckey ->
    * Map(column -> [lowest y, highest y, lowest y of its footing or null, block of it])), chests: Map("x,y,z" -> level) }.
@@ -120,6 +133,7 @@ export class RuinPlan {
       ground: (x, z) => { const [tx, tz] = Kit.turnXZ(x, z, p.turn); return this.ground.at(p.x + tx, p.z + tz) - p.y; },
     });
     p.kind.build(kit, { biome: p.biome, sea: this.sea, y: p.y });
+    kit.prune();
     b = { chunks: new Map(), columns: new Map(), chests: new Map() };
     for (const [dx, dy, dz, id] of kit.cells.values()) {
       const x = p.x + dx, y = p.y + dy, z = p.z + dz;

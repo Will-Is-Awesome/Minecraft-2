@@ -29,6 +29,9 @@ npm start                     # the game in Electron
   `node src/server/main.mjs --world <folder> [--port 47474] [--flat] [--no-upnp] [--no-announce]`.
   Bring a world in or out: `node src/server/worldtool.mjs import|export --from <..> --to <new folder>
   [--player <name>]` (prints one line of JSON).
+- Ruins: `tests/unit/ruins.test.mjs` (placing, loot, every chest reachable on foot), `tests/e2e/ruins.mjs`
+  (alone, then two players on a server). `node tools/ruin-shots.mjs --out <folder> [--kinds hall,well]
+  [--views out,in] [--seed 7]` photographs them in the real game, about 10 s a picture.
 - Mod API (2.0): `tests/e2e/modapi.mjs` covers what 1.3 brought, `modapi14.mjs` what 1.4 added, both
   in single-player; `modsonline.mjs` a two-sided mod on a server with two players (test mods in
   `tests/mods/`; `api20` is the two-sided one). Unit tests: `tests/unit/modding*.test.mjs`
@@ -77,6 +80,12 @@ npm start                     # the game in Electron
   `connectServer`/`connectClient`/`connectNet` wire the sides; `src/net/mods.js` decides whether a
   player's mods match a server's. Its public docs live in Minecraft-2-Modding-Support
   (`docs/api.md`); change both together, and add the feature to that repository's examples.
+- `src/ruins/`: ruins (2.7). `plan.js` decides where they stand from the seed alone, never from loaded
+  chunks, so one can span several and every player's game agrees; `surface.js` draws the kinds on a
+  `Kit` (`kit.js`, front to the north); `loot.js` fills a chest when it is first touched
+  (`World.dataAt`); `guard.js` keeps ruins away from what was changed in worlds from before 2.7
+  (`save.ruins`, saved once and sent to players in `welcome`). `ground.js` must give the same ground
+  as `gen.js` Pass 1: change both together. The small `tower` and `well` features stand only in old worlds.
 - `src/gen.js`, `terrain.js`, `biomes.js`, `features.js`: world generation. `blocks.js`, `items.js`,
   `recipes.js`, `content.js`: content tables. `world.js`, `sections.js`, `mesher.js`, `workers.js`:
   chunks and meshing.

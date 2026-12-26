@@ -41,10 +41,11 @@ How they connect:
   use in the mods.
 - The mods are tested from the game repository (`tests/e2e/mods.mjs`, `mods2.mjs`).
 
-## Where things stand (2026-12-22)
+## Where things stand (2026-12-26)
 
 | Thing | Version | Notes |
 | --- | --- | --- |
+| Game, in work | 2.7 | Ruins and underground structures. See "Ruins" below. No version bump yet. |
 | Game, latest release | 2.6.0 | Multiplayer and mod API 2.0. See "Multiplayer" below. |
 | Game, last without multiplayer | 2.5.3 | Look and feel: sky light reaches mountain pockets, held light sources, lower block sounds. |
 | Game, before that | 2.5.2 | Fixes only: closed doors and trapdoors block light; items on slabs and closed trapdoors drawn lit. |
@@ -120,6 +121,11 @@ ground at once about 1 tick in 20 takes ~50 ms (`tests/perf/server-load.mjs`); m
 that thread is open. The server trusts players' movement more than a public server should (height,
 walls between steps, fall damage); fine for friends-only servers.
 
+**Ruins (2.7).** Design `docs/superpowers/specs/2026-12-22-ruins-design.md`, in three steps, each ending
+with in-game pictures for the owner. Step 1 (2026-12-26, on `claude/project-thread-4dsd7u`): seven surface
+ruins with loot, Lamplighter blocks. To come: step 2, underground structures, lighting the cold lamps and
+the Keeper; step 3, journals, maps, cores, the Great Vault, achievements and loot for mods (API 2.1).
+
 ## Parked
 
 - **Join codes** (multiplayer step 7): joining by a short code through a relay.
@@ -135,6 +141,8 @@ These were settled; don't reopen them without a reason.
 - Multiplayer (2026-12-12): one engine runs the world for everyone; the Server app and an in-game
   "Invite friends" both run it. Invites always needed; per-launcher keys, no accounts. Haven
   Unbound works online on day one (mod API 2.0, 1.x mods don't run on 2.6). Multiplayer is 2.6.0.
+- Ruins and underground structures lead 2.7 (2026-12-22); design approved 2026-12-26. The owner wants
+  pictures of every structure when it is ready.
 
 - Mods for 2.5 build on the game's own content: anything the game has is dropped from the mods, and
   they keep or add only what the game lacks.

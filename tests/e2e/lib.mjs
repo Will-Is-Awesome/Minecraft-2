@@ -36,14 +36,14 @@ function serve(modsDir) {
 // `init` is a script (function or source) run in the page before the game loads.
 // `title: true` stops at the title screen (no world is loaded; query should have no ?seed).
 // `logs` collects every console message as { type, text }.
-export async function startGame({ query = '?seed=e2e', host = null, viewport = { width: 960, height: 600 }, modsDir = null, init = null, title = false } = {}) {
+export async function startGame({ query = '?seed=e2e', host = null, viewport = { width: 960, height: 600 }, modsDir = null, init = null, title = false, scale = 1 } = {}) {
   const { chromium } = require('playwright');
   const server = await serve(modsDir);
   const base = `http://127.0.0.1:${server.address().port}/`;
   const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
   const close = async () => { await browser.close(); server.close(); };
   try {
-    const page = await browser.newPage({ viewport });
+    const page = await browser.newPage({ viewport, deviceScaleFactor: scale });
     const errors = [], logs = [];
     page.on('pageerror', (e) => errors.push(String(e)));
     page.on('console', (m) => {

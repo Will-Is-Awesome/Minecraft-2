@@ -259,7 +259,13 @@ export class Engine {
 
   // ---------- Spawning ----------
   findSpawn() {
-    const [x, z] = this.world.terrain.findSpawn();
+    const { terrain, ruins, sea } = this.world;
+    let [x, z] = terrain.findSpawn();
+    // Beside a ruin rather than on its roof, where there is dry land beside it.
+    const p = ruins.at(x, z);
+    if (p) for (const [px, pz] of [[p.x1 + 4, z], [p.x0 - 4, z], [x, p.z1 + 4], [x, p.z0 - 4]]) {
+      if (ruins.ground.at(px, pz) >= sea && !ruins.at(px, pz)) { x = px; z = pz; break; }
+    }
     return [x + 0.5, z + 0.5];
   }
 

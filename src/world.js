@@ -15,7 +15,7 @@ import { generateColumn } from './gen.js';
 import { BIOME, BIOME_NAMES, BIOMES, SURFACE_BIOME_KEYS } from './biomes.js';
 import { Terrain } from './terrain.js';
 import { normalizeGen } from './gensettings.js';
-import { FEATURES, STRUCTURES, SAPLING_TREES, structureAt, pickFeature, decorRank } from './features.js';
+import { FEATURES, STRUCTURES, TREES, SAPLING_TREES, structureAt, pickFeature, decorRank } from './features.js';
 import { BlockData } from './blockdata.js';
 import { RuinPlan } from './ruins/plan.js';
 import { rollLoot } from './ruins/loot.js';
@@ -508,6 +508,7 @@ export class World {
       if (!name) continue;
       const f = FEATURES[name], top = c.surf[ci];
       if (!f.on(c.ground[ci])) continue;
+      if ((TREES.has(name) || name === 'cactus') && st.ruins.some((p) => wx >= p.x0 && wx <= p.x1 && wz >= p.z0 && wz <= p.z1)) continue; // no trunk crowds a ruin
       if (f.water === 'reef') { if (sea - top < 2) continue; } else if (f.water === 'shallow') { if (sea - top > 2) continue; } else if (f.water === 'shore') {
         if (top !== sea) continue;
         let wet = false;

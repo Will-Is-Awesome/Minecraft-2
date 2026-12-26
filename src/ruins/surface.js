@@ -27,11 +27,13 @@ function woodOf(biome) {
 }
 const DAMP = new Set([BIOME.SWAMP, BIOME.RAINFOREST, BIOME.REDWOOD_RAINFOREST, BIOME.MANGROVE_COAST, BIOME.GLOWCAP_HOLLOW, BIOME.FOREST]);
 
+const DRY = new Set([BIOME.DESERT, BIOME.SALT_FLATS, BIOME.BADLANDS, BIOME.SAVANNA, BIOME.SHRUBLAND, BIOME.BEACH]);
+
 /** Lamplighter brickwork: whole and worn bricks mixed. */
 const pale = (kit, worn = 0.4) => (x, y, z) => (kit.rnd(x, y, z, 1) < worn ? B.LAMPLIGHTER_BRICKS_WORN : B.LAMPLIGHTER_BRICKS);
 /** Rough stonework, mossy where it is damp. */
 const rough = (kit, biome) => {
-  const moss = DAMP.has(biome) ? 0.45 : 0.15;
+  const moss = DAMP.has(biome) ? 0.45 : DRY.has(biome) ? 0.03 : 0.15;
   return (x, y, z) => { const r = kit.rnd(x, y, z, 1); return r < moss ? B.MOSSY_COBBLE : r < moss + 0.2 ? B.STONE_BRICKS : B.COBBLE; };
 };
 
@@ -46,6 +48,7 @@ const standing = (kit, full, bx, bz, reach, low = 0) => (x, z) => {
 function rubble(kit, n, rx, rz, salt, ids) {
   for (let i = 0; i < n; i++) {
     const x = floor(kit.hash(salt + 3 * i) * (2 * rx + 1)) - rx, z = floor(kit.hash(salt + 3 * i + 1) * (2 * rz + 1)) - rz;
+    if (abs(x) <= 2 && z < 0) continue; // the way in stays open
     const y = kit.groundAt(x, z) + 1;
     if (kit.get(x, y, z) !== undefined || kit.get(x, y - 1, z) !== undefined) continue;
     kit.set(x, y, z, ids[floor(kit.hash(salt + 3 * i + 2) * ids.length)]);
@@ -60,7 +63,7 @@ function lampPost(kit, x, y, z, tall = 2) {
 
 // ---------- Wayside Shelter ----------
 function shelter(kit, { biome }) {
-  const w = woodOf(biome), brick = pale(kit);
+  const dry = DRY.has(biome), w = woodOf(biome), brick = pale(kit, dry ? 0.06 : 0.4);
   // A scrap of the old road runs past the front, following the ground.
   for (let x = -12; x <= 12; x++) for (let z = -7; z <= -4; z++) {
     const wander = kit.rnd(floor(x / 5), 0, 9, 3) < 0.5 ? 0 : 1, edge = z === -7 || z === -4;
@@ -68,7 +71,7 @@ function shelter(kit, { biome }) {
     kit.set(x, kit.groundAt(x, z), z, B.LAMPLIGHTER_PAVING);
   }
   kit.clear(-4, 0, -3, 4, 5, 2);
-  kit.box(-4, -1, -3, 4, -1, 3, (x, y, z) => (kit.rnd(x, y, z, 5) < 0.12 ? B.MOSS : B.LAMPLIGHTER_PAVING));
+  kit.box(-4, -1, -3, 4, -1, 3, (x, y, z) => (kit.rnd(x, y, z, 5) >= 0.12 ? B.LAMPLIGHTER_PAVING : dry ? B.COARSE_DIRT : B.MOSS));
   // The back wall whole at one end, the side walls stepping down to the front.
   const broken = kit.hash(1) < 0.5 ? -4 : 4;
   const back = standing(kit, 4, broken, 3, 5, 1);
@@ -87,7 +90,7 @@ function shelter(kit, { biome }) {
   for (let i = 0; i <= 2; i++) kit.set((1 - i) * 1, 0, 2, stairs(w.planks, 's'));
   kit.chest(3 * whole, 0, 2, 'n', 1);
   lampPost(kit, -3 * whole, 0, -3, 2);
-  rubble(kit, 9, 6, 6, 200, [B.LAMPLIGHTER_BRICKS_WORN, B.COBBLE, B.LAMPLIGHTER_BRICKS_SLAB]);
+  rubble(kit, 9, 6, 6, 200, [dry ? B.LAMPLIGHTER_BRICKS : B.LAMPLIGHTER_BRICKS_WORN, B.COBBLE, B.LAMPLIGHTER_BRICKS_SLAB]);
 }
 
 // ---------- Fallen Cottage ----------
@@ -116,6 +119,7 @@ function cottage(kit, { biome }) {
     if (wall(x, z) < 3) continue;
     kit.set(x, 1, z, kit.rnd(x, 1, z, 7) < 0.4 ? B.GLASS : B.AIR);
   }
+  kit.steps(-Z, door, door, 2, 'COBBLE');
   // The hearth and its chimney, the last thing to fall.
   const hx = -cx;
   kit.box(hx, 0, 2, hx, 6 + floor(kit.hash(3) * 2), 3, (x, y, z) => (y > 5 && z === 2 ? null : B.BRICK));
@@ -156,7 +160,7 @@ const ringAt = (x, z, r) => { const d = 4 * (x * x + z * z); return d > (2 * r +
 
 // ---------- Broken Watchtower ----------
 function watchtower(kit, { biome }) {
-  const w = woodOf(biome), stone = rough(kit, biome), brick = pale(kit), R = 4;
+  const w = woodOf(biome), stone = rough(kit, biome), brick = pale(kit, DRY.has(biome) ? 0.05 : 0.4), R = 4;
   const floors = kit.hash(1) < 0.5 ? 2 : 3, STEP = 5, topFloor = floors * STEP - 1;
   // Which side of the top has fallen.
   const [, fx, fz] = SIDES[1 + 2 * floor(kit.hash(2) * 2)];
@@ -183,6 +187,7 @@ function watchtower(kit, { biome }) {
   // The doorway (north), slits on every floor, and a ladder up the south wall, which stands whole.
   kit.clear(0, 0, -R, 0, 1, -R);
   kit.set(0, 2, -R, B.LAMPLIGHTER_NICHE);
+  kit.steps(-R, 0, 0, 4, 'COBBLE');
   for (let f = 0; f < floors; f++) for (const [s, dx, dz] of SIDES) if (s !== 's' && (f || s !== 'n')) kit.set(dx * R, f * STEP + 2, dz * R, B.AIR);
   for (let y = 0; y <= topFloor; y++) { kit.set(0, y, R, y % STEP === STEP - 1 ? B.LAMPLIGHTER_BRICKS : B.STONE_BRICKS); kit.ladder(0, y, R - 1, 's'); }
   // The lookout: its cold lamp and the watch's chest, on boards that hold.
@@ -222,9 +227,10 @@ function well(kit, { biome }) {
   if (kit.hash(1) < 0.65) {
     // A hidden room off the shaft, just above the water, behind a gap in the lining.
     const F = -DEEP + 2; // its floor's first free cell
-    const brick = pale(kit, 0.3);
+    const brick = pale(kit, 0.05);
     kit.box(3, F - 1, -3, 10, F + 3, 3, (x, y, z) => (x === 3 || x === 10 || abs(z) === 3 || y === F - 1 || y === F + 3 ? brick(x, y, z) : B.AIR));
     kit.clear(2, F, 0, 3, F + 1, 0);
+    for (const z of [0, 1]) kit.set(1, F - 1, z, B[BR]); // a ledge over the water, from the ladder to the gap
     kit.box(4, F - 1, -2, 9, F - 1, 2, (x, y, z) => ((x + z) & 1 ? B.LAMPLIGHTER_PAVING : B.LAMPLIGHTER_BRICKS));
     for (const [x, z] of [[4, -2], [4, 2], [9, -2], [9, 2]]) kit.box(x, F, z, x, F + 2, z, B.LAMPLIGHTER_BRICKS);
     for (const z of [-1, 1]) kit.set(10, F + 1, z, B.LAMPLIGHTER_NICHE);
@@ -244,7 +250,7 @@ function hall(kit, { biome }) {
   kit.clear(-X, 0, -Z, X, H + 1, Z);
   kit.box(-X, -1, -Z, X, -1, Z, (x, y, z) => {
     const r = kit.rnd(x, y, z, 2);
-    return r < 0.2 ? B.MOSS : r < 0.26 ? (swamp ? B.MUD : B.DIRT) : abs(x) === X || abs(z) === Z ? brick(x, y, z) : B.LAMPLIGHTER_PAVING;
+    return abs(x) === X || abs(z) === Z ? brick(x, y, z) : r < 0.2 ? B.MOSS : r < 0.26 ? (swamp ? B.MUD : B.DIRT) : B.LAMPLIGHTER_PAVING;
   });
   // The long walls, broken down in two places; tall windows between the pillars.
   const b1 = floor(kit.hash(1) * 16) - 10, b2 = floor(kit.hash(2) * 14) - 2;
@@ -264,6 +270,7 @@ function hall(kit, { biome }) {
     else if (kit.rnd(x, 43, 0, 3) < 0.6 && kit.hash(3) < 0.6) kit.box(x, H - 2, -Z, x, H - 1, -Z, brick);
   }
   kit.box(-1, 3, Z, 1, 4, Z, B.LAMPLIGHTER_NICHE);
+  kit.steps(-Z, -2, 2, 2, 'LAMPLIGHTER_BRICKS');
   // Two rows of pillars, and the ribs of the roof between those that stand.
   const stands = (i, s) => kit.hash(20 + i * 2 + (s > 0 ? 1 : 0)) > 0.22;
   for (let i = 0; i < 5; i++) {
@@ -323,7 +330,7 @@ function hall(kit, { biome }) {
 // ---------- Frost Cairn ----------
 function cairn(kit, { biome }) {
   const R = 8, icy = biome === BIOME.GLACIER;
-  const stone = (x, y, z) => { const r = kit.rnd(x, y, z, 1); return r < 0.4 ? B.COBBLE : r < 0.6 ? B.STONE : r < 0.85 ? B.COBBLED_SLATE : B.GRANITE; };
+  const stone = (x, y, z) => { const r = kit.rnd(x, y, z, 1); return r < 0.5 ? B.COBBLE : r < 0.8 ? B.STONE : B.COBBLED_SLATE; };
   const brick = pale(kit, 0.3);
   // The mound: a low dome of field stones, snow lying on top.
   for (let x = -R; x <= R; x++) for (let z = -R; z <= R; z++) {
@@ -331,7 +338,7 @@ function cairn(kit, { biome }) {
     if (d2 > R * R + 4) continue;
     const h = floor(6.4 * (1 - d2 / (R * R + 6)) + kit.rnd(x, 40, z, 2) * 0.9);
     for (let y = min(-1, kit.groundAt(x, z)); y <= h; y++) kit.set(x, y, z, stone(x, y, z));
-    if (kit.rnd(x, 41, z, 2) < 0.72) kit.set(x, h, z, icy ? B.PACKED_ICE : B.SNOW_BLOCK);
+    if (kit.rnd(x, 41, z, 2) < 0.3 + h * 0.15) kit.set(x, h, z, icy ? B.PACKED_ICE : B.SNOW_BLOCK);
   }
   // The burial room, a step below the ground, and the low tunnel into it from the north.
   kit.box(-3, -3, -2, 3, 2, 4, brick);
@@ -339,11 +346,10 @@ function cairn(kit, { biome }) {
   kit.box(-2, -3, -1, 2, -3, 3, (x, y, z) => ((x + z) & 1 ? B.LAMPLIGHTER_PAVING : B.POLISHED_SLATE));
   for (let z = -R - 1; z <= -2; z++) {
     const down = z > -4 ? -2 : z > -5 ? -1 : 0; // two steps down inside
-    kit.box(-1, down - 1, z, 1, down + 2, z, (x, y) => (z < -R + 1 && y > down - 1 && kit.get(x, y, z) === undefined ? null : brick(x, y, z)));
-    kit.clear(0, down, z, 0, down + 1, z);
-    if (z === -4 || z === -5) { kit.clear(0, down, z, 0, 1, z); }
+    const step = z === -4 || z === -3 ? 1 : 0; // room for the head above each step
+    kit.box(-1, down - 1, z, 1, down + 2 + step, z, (x, y) => (z < -R + 1 && y > down - 1 && kit.get(x, y, z) === undefined ? null : brick(x, y, z)));
+    kit.clear(0, down, z, 0, down + 1 + step, z);
   }
-  kit.set(0, -2, -3, B.AIR);
   // The one who lies here, under slate; the lamp at the head, gifts at the foot.
   for (let z = 1; z <= 2; z++) { kit.set(0, -2, z, B.SLATE_BRICKS); kit.set(0, -1, z, B.SLATE_SLAB); }
   kit.set(0, -2, 3, B.OLD_LAMP);
@@ -363,74 +369,69 @@ function cairn(kit, { biome }) {
 
 // ---------- Lamplighter Observatory ----------
 function observatory(kit) {
-  const R = 8, brick = pale(kit, 0.3), WALL = 9;
-  kit.clear(-R, 0, -R, R, WALL + 10, R);
-  // The plinth and the round wall, with trim, niches and tall windows.
-  for (let x = -R; x <= R; x++) for (let z = -R; z <= R; z++) {
+  const R = 8, brick = pale(kit, 0.25), WALL = 8, D = 7; // the tower's radius and height, the dome's radius
+  kit.clear(-R, 0, -R, R, WALL + D + 2, R);
+  for (let x = -R - 1; x <= R + 1; x++) for (let z = -R - 1; z <= R + 1; z++) {
     const at = ringAt(x, z, R);
-    if (!at) continue;
-    if (at === 2) {
-      kit.set(x, -1, z, (abs(x) + abs(z)) % 4 === 0 ? B.LAMPLIGHTER_BRICKS : B.LAMPLIGHTER_PAVING);
-      continue;
-    }
-    kit.set(x, -1, z, B.LAMPLIGHTER_BRICKS);
-    for (let y = 0; y <= WALL; y++) kit.set(x, y, z, y === 0 || y === WALL ? B.LAMPLIGHTER_BRICKS : brick(x, y, z));
+    if (at === 2) kit.set(x, -1, z, (abs(x) + abs(z)) % 4 === 0 ? B.LAMPLIGHTER_BRICKS : B.LAMPLIGHTER_PAVING);
+    if (at === 1) for (let y = -1; y <= WALL; y++) kit.set(x, y, z, y < 1 || y === WALL ? B.LAMPLIGHTER_BRICKS : brick(x, y, z));
+    // A cornice of dark metal rounds the top of the wall, broken here and there.
+    if (!at && ringAt(x, z, R + 1) && kit.rnd(floor(x / 2), WALL, floor(z / 2), 2) > 0.12) kit.set(x, WALL, z, B.BLACKENED_METAL);
   }
-  for (const [s, dx, dz] of SIDES) {
-    for (const o of [-3, 3]) {
-      const x = dx ? dx * (R - 0) : o, z = dz ? dz * (R - 0) : o;
-      if (ringAt(x, z, R) !== 1) continue;
-      kit.set(x, 1, z, B.LAMPLIGHTER_NICHE);
-      kit.box(x, 5, z, x, 7, z, (a, y, c) => (kit.rnd(a, y, c, 3) < 0.35 ? B.GLASS_CYAN : B.AIR));
-    }
-    if (s !== 'n') kit.box(dx * R, 2, dz * R, dx * R, 3, dz * R, B.AIR);
+  // Eight buttresses, a niche in the wall between them and tall windows over the niches.
+  for (const [x, z] of [[5, 7], [7, 5]]) for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    kit.box(x * sx, -1, z * sz, x * sx, 5, z * sz, B.LAMPLIGHTER_BRICKS);
+    kit.set(x * sx, 6, z * sz, B.LAMPLIGHTER_BRICKS_SLAB);
   }
-  // The dome, open in a slit to the north and broken on one side.
-  const side = kit.hash(1) < 0.5 ? -1 : 1, D = R + 0.4;
-  for (let y = 0; y <= R; y++) for (let x = -R; x <= R; x++) for (let z = -R; z <= R; z++) {
+  for (const [s, dx, dz] of SIDES) for (const o of [-2, 0, 2]) {
+    const x = dx * R + abs(dz) * o, z = dz * R + abs(dx) * o;
+    if (s !== 's' || o) kit.box(x, 5, z, x, 6, z, (a, y, c) => (kit.rnd(a, y, c, 3) < 0.4 ? B.GLASS_CYAN : B.AIR));
+    if (s !== 's' && (o || s !== 'n')) kit.set(x, 1, z, B.LAMPLIGHTER_NICHE);
+  }
+  // The dome, set in from the wall: ribs of dark metal, a slit open to the front, one shoulder fallen.
+  const side = kit.hash(1) < 0.5 ? -1 : 1, out = (D + 0.45) * (D + 0.45), within = (D - 0.75) * (D - 0.75);
+  for (let x = -R; x <= R; x++) for (let z = -R; z <= R; z++) if (ringAt(x, z, R) === 2 && x * x + z * z > within) kit.set(x, WALL, z, B.LAMPLIGHTER_BRICKS);
+  for (let y = 0; y <= D; y++) for (let x = -D; x <= D; x++) for (let z = -D; z <= D; z++) {
     const d2 = x * x + y * y + z * z;
-    if (d2 > (D) * (D) || d2 <= (D - 1.1) * (D - 1.1)) continue;
-    if (abs(x) <= 2 && z < 2) continue;                                   // the slit
-    const gone = (x * side + y * 0.6) / R;                                 // the broken shoulder
-    if (gone > 0.75 + (kit.rnd(x, y, z, 4) - 0.5) * 0.7) continue;
-    kit.set(x, WALL + 1 + y, z, (x + 16) % 4 === 0 ? B.BLACKENED_METAL : brick(x, y, z));
+    if (d2 > out || d2 <= within || (abs(x) <= 1 && z < 3)) continue;
+    // The break: a ragged line across the shoulder, the same for cells beside each other.
+    if (x * side + y * 0.7 - z * 0.3 > 5.2 + (kit.rnd(0, y >> 1, z >> 1, 4) - 0.5) * 3) continue;
+    const rib = abs(x) === 2 && z < 3 ? true : x === 0 || z === 0 || abs(x) === abs(z);
+    kit.set(x, WALL + 1 + y, z, rib ? B.BLACKENED_METAL : brick(x, y, z));
   }
   // The door, its steps down the slope, and lamps beside it.
   kit.clear(0, 0, -R, 0, 2, -R);
   kit.set(0, 3, -R, B.LAMPLIGHTER_NICHE);
-  for (let i = 1; i <= 3; i++) for (let x = -1; x <= 1; x++) {
-    const g = kit.groundAt(x, -R - i);
-    if (g >= -1) { kit.set(x, -1, -R - i, B.LAMPLIGHTER_PAVING); kit.clear(x, 0, -R - i, x, 2, -R - i); } else kit.set(x, max(g + 1, -i), -R - i, stairs('LAMPLIGHTER_BRICKS', 's'));
-  }
-  for (const x of [-2, 2]) lampPost(kit, x, max(0, kit.groundAt(x, -R - 1) + 1), -R - 1, 1);
-  // The gallery the watchers stood on: a ring of floor under the dome, reached by a ladder.
+  kit.steps(-R, -1, 1, 3, 'LAMPLIGHTER_BRICKS');
+  for (const x of [-2, 2]) { kit.set(x, -1, -R - 1, B.LAMPLIGHTER_BRICKS); lampPost(kit, x, 0, -R - 1, 1); }
+  // The gallery the watchers stood on: a ring of boards round the lens, reached by a ladder.
   const G = 5;
   for (let x = -R; x <= R; x++) for (let z = -R; z <= R; z++) {
-    if (ringAt(x, z, R) !== 2 || x * x + z * z < 22) continue;
-    if (kit.rnd(x, G, z, 5) < 0.06 && !(z > 4)) continue;
+    if (ringAt(x, z, R) !== 2 || x * x + z * z < 26 || (kit.rnd(x, G, z, 5) < 0.07 && z < 4)) continue;
     kit.set(x, G - 1, z, B.PINE_PLANKS);
   }
-  kit.box(0, 0, R, 0, G, R, B.LAMPLIGHTER_BRICKS);
   for (let y = 0; y < G; y++) kit.ladder(0, y, R - 1, 's');
-  // The great lens on its mount, tilted at the sky, cracked across.
+  // The great lens, held between two arms and tilted at the sky, cracked across.
+  const C = 10; // its middle
   kit.box(-1, 0, -1, 1, 0, 1, B.BLACKENED_METAL);
-  kit.box(0, 1, 0, 0, 6, 0, B.BLACKENED_METAL);
-  for (let u = -4; u <= 4; u++) for (let v = -4; v <= 4; v++) {
+  kit.box(0, 1, 0, 0, C - 5, 0, B.BLACKENED_METAL);
+  kit.box(-4, C - 5, 0, 4, C - 5, 0, B.BLACKENED_METAL);
+  for (const x of [-4, 4]) kit.box(x, C - 5, 0, x, C, 0, B.BLACKENED_METAL);
+  for (let u = -3; u <= 3; u++) for (let v = -3; v <= 3; v++) {
     const d2 = u * u + v * v;
-    if (d2 > 18) continue;
-    // The disc leans back: a row higher is half a block nearer the slit's far side.
-    const y = 11 + v, z = floor(v / 2 + 0.5);
-    const rim = d2 > 10;
-    if (rim) kit.set(u, y, z, B.BLACKENED_METAL);
-    else if (kit.rnd(u, y, z, 6) > 0.18 && u + v !== 1) kit.set(u, y, z, B.GLASS_CYAN);
+    if (d2 > 13) continue;
+    // The disc leans back: its top is further from the slit than its foot.
+    const y = C + v, z = floor(v / 2 + 0.5);
+    if (d2 > 8) kit.set(u, y, z, B.BLACKENED_METAL);
+    else if (u - v !== 1 || abs(u) > 1) kit.set(u, y, z, B.GLASS_CYAN);
   }
   // The keeper's desk and stores.
   kit.box(4, 0, 3, 5, 0, 3, B.PINE_PLANKS_SLAB_TOP);
-  kit.set(5, 0, 2, stairs('PINE_PLANKS', 'e'));
+  kit.set(5, 0, 2, stairs('PINE_PLANKS', 'n'));
   kit.set(-5, 0, 3, B.CRAFTING_TABLE);
   kit.set(-5, 0, 2, B.OLD_LAMP);
-  kit.chest(4, G, 5, 'n', 3);
-  kit.chest(-4, G, 5, 'n', 2);
+  kit.chest(3, G, 5, 'n', 3);
+  kit.chest(-3, G, 5, 'n', 2);
   kit.set(6, G, 2, B.OLD_LAMP);
   rubble(kit, 16, 10, 10, 600, [B.LAMPLIGHTER_BRICKS_WORN, B.LAMPLIGHTER_BRICKS, B.LAMPLIGHTER_BRICKS_SLAB]);
 }

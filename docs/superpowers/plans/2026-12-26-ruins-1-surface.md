@@ -35,16 +35,16 @@ from the server's seed) gets the same ruins as the server.
 
 ## Tasks
 
-- [ ] 1. Ground: `Ground.at` equals `generateColumn(...).surf` with caves off, over several seeds and
+- [x] 1. Ground: `Ground.at` equals `generateColumn(...).surf` with caves off, over several seeds and
       world types.
-- [ ] 2. Lamplighter blocks: bricks (slab, stairs), worn bricks, carved niche, paving, dark metal, old lamp.
-- [ ] 3. Kit and plan: turns, clears, determinism, no two ruins overlap, spacing measured.
-- [ ] 4. World: a ruin is the same in three chunk orders; edits survive; trees stay out; walls stand on ground.
-- [ ] 5. Loot: a chest fills once on first opening, drops its loot if broken unopened, never refills
+- [x] 2. Lamplighter blocks: bricks (slab, stairs), worn bricks, carved niche, paving, dark metal, old lamp.
+- [x] 3. Kit and plan: turns, clears, determinism, no two ruins overlap, spacing measured.
+- [x] 4. World: a ruin is the same in three chunk orders; edits survive; trees stay out; walls stand on ground.
+- [x] 5. Loot: a chest fills once on first opening, drops its loot if broken unopened, never refills
       after a save and load.
-- [ ] 6. Existing worlds: the guard is derived once, saved in both formats and sent to players.
-- [ ] 7. The seven builders, each checked for a reachable chest, and looked at in the game.
-- [ ] 8. End to end: alone and with two players on a server. Review. Docs.
+- [x] 6. Existing worlds: the guard is derived once, saved in both formats and sent to players.
+- [x] 7. The seven builders, each checked for a reachable chest, and looked at in the game.
+- [x] 8. End to end: alone and with two players on a server. Review. Docs.
 
 ## Review focus
 

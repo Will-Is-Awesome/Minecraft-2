@@ -64,6 +64,35 @@ export class Kit {
     this.chests.push({ x: tx, y, z: tz, level });
   }
 
+  /**
+   * Steps from a door at the front (z: the wall it is in) down to the ground, columns x0..x1, at most
+   * n of them; ground above the floor is cut away in front of the door instead.
+   */
+  steps(z, x0, x1, n, key) {
+    for (let x = x0; x <= x1; x++) for (let i = 1; i <= n; i++) {
+      const g = this.groundAt(x, z - i);
+      if (g >= 0) { this.clear(x, 0, z - i, x, Math.max(2, g), z - i); continue; }
+      if (g >= -i) break;
+      this.set(x, -i, z - i, B[`${key}_STAIRS_S`]);
+    }
+  }
+
+  /** Takes away every block that hangs in the air: joined, side to side, to nothing at the ground. */
+  prune() {
+    const solid = (k) => { const c = this.cells.get(k); return c && c[3] !== B.AIR; };
+    const held = new Set(), queue = [];
+    const groundAt = (tx, tz) => { const [x, z] = Kit.turnXZ(tx, tz, (4 - this.turn) & 3); return this.groundAt(x, z); };
+    for (const [k, [x, y, z, id]] of this.cells) if (id !== B.AIR && (y <= 0 || y <= groundAt(x, z) + 1)) { held.add(k); queue.push([x, y, z]); }
+    while (queue.length) {
+      const [x, y, z] = queue.pop();
+      for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+        const k = (x + dx) + ',' + (y + dy) + ',' + (z + dz);
+        if (!held.has(k) && solid(k)) { held.add(k); queue.push([x + dx, y + dy, z + dz]); }
+      }
+    }
+    for (const [k, c] of this.cells) if (c[3] !== B.AIR && !held.has(k)) c[3] = B.AIR;
+  }
+
   /** A ladder in a cell, hung on the wall on side `f` of it. */
   ladder(x, y, z, f) { this.set(x, y, z, BLOCKS[B.LADDER].facings[f]); }
 }

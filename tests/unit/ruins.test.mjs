@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { World, LIT } from '../../src/world.js';
-import { B, BLOCKS, SOLID } from '../../src/blocks.js';
+import { B, BLOCKS, SOLID, isWater } from '../../src/blocks.js';
 import { Terrain } from '../../src/terrain.js';
 import { normalizeGen } from '../../src/gensettings.js';
 import { SURFACE_BIOME_KEYS, BIOME } from '../../src/biomes.js';
@@ -10,6 +10,8 @@ import { Ground } from '../../src/ruins/ground.js';
 import { RuinPlan, RUINS, GUARD_CHUNKS } from '../../src/ruins/plan.js';
 import { Kit, turnBlock } from '../../src/ruins/kit.js';
 import { LOOT, rollLoot } from '../../src/ruins/loot.js';
+import { Engine } from '../../src/engine/engine.js';
+import { split, join } from '../../src/save/format3.js';
 import { ruinsOf } from '../../src/ruins/guard.js';
 
 const gen = (g = {}) => normalizeGen(g, SURFACE_BIOME_KEYS);
@@ -73,6 +75,41 @@ test('every Lamplighter block is found in ruins', () => {
   const seen = new Set();
   for (const p of HOME.values()) for (const cells of plan7.build(p).chunks.values()) for (let i = 3; i < cells.length; i += 4) seen.add(cells[i]);
   for (const k of ['LAMPLIGHTER_BRICKS', 'LAMPLIGHTER_BRICKS_WORN', 'LAMPLIGHTER_NICHE', 'LAMPLIGHTER_PAVING', 'BLACKENED_METAL', 'OLD_LAMP']) assert.ok(seen.has(B[k]), k);
+});
+
+// Can a player on foot get from outside a ruin to beside each of its chests, without breaking a block?
+function unreachedChests(plan, p) {
+  const b = plan.build(p), at = new Map();
+  for (const cells of b.chunks.values()) for (let i = 0; i < cells.length; i += 4) at.set(`${cells[i]},${cells[i + 1]},${cells[i + 2]}`, cells[i + 3]);
+  const block = (x, y, z) => at.get(`${x},${y},${z}`) ?? (y <= plan.ground.at(x, z) ? B.STONE : B.AIR);
+  const ladder = (x, y, z) => block(x, y, z) >= 0 && (BLOCKS[block(x, y, z)].climb === true || isWater(block(x, y, z))); // climbed or swum up
+  // Doors and trapdoors open; plants are walked through.
+  const free = (x, y, z) => { const id = block(x, y, z); return !SOLID[id] || Boolean(BLOCKS[id].state) || ladder(x, y, z); };
+  const stands = (x, y, z) => free(x, y, z) && free(x, y + 1, z);
+  const seen = new Set(), queue = [];
+  const go = (x, y, z) => { const k = `${x},${y},${z}`; if (!seen.has(k) && stands(x, y, z)) { seen.add(k); queue.push([x, y, z]); } };
+  for (let x = p.x0 - 2; x <= p.x1 + 2; x++) for (const z of [p.z0 - 2, p.z1 + 2]) go(x, plan.ground.at(x, z) + 1, z);
+  for (let z = p.z0 - 2; z <= p.z1 + 2; z++) for (const x of [p.x0 - 2, p.x1 + 2]) go(x, plan.ground.at(x, z) + 1, z);
+  while (queue.length) {
+    const [x, y, z] = queue.pop();
+    if (ladder(x, y, z)) go(x, y + 1, z);
+    if (free(x, y - 1, z)) { go(x, y - 1, z); if (!ladder(x, y, z) && !ladder(x, y - 1, z)) continue; } // falling
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, nz = z + dz;
+      if (nx < p.x0 - 2 || nx > p.x1 + 2 || nz < p.z0 - 2 || nz > p.z1 + 2) continue;
+      if (stands(nx, y, nz)) go(nx, y, nz);
+      else if (free(x, y + 2, z)) go(nx, y + 1, nz);
+    }
+  }
+  return chestsOf(plan, p).filter(([x, y, z]) => ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => seen.has(`${x + dx},${y},${z + dz}`)));
+}
+
+test('every chest can be walked to', () => {
+  const lost = [];
+  RUINS.forEach((r, k) => {
+    for (const p of plan7.inBox(k, -2500, -2500, 2500, 2500)) for (const c of unreachedChests(plan7, p)) lost.push(`${r.key} ${p.x},${p.y},${p.z} turn ${p.turn}: ${c}`);
+  });
+  assert.deepEqual(lost, []);
 });
 
 test('ruins never overlap', () => {
@@ -171,6 +208,33 @@ test('a world from before 2.7 keeps ruins away from what was changed', () => {
     const near = Math.max((q.x0 >> 4) - (cx + 2), (cx + 2) - (q.x1 >> 4), (q.z0 >> 4) - cz, cz - (q.z1 >> 4));
     assert.ok(near > GUARD_CHUNKS, `${q.kind.key} ${near} chunks from a build`);
   }
+});
+
+test('a save carries what it says about ruins, in one piece and in parts', () => {
+  const fresh = new Engine({ seed: 7 });
+  assert.deepEqual(fresh.serialize().ruins, { v: 1 });
+  const { ruins: _, ...save } = fresh.serialize(); // as 2.6 wrote it
+  save.mods = { '40,40': [[70000, B.STONE]] };
+  const old = new Engine({ seed: 7, save }), info = old.serialize().ruins;
+  assert.equal(info.old, true);
+  assert.deepEqual(info.guard.slice(0, 2), [40, 40]);
+  assert.deepEqual(join(split(old.serialize())).ruins, info);
+  assert.deepEqual(old.serializeParts().world.ruins, info);
+  assert.deepEqual(new Engine({ seed: 7, save: old.serialize() }).world.ruinInfo, info);
+});
+
+test('a new world never starts a player in a ruin', () => {
+  // Some of these seeds would start in one (the last check says so).
+  let moved = 0;
+  for (let seed = 1; seed <= 400; seed++) {
+    const world = { terrain: new Terrain(seed, gen()), sea: gen().sea };
+    world.ruins = new RuinPlan(seed, gen(), world.terrain);
+    if (!world.ruins.at(...world.terrain.findSpawn())) continue;
+    moved++;
+    const [x, z] = Engine.prototype.findSpawn.call({ world });
+    assert.equal(world.ruins.at(Math.floor(x), Math.floor(z)), null, `seed ${seed}`);
+  }
+  assert.ok(moved > 0);
 });
 
 test('no ruins in flat worlds or with structures off', () => {
