@@ -1,5 +1,5 @@
 // The world in parts (format 3): what a world folder holds (see src/server/folder.js).
-//   world:   { format: 3, seed, gen, spawn, mode, difficulty, time, weather, tiles, growth, ids,
+//   world:   { format: 3, seed, gen, spawn, mode, difficulty, time, weather, tiles, growth, ruins, ids,
 //            modData } (gen: the generation settings, so a server can open the folder alone; a
 //            converted 2.5 file has none until the game saves it; ids: the mods' block and item ids,
 //            modData: what mods keep, by mod id)
@@ -39,7 +39,7 @@ export function split(save) {
   const parts = {
     world: {
       format: FORMAT3, seed: save.seed, spawn: save.spawn, mode: save.mode, difficulty: save.difficulty,
-      time: save.time, weather: save.weather, tiles: save.tiles, growth: save.growth, ids: save.ids, modData: save.modData,
+      time: save.time, weather: save.weather, tiles: save.tiles, growth: save.growth, ruins: save.ruins, ids: save.ids, modData: save.modData,
     },
     players: { [HOST]: playerOf(save) },
     regions: toRegions(save.mods || {}),
@@ -59,7 +59,7 @@ export function join(parts, playerId = HOST) {
     ...(p.cursor ? { cursor: p.cursor } : {}),
     armor: p.armor,
     ...(p.spill ? { spill: p.spill } : {}),
-    player: p.player, mods, tiles: w.tiles, growth: w.growth, achievements: p.achievements, ids: w.ids, modData: w.modData,
+    player: p.player, mods, tiles: w.tiles, growth: w.growth, ruins: w.ruins, achievements: p.achievements, ids: w.ids, modData: w.modData,
   };
   for (const k of Object.keys(save)) if (save[k] === undefined) delete save[k];
   return save;

@@ -8,7 +8,7 @@
 //   bye     {}
 //   mod     { mod, name, data }         a mod's message (api.net), data JSON of at most 4096 characters
 // server -> client
-//   welcome { server, you, name, seed, gen, spawn, time, weather, difficulty, players, viewDistance, pvp,
+//   welcome { server, you, name, seed, gen, ruins, spawn, time, weather, difficulty, players, viewDistance, pvp,
 //             ids, mods }                ids: the world's mod id table; mods: the server's mods
 //   refuse  { reason, code? }           plain words, shown to the player; code 'version' or 'mods' when that differs
 //   edits   { cx, cz, list }            a chunk's edits, once when the client comes near it

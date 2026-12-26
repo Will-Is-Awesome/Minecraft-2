@@ -18,6 +18,7 @@ import * as screens from './screens.js';
 import * as achievements from './achievements.js';
 import { raycast } from '../physics.js';
 import { FORMAT3, HOST, regionOf } from '../save/format3.js';
+import { ruinsOf } from '../ruins/guard.js';
 
 export const LOCAL = 'local';
 export const FORMAT = 2;
@@ -47,7 +48,7 @@ export class Engine {
     this.save = save;
     this.newMode = mode || save?.mode || entry?.mode || 'survival';
     this.sink = sink;
-    this.world = new World(seed, save?.mods, genSettings, save?.tiles); // save.tiles: furnace and chest contents
+    this.world = new World(seed, save?.mods, genSettings, save?.tiles, ruinsOf(save)); // save.tiles: furnace and chest contents
     this.world.loadGrowth(save?.growth); // saplings' growth stages
     if (pool) this.world.attachPool(pool);
     this.difficulty = DIFFICULTIES[save?.difficulty] ? save.difficulty : DIFFICULTIES[entry?.difficulty] ? entry.difficulty : 'normal';
@@ -471,7 +472,7 @@ export class Engine {
     const world = {
       format: FORMAT3, seed: this.seed, gen: this.world.settings, spawn: this.spawn, mode: this.players.get(LOCAL)?.mode ?? this.newMode,
       difficulty: this.difficulty, time: this.time, weather: this.weather.serialize(),
-      tiles: this.world.data.serialize(), growth: this.world.serializeGrowth(),
+      tiles: this.world.data.serialize(), growth: this.world.serializeGrowth(), ruins: this.world.ruinInfo,
       ids: this.ids, modData: this.modData,
     };
     const players = {};
@@ -515,6 +516,7 @@ export class Engine {
       mods: this.world.serializeMods(),
       tiles: this.world.data.serialize(),
       growth: this.world.serializeGrowth(),
+      ruins: this.world.ruinInfo,
       achievements: mine.achievements,
       ids: this.ids, modData: this.modData,
     };

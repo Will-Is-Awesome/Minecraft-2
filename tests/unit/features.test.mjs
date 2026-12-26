@@ -181,8 +181,11 @@ function spiral(cx, cz, r) {
   return o;
 }
 // Populates the 5 x 5 chunks around (cx, cz) in the given order; `reload` chunks are then dropped and loaded again.
+// The small towers and wells stand only in worlds from before 2.7 (see src/ruins/guard.js).
+const OLD = { v: 1, old: true };
+
 function populateIn(order, reload = [], gen) {
-  const w = new World(SEED, {}, gen);
+  const w = new World(SEED, {}, gen, undefined, OLD);
   for (const [x, z] of order) w.ensure(x, z, POPULATED);
   for (const [x, z] of reload) w.chunks.delete(ckey(x, z));
   for (const [x, z] of reload) w.ensure(x, z, POPULATED);
@@ -224,7 +227,7 @@ const PLANT_PINS = {
   BARREL_CACTUS: [-30, -18], VINE_TUFT: [-54, 42], MUSHROOM_RED: [-42, 24], CORAL_VIOLET: [-36, 24],
 };
 test('the nine plants of task 3 grow in generated terrain, and Hanging Vines always hang', { timeout: 120000 }, () => {
-  const w = new World(SEED, {}, { type: 'standard' });
+  const w = new World(SEED, {}, { type: 'standard' }, undefined, OLD);
   let cave = 0, under = 0, russetCave = 0;
   for (const [key, [cx, cz]] of Object.entries(PLANT_PINS)) {
     const c = w.ensure(cx, cz, POPULATED);
@@ -275,7 +278,7 @@ test('decoration stays between y 1 and WH - 2, and trees that would not fit are 
 });
 
 function countIn(gen, list, ids) {
-  const w = new World(SEED, {}, gen);
+  const w = new World(SEED, {}, gen, undefined, OLD);
   for (const [x, z] of list) w.ensure(x, z, POPULATED);
   const n = new Map(ids.map((id) => [id, 0]));
   for (const [x, z] of list) {
@@ -293,8 +296,14 @@ test('a 16 x 16 chunk area with forest has three kinds of log; treeDensity 0 has
   const on = countIn({ type: 'standard' }, list, LOGS).n;
   const kinds = LOGS.filter((id) => on.get(id) > 0);
   assert.ok(kinds.length >= 3, `log kinds: ${kinds.map((id) => BLOCKS[id].name).join(', ')}`);
-  const off = countIn({ type: 'custom', treeDensity: 0 }, list, LOGS).n;
+  const off = countIn({ type: 'custom', treeDensity: 0, structures: false }, list, LOGS).n;
   assert.deepEqual(LOGS.filter((id) => off.get(id) > 0), []);
+});
+
+test('a world made in 2.7 has no small tower where an older one has', { timeout: 120000 }, () => {
+  const w = new World(SEED, {}, { type: 'standard' });
+  w.ensure(...TOWER_PIN, POPULATED);
+  assert.ok(!w.anchorsOf(w.getChunk(...TOWER_PIN)).some((a) => a.name === 'tower' || a.name === 'well'));
 });
 
 test('structures: false removes the tower', { timeout: 120000 }, () => {
@@ -319,7 +328,7 @@ test('a mod gen hook runs after decoration and sees the trees', () => {
   };
   GEN_HOOKS.push(hook);
   try {
-    const w = new World(SEED, {}, { type: 'standard' });
+    const w = new World(SEED, {}, { type: 'standard' }, undefined, OLD);
     w.ensure(FOREST[0], FOREST[1], POPULATED);
   } finally { GEN_HOOKS.splice(GEN_HOOKS.indexOf(hook), 1); }
   assert.ok(seen > 10, `hook saw ${seen} log blocks`);
@@ -328,7 +337,7 @@ test('a mod gen hook runs after decoration and sees the trees', () => {
 // ---------- structures: foundations, claims, player edits ----------
 
 test('a structure replaces any generated block in its claim and its walls reach down to solid ground', () => {
-  const w = new World(SEED, {}, { type: 'standard' });
+  const w = new World(SEED, {}, { type: 'standard' }, undefined, OLD);
   for (const [x, z] of AREA_KEYS(FOREST[0], FOREST[1], 1)) w.generate(x, z);
   const c = w.getChunk(FOREST[0], FOREST[1]);
   const ci = 8 * CS + 8, top = c.surf[ci];
@@ -359,7 +368,7 @@ test('a structure replaces any generated block in its claim and its walls reach 
 });
 
 test('the tower at the pin stands on solid ground in every wall column', { timeout: 120000 }, () => {
-  const w = new World(SEED, {}, { type: 'standard' });
+  const w = new World(SEED, {}, { type: 'standard' }, undefined, OLD);
   for (const [x, z] of AREA_KEYS(TOWER_PIN[0], TOWER_PIN[1], 1)) w.ensure(x, z, POPULATED);
   const c = w.getChunk(...TOWER_PIN);
   const a = w.anchorsOf(c).find((e) => e.name === 'tower');
@@ -400,7 +409,7 @@ test('player edits survive decoration when chunks are unloaded and loaded again 
     for (const i of leaves) assert.equal(c.blocks.get(i), B.AIR, `${when}: leaf cell ${i} came back`);
     for (const i of logs) assert.equal(c.blocks.get(i), B.GLASS, `${when}: log cell ${i} lost the edit`);
   };
-  const w = new World(SEED, { [cx + ',' + cz]: edits }, { type: 'standard' });
+  const w = new World(SEED, { [cx + ',' + cz]: edits }, { type: 'standard' }, undefined, OLD);
   for (const [x, z] of area) w.ensure(x, z, POPULATED);
   check(w, 'first load');
   for (const [x, z] of area) w.chunks.delete(ckey(x, z));
@@ -415,7 +424,7 @@ const WILD_PINS = {
   WILD_WHEAT: [-6, -6], WILD_FLAX: [-6, -6], WILD_POTATO: [-12, -12], WILD_CARROT: [0, -12], WILD_TOMATO: [-12, -6], PUMPKIN: [24, 24],
 };
 test('every wild crop and the Pumpkin grow in generated terrain, on grass (or snow for potatoes)', { timeout: 120000 }, () => {
-  const w = new World(SEED, {}, { type: 'standard' });
+  const w = new World(SEED, {}, { type: 'standard' }, undefined, OLD);
   for (const [key, [cx, cz]] of Object.entries(WILD_PINS)) {
     const c = w.ensure(cx, cz, POPULATED);
     let n = 0;
@@ -436,7 +445,7 @@ const FOREST_LOGS = [53646, 53871, 53902, 53992, 54127, 54158, 54248, 54335, 543
   55373, 55401, 55432, 55536, 55541, 55564, 55607, 55629, 55657, 55688, 55792, 55797, 55820, 55863, 55908, 55913, 56048, 56076,
   56119, 56164, 56169, 56332, 56336, 56375, 56420, 56592, 56631, 56676, 56848, 56887, 56932, 57104, 57360, 57616];
 test('the trees of a Forest chunk are where they were before the wild crops', { timeout: 120000 }, () => {
-  const w = new World(SEED, {}, { type: 'standard' });
+  const w = new World(SEED, {}, { type: 'standard' }, undefined, OLD);
   const c = w.ensure(FOREST[0], FOREST[1], POPULATED);
   assert.equal(c.biome[0], BIOME.FOREST);
   const logs = [];

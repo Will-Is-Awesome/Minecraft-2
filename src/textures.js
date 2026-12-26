@@ -2553,6 +2553,50 @@ export function buildAtlas() {
     for (let x = 12; x < 20; x++) set(x, 23 + (x === 12 || x === 19 ? -1 : 0), [116, 62, 58]);
   });
 
+  // ---------- the Lamplighters (2.7) ----------
+  // Pale trimmed bricks, their worn form, a carved lamp niche, paving, blackened metal and a cold lamp.
+  const PALE = [[132, 120, 100], [160, 147, 124], [184, 171, 147], [204, 192, 168], [222, 212, 190]];
+  const DARK = [[24, 25, 29], [38, 39, 44], [54, 55, 61], [74, 75, 81], [98, 98, 103]];
+  const paleBricks = (s) => {
+    bricks(s, PALE, { h: 8, w: 16, mortar: [[104, 94, 78], [120, 109, 91], [134, 122, 102]] });
+    // A lighter trim line along the top of every second course.
+    each((x, y) => { if (y % 16 === 0) tint(x, y, [236, 228, 208], 0.45); });
+  };
+  tile(T.LAMPLIGHTER_BRICKS, paleBricks);
+  tile(T.LAMPLIGHTER_BRICKS_WORN, (s) => {
+    paleBricks(s);
+    each((x, y, px, py) => {
+      const m = fbm(px, py, 3, 3, s + 9);
+      if (m > 0.6) set(x, y, grain(ramp(NP.moss, (m - 0.6) * 2 + rnd() * 0.35), 5));   // moss
+      else if (m < 0.36) scale(x, y, 0.8);                                                  // damp
+    });
+    for (let k = 0; k < 6; k++) walk(ri(N), ri(N), 7 + ri(9), rnd() < 0.5 ? 0.7 : -0.7, 0.8, (x, y) => { scale(x, y, 0.55); scale(x + 1, y, 1.08); });
+  });
+  tile(T.LAMPLIGHTER_NICHE, (s) => {
+    polished(s, PALE);
+    each((x, y, px, py) => {
+      const arch = py < 14 ? Math.hypot(px - 16, py - 14) : Math.abs(px - 16);
+      if (py > 26 || arch > 9) return;
+      if (arch > 7.4 || py > 24.6) { set(x, y, grain(ramp(PALE, 0.95), 4)); return; }       // the rim
+      set(x, y, grain(ramp(PALE, 0.02 + (py - 5) * 0.012), 4));                               // the dark hollow
+    });
+    for (let y = 15; y < 24; y++) for (let x = 13; x < 19; x++) {                              // a small dead lamp
+      const rim = y === 15 || y === 23 || x === 13 || x === 18;
+      set(x, y, grain(ramp(DARK, rim ? 0.7 : 0.25), 4));
+    }
+  });
+  tile(T.LAMPLIGHTER_PAVING, (s) => {
+    cobbled(s, PALE.map((c) => mul3(c, 0.86)), 7);
+    each((x, y, px, py) => { if (fbm(px, py, 4, 2, s + 4) > 0.66) tint(x, y, [96, 88, 66], 0.35); });
+  });
+  tile(T.BLACKENED_METAL, (s) => {
+    polished(s, DARK, { inset: 5 });
+    for (const [x, y] of [[3, 3], [28, 3], [3, 28], [28, 28]]) { set(x, y, [128, 126, 124]); scale(x, y + 1, 0.6); }   // rivets
+    for (let k = 0; k < 14; k++) tint(ri(N), ri(N), [112, 66, 40], 0.35);                                              // rust
+  });
+  tile(T.OLD_LAMP, () => lanternSide(DARK, [[30, 34, 42], [44, 50, 60], [58, 66, 78], [76, 86, 98], [98, 110, 122]]));
+  tile(T.OLD_LAMP_TOP, () => lanternTop(DARK));
+
   // Tiles supplied by mods: 32x32 RGBA pixel arrays keyed by tile index.
   for (const [i, px] of EXTRA_TILES) {
     const tx = tileX(i), ty = tileY(i);

@@ -407,13 +407,14 @@ const MARGIN = { tower: 3, well: 1, boulder: 2, fallen_log: 0 };
 
 /**
  * The structure anchored at a column, if any (before its footprint is checked).
- * r: the column's structure hash in 0..1; lx, lz: the column in its chunk.
+ * r: the column's structure hash in 0..1; lx, lz: the column in its chunk. old: a world from before
+ * 2.7, which keeps its small towers and wells (since 2.7 those are ruins: see ruins/surface.js).
  */
-export function structureAt(r, biome, lx, lz, treeDensity) {
+export function structureAt(r, biome, lx, lz, treeDensity, old = true) {
   let name = null;
-  if (r < P_TOWER) { if (!OCEANS.has(biome)) name = 'tower'; } else {
+  if (r < P_TOWER) { if (old && !OCEANS.has(biome)) name = 'tower'; } else {
     r -= P_TOWER;
-    if (r < P_WELL) { if (DRY.has(biome)) name = 'well'; } else {
+    if (r < P_WELL) { if (old && DRY.has(biome)) name = 'well'; } else {
       r -= P_WELL;
       if (r < P_LOG * treeDensity) { if (FORESTS.has(biome)) name = 'fallen_log'; } else {
         r -= P_LOG * treeDensity;

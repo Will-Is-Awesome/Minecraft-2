@@ -578,7 +578,9 @@ test('every survival thing is still obtainable', () => {
   // Blocks the generator places (ores too) and what mobs drop, closed over crafting and smelting.
   const natural = [B.GRASS, B.DIRT, B.STONE, B.SAND, B.LOG, B.LEAVES, B.GRAVEL, B.COAL_ORE, B.ORE, B.BIRCH_LOG, B.BIRCH_LEAVES,
     B.PINE_LOG, B.PINE_LEAVES, B.RED_SAND, B.CLAY_ORANGE, B.CLAY_CREAM, B.CLAY_BROWN, B.ICE, B.SNOW, B.SNOW_BLOCK, B.TALL_GRASS,
-    B.FLOWER_RED, B.FLOWER_YELLOW, B.DEAD_BUSH, B.CACTUS, ...NATURAL_BLOCKS, ...decoratedBlocks()];
+    B.FLOWER_RED, B.FLOWER_YELLOW, B.DEAD_BUSH, B.CACTUS, ...NATURAL_BLOCKS, ...decoratedBlocks(),
+    // Ruins are built of these (tests/unit/ruins.test.mjs checks that they are).
+    B.LAMPLIGHTER_BRICKS, B.LAMPLIGHTER_BRICKS_WORN, B.LAMPLIGHTER_NICHE, B.LAMPLIGHTER_PAVING, B.BLACKENED_METAL, B.OLD_LAMP];
   for (const o of ORES) for (const k of [o.block, o.deep]) if (k) natural.push(B[k]);
   const have = new Set(MOB_DROPS);
   for (const id of natural) for (const rnd of [() => 0, () => 0.999]) for (const [d] of blockDrops(id, rnd)) have.add(d);

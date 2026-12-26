@@ -271,7 +271,7 @@ export class Host {
     this.sessions.set(who.id, session);
     const e = this.engine;
     session.conn.send({
-      m: 'welcome', server: this.info.name, you: who.id, name: rec.name, seed: e.seed, gen: e.world.settings, spawn: e.spawn,
+      m: 'welcome', server: this.info.name, you: who.id, name: rec.name, seed: e.seed, gen: e.world.settings, ruins: e.world.ruinInfo, spawn: e.spawn,
       time: e.time, weather: e.weather.serialize(), difficulty: e.difficulty, players: this.online(),
       viewDistance: this.viewDistance, pvp: e.rules.pvp, pos: [...ps.body.pos], yaw: ps.body.yaw, pitch: ps.body.pitch,
       ids: e.ids, mods: this.info.mods,

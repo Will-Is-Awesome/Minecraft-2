@@ -659,6 +659,20 @@ for (const w of WOODS) addTrapdoor(`${w.key}_TRAPDOOR`, `${w.name} Trapdoor`, DO
   }));
 }
 
+// 13. What the Lamplighters built with (2.7), found in ruins only: pale bricks (whole and worn), a
+// carved block with a lamp niche, paving, blackened metal, and their lamps, long gone cold.
+{
+  const pale = { hardness: 2, tool: 'pickaxe', tier: 1, sound: 'stone', category: 'stone' };
+  addBlock('LAMPLIGHTER_BRICKS', tiledDef('LAMPLIGHTER_BRICKS', 'Lamplighter Bricks', pale));
+  slabsAndStairs('LAMPLIGHTER_BRICKS');
+  addBlock('LAMPLIGHTER_BRICKS_WORN', tiledDef('LAMPLIGHTER_BRICKS_WORN', 'Worn Lamplighter Bricks', pale));
+  addBlock('LAMPLIGHTER_NICHE', def('Lamplighter Niche', T.LAMPLIGHTER_BRICKS, newTile('LAMPLIGHTER_NICHE'), T.LAMPLIGHTER_BRICKS, pale));
+  addBlock('LAMPLIGHTER_PAVING', tiledDef('LAMPLIGHTER_PAVING', 'Lamplighter Paving', pale));
+  addSlab('LAMPLIGHTER_PAVING');
+  addBlock('BLACKENED_METAL', tiledDef('BLACKENED_METAL', 'Blackened Metal', { hardness: 4, tool: 'pickaxe', tier: 2, sound: 'stone', category: 'stone' }));
+  lantern('OLD_LAMP', 'Old Lamp', 0);
+}
+
 refreshBlockTables();
 
 // Template for new cube blocks (used by mods).

@@ -17,6 +17,8 @@ import { Terrain } from './terrain.js';
 import { normalizeGen } from './gensettings.js';
 import { FEATURES, STRUCTURES, SAPLING_TREES, structureAt, pickFeature, decorRank } from './features.js';
 import { BlockData } from './blockdata.js';
+import { RuinPlan } from './ruins/plan.js';
+import { rollLoot } from './ruins/loot.js';
 
 export { CS, WH, SEA, idx, GENERATED, POPULATED, LIT, BIOME, BIOME_NAMES };
 
@@ -38,6 +40,7 @@ const COMPACT_EVERY = 10000; // ms between compactions of one edited chunk
 // A structure claims the cells of its columns from FOUNDATION below its anchor's top to
 // CLAIM_UP above it: only the structure writes there (see structuresOf).
 const FOUNDATION = 8, CLAIM_UP = 14;
+const RUIN_UP = 6; // a ruin claims this far above the highest cell of each of its columns
 // What a structure's foundation stops on: solid ground, not plants, leaves, logs or water.
 const NEIGHBORS6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const isGround = (id) => SOLID[id] === 1 && !REPLACEABLE[id] && !BLOCKS[id].cutout && !isWater(id);
@@ -91,12 +94,15 @@ export class Chunk {
 export class World {
   // settings: the world's generation settings (normalised here; see gensettings.js).
   // tiles: furnace and chest contents as saved (see blockdata.js); older saves have none.
-  constructor(seed, mods = {}, settings, tiles) {
+  // ruins: what the save says about its ruins (see ruins/guard.js).
+  constructor(seed, mods = {}, settings, tiles, ruins = { v: 1 }) {
     this.seed = seed >>> 0;
     this.settings = normalizeGen(settings, SURFACE_BIOME_KEYS);
     this.sea = this.settings.sea;
     this.terrain = new Terrain(this.seed, this.settings);
     this.noise = new Noise(this.seed); // for the sky (clouds)
+    this.ruinInfo = ruins;
+    this.ruins = new RuinPlan(this.seed, this.settings, this.terrain, ruins);
     this.chunks = new Map();
     this.mods = new Map(); // "cx,cz" -> Map(localIndex -> blockId)
     for (const k in mods) this.mods.set(k, new Map(mods[k]));
@@ -242,6 +248,8 @@ export class World {
     const i = idx(lx, y, lz);
     const old = c.blocks.get(i);
     if (old === id) return false;
+    // A ruin's chest broken before anyone looked inside still held its loot.
+    if (BLOCKS[old].data === 'chest' && BLOCKS[id].data !== 'chest') this.dataAt(x, y, z);
     c.blocks.set(i, id);
     if (this.saplingStages.size && BLOCKS[old].onRandomTick) this.saplingStages.delete(x + ',' + y + ',' + z);
     const mk = c.cx + ',' + c.cz;
@@ -277,6 +285,7 @@ export class World {
   // The contents of the furnace or chest at a position, made empty on first use; undefined for
   // other blocks and unloaded chunks. The cell is recorded as an edit (a furnace or chest placed
   // by generation is not one yet), so generation never writes over it and the save keeps it.
+  // A ruin's chest gets its loot here, the first time it is touched; as an edit it never refills.
   dataAt(x, y, z) {
     if (y < 0 || y >= WH) return undefined;
     const c = this.chunks.get(ckey(x >> 4, z >> 4));
@@ -285,8 +294,11 @@ export class World {
     const id = c.blocks.get(i);
     const type = BLOCKS[id].data;
     if (!type) return undefined;
+    const level = type === 'chest' && !this.mods.get(c.cx + ',' + c.cz)?.has(i) ? this.ruins.chestAt(x, y, z) : 0;
     this.recordEdit(c, i, id);
-    return this.data.ensure(x, y, z, type);
+    const d = this.data.ensure(x, y, z, type);
+    if (level) { let n = 0; d.slots = rollLoot(level, () => hash3(x, y * 512 + n++, z, this.seed + 8111)); }
+    return d;
   }
 
   // The entry that can hold a mod's memory for the block at a position (mod API 1.4): its furnace or
@@ -440,10 +452,15 @@ export class World {
     const x0 = c.cx * CS, z0 = c.cz * CS;
     const list = [], taken = new Uint8Array(CS * CS);
     const lo = new Int16Array(CS * CS).fill(WH), hi = new Int16Array(CS * CS).fill(-1);
+    // Ruins first: nothing else is anchored in their columns or writes near them.
+    const ruins = this.ruins.touching(c.cx, c.cz);
+    for (const p of ruins) for (const [ci, [y0, y1]] of this.ruins.build(p).columns.get(c.key) ?? []) {
+      taken[ci] = 1; lo[ci] = Math.min(lo[ci], y0 - p.kind.deep); hi[ci] = Math.max(hi[ci], y1 + RUIN_UP);
+    }
     if (s.structures) {
       for (let ci = 0; ci < CS * CS; ci++) {
         const wx = x0 + (ci & 15), wz = z0 + (ci >> 4);
-        const name = structureAt(hash3(wx, 3, wz, seed + 211), c.biome[ci], ci & 15, ci >> 4, s.treeDensity);
+        const name = structureAt(hash3(wx, 3, wz, seed + 211), c.biome[ci], ci & 15, ci >> 4, s.treeDensity, this.ruinInfo.old === true);
         if (!name) continue;
         const f = FEATURES[name], top = c.surf[ci];
         const h = (k) => hash3(wx, k, wz, seed + 7);
@@ -455,7 +472,7 @@ export class World {
         list.push({ name, ci });
       }
     }
-    c.structs = { list, taken, lo, hi };
+    c.structs = { list, taken, lo, hi, ruins };
     return c.structs;
   }
 
@@ -530,6 +547,29 @@ export class World {
     }
   }
 
+  // Writes the part of every ruin that lies in a chunk, and under it a footing down to solid
+  // ground. Player edits are kept.
+  placeRuins(c) {
+    const m = this.mods.get(c.cx + ',' + c.cz);
+    for (const p of this.structuresOf(c).ruins) {
+      const b = this.ruins.build(p), cells = b.chunks.get(c.key);
+      if (!cells) continue;
+      for (let i = 0; i < cells.length; i += 4) {
+        const y = cells[i + 1], li = idx(cells[i] & 15, y, cells[i + 2] & 15);
+        if (y < 1 || y > WH - 2 || (m && m.has(li))) continue;
+        c.blocks.set(li, cells[i + 3]);
+      }
+      for (const [ci, [, , foot, id]] of b.columns.get(c.key)) {
+        if (foot === null) continue;
+        for (let y = foot - 1; y >= Math.max(1, foot - p.kind.deep); y--) {
+          const li = idx(ci & 15, y, ci >> 4);
+          if ((m && m.has(li)) || isGround(c.blocks.get(li))) break;
+          c.blocks.set(li, id);
+        }
+      }
+    }
+  }
+
   // Decorates a chunk: every feature anchored in it, written into it and its neighbours.
   // With `only`, writes only into that chunk (a neighbour arriving after `c` was decorated).
   populate(c, only = null) {
@@ -555,6 +595,7 @@ export class World {
       for (let i = 0; i < buf.length; i += 5) this.decor(wx + buf[i], top + 1 + buf[i + 1], wz + buf[i + 2], buf[i + 3], buf[i + 4] === 1, only);
     }
     if (!only) {
+      this.placeRuins(c);
       if (GEN_HOOKS.length) this.runGenHooks(c);
       c.state = POPULATED;
     }

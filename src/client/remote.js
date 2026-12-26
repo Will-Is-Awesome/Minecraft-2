@@ -107,7 +107,7 @@ export class RemoteEngine {
     this.pvp = welcome.pvp === true; // whether players can hit each other here (a server setting)
     this.time = welcome.time;
     this.difficulty = welcome.difficulty;
-    this.world = new World(welcome.seed, {}, welcome.gen);
+    this.world = new World(welcome.seed, {}, welcome.gen, undefined, welcome.ruins);
     this.weather = new Weather(welcome.weather, this.world.sea);
     this.weather.timer = Infinity; // the server says when the weather changes
     const ps = new PlayerState(LOCAL, this.world, null);

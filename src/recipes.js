@@ -126,6 +126,8 @@ export const RECIPES = [
   shaped([B.LADDER, 3], ['S S', 'SSS', 'S S'], { S: I.STICK }),
   // The bucket (section 5, task 6): the Bowl's shape in iron ingots.
   shaped([I.BUCKET, 1], ['I I', ' I '], { I: I.IRON_INGOT }),
+  // What the Lamplighters built with is found, not made (2.7); a whole brick can be aged with Moss.
+  shapeless([B.LAMPLIGHTER_BRICKS_WORN, 1], [[B.LAMPLIGHTER_BRICKS, 1], [B.MOSS, 1]]),
 ];
 
 // ---------- sizes ----------

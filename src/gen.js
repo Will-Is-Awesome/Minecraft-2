@@ -23,8 +23,8 @@ export const scaleY = (y192, sea) => Math.max(1, Math.round(y192 * sea / 192));
 /** An ore height of the old 128-tall world (sea 48), for a world's sea level. */
 export const oreY = (yOld, sea) => scaleY(yOld + 144, sea);
 
-const TOP = WH - 17;          // highest cell anything solid is generated in
-const FADE = WH - 40;         // density fades out above this
+export const TOP = WH - 17;          // highest cell anything solid is generated in
+export const FADE = WH - 40;         // density fades out above this
 const LW = 7;                 // lattice and 3D grids: 7 points per axis, from x0 - 4 to x0 + 20
 const CLAY_BANDS = [B.CLAY_ORANGE, B.CLAY_CREAM, B.CLAY_ORANGE, B.CLAY_BROWN, B.CLAY_ORANGE, B.CLAY_ORANGE, B.CLAY_CREAM, B.CLAY_BROWN];
 const POCKET = 0.45;          // pocket noise above this: another rock (stone layer)
@@ -51,6 +51,9 @@ const bil = (a, b, c, d, fx, fz) => { const l0 = a + (b - a) * fx, l1 = c + (d -
 const ICY = new Set([BIOME.FROZEN_OCEAN, BIOME.GLACIER, BIOME.TUNDRA]);
 const ROCKY = new Set([BIOME.MOUNTAINS, BIOME.ALPINE_PEAKS]);
 const SNOWABLE = new Set([B.GRASS, B.DIRT, B.COARSE_DIRT, B.MOSS]);
+
+/** The 3D detail added to the ground's height, from the world's noise (also read by ruins/ground.js). */
+export const detailNoise = (n, x, y, z) => n.noise3(x * 0.018, y * 0.035, z * 0.018) + 0.5 * n.noise3(x * 0.04 + 50, y * 0.07, z * 0.04 - 50);
 
 let cache = null;
 function stateFor(seed, settings) {
@@ -166,7 +169,7 @@ export function generateColumn(seed, cx, cz, extraOres = [], settings) {
   const NY = (H >> 3) + 1, CY = (H >> 2) + 1;
 
   // 3D fields: detail (4 x 8 x 4 grid), rock pockets and caverns (same grid), tunnels (4 x 4 x 4).
-  const g3 = grid(NY, 8, x0, z0, (x, y, z) => n.noise3(x * 0.018, y * 0.035, z * 0.018) + 0.5 * n.noise3(x * 0.04 + 50, y * 0.07, z * 0.04 - 50));
+  const g3 = grid(NY, 8, x0, z0, (x, y, z) => detailNoise(n, x, y, z));
   const pa = grid(NY, 8, x0, z0, (x, y, z) => m.noise3(x / 30 + 3.1, y / 22, z / 30 - 7.7));
   const pb = grid(NY, 8, x0, z0, (x, y, z) => m.noise3(x / 30 - 41.3, y / 22 + 9.2, z / 30 + 18.4));
   const cyMax = scaleY(130, sea) + 8, cym = (cyMax >> 3) + 2;
